@@ -1,6 +1,6 @@
 {
   "name": "expo-quietmark",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Live-preview Markdown editing for React Native on iOS and Android: a native text view that never rewrites your text",
   "license": "MIT",
   "author": "Max Boksem",
