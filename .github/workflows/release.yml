@@ -1,0 +1,52 @@
+name: Release
+
+# A tag such as v1.2.3 builds the three npm packages and stages them on
+# npm through trusted publishing. Nothing goes live until a maintainer
+# approves each staged version with 2FA. See RELEASING.md.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    name: Stage on npm
+    # The iOS core builds only on macOS. The image's Android SDK and NDK
+    # build the Android libraries.
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      # npm trades the job's OIDC token for a short-lived one that can
+      # stage these packages. No npm token is stored in the repository.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the tag against the versions
+        run: node scripts/version.mjs check "$GITHUB_REF_NAME"
+      # The toolchain apple/build.sh and android/build.sh pin. A release
+      # builds from scratch, without caches from other branches.
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-unknown-unknown, aarch64-apple-ios, aarch64-apple-ios-sim, aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+      # The glue's version must match the crate's pinned wasm-bindgen.
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later, and staging 11.15.0.
+      - run: npm install -g npm@11.21.3
+      - run: scripts/publish.sh --stage
