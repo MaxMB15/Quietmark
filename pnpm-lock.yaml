@@ -45,8 +45,6 @@ importers:
         specifier: 8.4.0
         version: 8.4.0(@types/node@26.6.11)
 
-  packages/expo-quietmark: {}
-
   packages/quietmark:
     devDependencies:
       '@types/node':

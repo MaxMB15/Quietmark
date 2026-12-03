@@ -1,3 +1,7 @@
 packages:
   - packages/*
   - examples/*
+  # The Expo module's peers are Expo and React Native, which pnpm would
+  # otherwise install here. The module needs no packages to build, and its
+  # example app is a workspace of its own.
+  - "!packages/expo-quietmark"

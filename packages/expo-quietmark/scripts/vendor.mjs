@@ -5,7 +5,7 @@
 // from.
 //
 // ios/Vendor, from apple/ at the repository's root:
-//   QuietmarkFFI.xcframework   the Rust core, from apple/build.sh
+//   QuietmarkFFI.xcframework   the Rust core for device and simulator, from apple/build.sh
 //   Sources/QuietmarkCore      the model and the generated Swift bindings
 //   Sources/Quietmark          the UIKit editor view
 //
@@ -56,23 +56,32 @@ if (wantAndroid) vendorAndroid();
 
 function vendorIos() {
   const apple = join(root, "apple");
-  const framework = join(apple, "build", "QuietmarkFFI.xcframework");
+  // apple/build.sh wraps one framework per target. The module is for iOS,
+  // so its XCFramework leaves out the macOS one, which only the Swift
+  // package's tests use.
+  const frameworks = ["aarch64-apple-ios", "aarch64-apple-ios-sim"].map((target) =>
+    join(apple, "build", "frameworks", target, "QuietmarkFFI.framework"),
+  );
   const sources = join(apple, "Sources");
   const bindings = join(sources, "QuietmarkCore", "Generated", "quietmark_ffi.swift");
   const vendor = join(pkg, "ios", "Vendor");
 
-  if (rebuild || !existsSync(framework) || !existsSync(bindings)) {
+  if (rebuild || !frameworks.every((framework) => existsSync(framework)) || !existsSync(bindings)) {
     execFileSync(join(apple, "build.sh"), [], { stdio: "inherit" });
   }
 
   rmSync(vendor, { recursive: true, force: true });
   mkdirSync(vendor, { recursive: true });
-  // The macOS slice keeps its versioned layout through relative links, which
-  // must stay relative.
-  cpSync(framework, join(vendor, "QuietmarkFFI.xcframework"), {
-    recursive: true,
-    verbatimSymlinks: true,
-  });
+  execFileSync(
+    "xcodebuild",
+    [
+      "-create-xcframework",
+      ...frameworks.flatMap((framework) => ["-framework", framework]),
+      "-output",
+      join(vendor, "QuietmarkFFI.xcframework"),
+    ],
+    { stdio: ["ignore", "ignore", "inherit"] },
+  );
   for (const target of ["QuietmarkCore", "Quietmark"]) {
     const out = join(vendor, "Sources", target);
     mkdirSync(out, { recursive: true });
