@@ -6,11 +6,13 @@
 // written. Offsets here are UTF-16, as the binding counts them.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BlockRule, Options, Range } from "../src/index.js";
 
-export const CORPUS = fileURLToPath(new URL("../../../corpus", import.meta.url));
+// A path, not a URL: under jsdom the page's URL class isn't the one Node's
+// path calls accept.
+export const CORPUS = join(dirname(fileURLToPath(import.meta.url)), "../../../corpus");
 const CARET = "‸";
 const KINDS = ["options", "text", "view", "keys", "expect"];
 
