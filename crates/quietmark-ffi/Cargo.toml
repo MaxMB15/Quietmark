@@ -1,0 +1,29 @@
+[package]
+name = "quietmark-ffi"
+description = "Bindings for Quietmark's Document, counted in UTF-16, for Swift and other UniFFI languages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "quietmark_ffi"
+# `lib` for the tests, `cdylib` for the dynamic framework an app embeds.
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+# Builds the binding generator, which only the Apple build script runs.
+cli = ["uniffi/cli"]
+
+[dependencies]
+quietmark = { path = "../quietmark" }
+# Pinned to the exact version, since an app that embeds this may already
+# link another library built with UniFFI 0.31.2.
+uniffi = "=0.31.2"
