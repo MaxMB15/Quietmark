@@ -9,6 +9,9 @@
 #   android/build.sh            release build
 #   android/build.sh --debug    faster, unoptimized build
 #
+# QUIETMARK_ABIS narrows the ABIs, as in QUIETMARK_ABIS=x86_64 for an
+# emulator.
+#
 # Needs cargo-ndk and an NDK it can find (ANDROID_NDK_HOME, or the newest
 # one under ANDROID_HOME/ndk).
 #
@@ -39,7 +42,7 @@ export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # The library's minSdk. 32-bit x86 is left out: no current device or
 # emulator image needs it.
 platform=24
-abis=(arm64-v8a armeabi-v7a x86_64)
+read -r -a abis <<< "${QUIETMARK_ABIS:-arm64-v8a armeabi-v7a x86_64}"
 
 case "$(uname -s)" in
   Darwin) host_lib=libquietmark_ffi.dylib ;;
