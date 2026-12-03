@@ -72,8 +72,33 @@ impl State {
         self.units = text.encode_utf16().count();
     }
 
+    /// Replaces bytes in the document and follows the change in the map,
+    /// which a keystroke shouldn't pay for by reading the whole text again.
+    fn replace(&mut self, range: quietmark::Range, insert: &str) -> Changed {
+        let before = self.document.text().len();
+        let start = self.map.to_utf16(range.from);
+        let removed = self.map.to_utf16(range.to) - start;
+        let changed = self.document.replace(range, insert);
+        let text = self.document.text();
+        // The document turns some ranges down; then the text is checked to
+        // hold exactly the replacement before the map follows it.
+        let spliced = text.len() + range.to - range.from == before + insert.len()
+            && text.get(range.from..range.from + insert.len()) == Some(insert);
+        if spliced {
+            self.map.replace(range.from, range.to, insert);
+            self.units = self.units - removed + insert.encode_utf16().count();
+        } else {
+            self.remap();
+        }
+        Self::convert(&changed)
+    }
+
     fn changed(&mut self, changed: &quietmark::Changed) -> Changed {
         self.remap();
+        Self::convert(changed)
+    }
+
+    fn convert(changed: &quietmark::Changed) -> Changed {
         Changed {
             at: unit(changed.at),
             removed: unit(changed.removed),
@@ -127,8 +152,7 @@ impl Document {
         let Some(range) = bytes(&state.map, state.units, range) else {
             return Changed::default();
         };
-        let changed = state.document.replace(range, &insert);
-        state.changed(&changed)
+        state.replace(range, &insert)
     }
 
     /// Applies an edit from [`Document::key`] or [`Document::toggle_task`],
@@ -146,18 +170,18 @@ impl Document {
     /// Where each block is, in text order.
     pub fn blocks(&self) -> Vec<BlockInfo> {
         let state = self.lock();
-        state
-            .document
-            .blocks()
-            .iter()
-            .map(|block| BlockInfo {
-                range: TextRange {
-                    from: unit(state.map.to_utf16(block.range.from)),
-                    to: unit(state.map.to_utf16(block.range.to)),
-                },
-                line: unit(block.line),
-            })
-            .collect()
+        state.block_infos(state.document.blocks())
+    }
+
+    /// Where blocks `from..to` are, cut to the blocks there are. After a
+    /// change a view reads the blocks it added and the one after them,
+    /// which says how far the rest moved, rather than every block.
+    pub fn blocks_in(&self, from: u32, to: u32) -> Vec<BlockInfo> {
+        let state = self.lock();
+        let blocks = state.document.blocks();
+        let to = (to as usize).min(blocks.len());
+        let from = (from as usize).min(to);
+        state.block_infos(&blocks[from..to])
     }
 
     /// One block's look, with offsets counted from the block's start and
@@ -213,6 +237,21 @@ impl Document {
             .flat_map(|block| &block.look.defines.links)
             .find(|definition| definition.id == id)
             .map(|definition| definition.url.clone())
+    }
+}
+
+impl State {
+    fn block_infos(&self, blocks: &[quietmark::BlockLook]) -> Vec<BlockInfo> {
+        blocks
+            .iter()
+            .map(|block| BlockInfo {
+                range: TextRange {
+                    from: unit(self.map.to_utf16(block.range.from)),
+                    to: unit(self.map.to_utf16(block.range.to)),
+                },
+                line: unit(block.line),
+            })
+            .collect()
     }
 }
 
