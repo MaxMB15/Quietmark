@@ -46,7 +46,7 @@ targets=(aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin)
 cd "$root"
 for target in "${targets[@]}"; do
   echo "Building $target ($profile)"
-  cargo "$toolchain" build -p quietmark-ffi --lib --target "$target" "${cargo_profile[@]}"
+  cargo "$toolchain" build -p quietmark-ffi --lib --target "$target" ${cargo_profile[@]+"${cargo_profile[@]}"}
 done
 
 echo "Generating Swift bindings"
