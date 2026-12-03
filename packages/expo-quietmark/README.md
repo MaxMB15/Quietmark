@@ -21,33 +21,36 @@ where the two behave differently.
 
 ## Installing
 
-The package isn't on npm yet. A packed copy carries the native core
-already built for both platforms, so the app that installs it needs no
-Rust. Packing builds both cores, so it needs a Mac with Xcode and the Rust
-toolchain that [apple/README.md](../../apple/README.md#building-the-core)
-lists, plus the Android SDK, an NDK and the Rust targets that
-[android/README.md](../../android/README.md#building-the-core) lists. On
-Linux, `pnpm pack` builds the Android core alone.
-
 ```sh
-cd packages/expo-quietmark
-pnpm pack
+npx expo install expo-quietmark
 ```
 
-`pnpm pack` builds the cores first. Then, in the app:
+Then make a development build, which compiles the native code into the
+app:
 
 ```sh
-npm install path/to/expo-quietmark-0.1.0.tgz
 npx expo run:ios
 npx expo run:android
 ```
 
-To work on the package itself, link the folder instead and run
+The package carries the native core already built for both platforms, so
+the app that installs it needs no Rust.
+
+### Working on the package
+
+To work on the package itself, link the folder into an app instead and run
 `pnpm vendor` in it, once and again after every change to the Rust core or
 the Swift or Kotlin sources. The native builds read from `ios/Vendor` and
 `android/Vendor`, which that command fills and git ignores.
-`pnpm vendor --ios` or `pnpm vendor --android` fills only one. The example
-app in `example/` is set up this way:
+`pnpm vendor --ios` or `pnpm vendor --android` fills only one. Building
+both cores needs a Mac with Xcode and the Rust toolchain that
+[apple/README.md](../../apple/README.md#building-the-core) lists, plus the
+Android SDK, an NDK and the Rust targets that
+[android/README.md](../../android/README.md#building-the-core) lists. The
+iOS core builds only on a Mac, so elsewhere `pnpm vendor` fills
+`android/Vendor` alone.
+
+The example app in `example/` is set up this way:
 
 ```sh
 cd packages/expo-quietmark/example
@@ -55,6 +58,10 @@ pnpm install
 pnpm vendor
 pnpm ios        # or: pnpm android
 ```
+
+To try a packed copy the way npm would install it, run `pnpm pack` in
+`packages/expo-quietmark`, which builds the cores first, and install the
+`.tgz` it writes into an app with `npm install path/to/expo-quietmark-0.1.0.tgz`.
 
 ## Usage
 
