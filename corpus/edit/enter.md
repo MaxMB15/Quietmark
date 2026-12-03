@@ -2,7 +2,9 @@
 
 Enter in a list item starts the next item, and in a quote the next quoted
 line. On an item or quote line with nothing in it, Enter ends the list or
-quote instead. Anywhere else it's a plain line break.
+quote instead. A list it ends gets a blank line after it, unless one is
+there already, so what's typed next doesn't read as part of the last item.
+Anywhere else it's a plain line break.
 
 ## Enter continues a bullet list
 
@@ -154,6 +156,7 @@ Enter
 
 ```expect
 - milk
+
 ‸
 ```
 
@@ -170,6 +173,7 @@ Enter
 
 ```expect
 - [ ] milk
+
 ‸
 ```
 
@@ -186,7 +190,58 @@ Enter
 
 ```expect
 1. one
+
 ‸
+```
+
+## Enter on an empty item after a blank line adds no other
+
+```text
+- milk
+
+- ‸
+```
+
+```keys
+Enter
+```
+
+```expect
+- milk
+
+‸
+```
+
+## Enter on a list's only item, empty, clears it
+
+```text
+- ‸
+```
+
+```keys
+Enter
+```
+
+```expect
+‸
+```
+
+## Text typed after an ended list is a paragraph
+
+```text
+- [ ] milk
+- [ ] ‸
+```
+
+```keys
+Enter
+type done
+```
+
+```view
+☐ milk
+
+done‸
 ```
 
 ## Enter on an empty nested item moves it out a level
@@ -219,6 +274,7 @@ type done
 
 ```expect
 - milk
+
 done‸
 ```
 
@@ -296,6 +352,7 @@ Enter
 
 ```expect
 > - milk
+>
 > ‸
 ```
 
@@ -384,5 +441,6 @@ Enter
 ```expect
 - milk
   - oat
+
 ‸
 ```

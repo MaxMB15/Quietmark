@@ -42,8 +42,8 @@ While the selection is off them:
 Keys:
 
 - Enter continues a list, a task or a quote, keeping the bullet, the next
-  number and the indent. On an empty item it ends the list, or moves the
-  item out a level.
+  number and the indent. On an empty item it ends the list with a blank
+  line after it, or moves the item out a level.
 - Tab nests an item under the one above, and Shift-Tab moves it out,
   taking its own items along.
 - Backspace at the start of an item's text takes its box, then its bullet
