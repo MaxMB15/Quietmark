@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Quietmark",
+    "slug": "quietmark-example",
+    "version": "0.1.0",
+    "platforms": ["ios"],
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "dev.quietmark.example",
+      "supportsTablet": true
+    }
+  }
+}
