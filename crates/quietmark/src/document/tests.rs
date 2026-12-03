@@ -474,6 +474,25 @@ fn indented_code_takes_in_the_indented_blank_lines_after_it() {
 }
 
 #[test]
+fn a_delimiter_row_can_share_the_header_line() {
+    // After a header row that ends in a lone `\r`, the delimiter row is the
+    // rest of that line, so the line after it is the block's no more than
+    // the whole text's.
+    for text in [
+        "f\r|-\n",
+        "f\r|-\nxyz",
+        "f  \r|-\n\nx",
+        "> f\r> |-\n\n> y",
+        "- f\r  |-\n\nx",
+        "f\r|-\r\nx",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+}
+
+#[test]
 fn an_edit_out_of_order_changes_nothing() {
     let mut document = Document::new("abc", Options::note());
     let edit = |ranges: &[(usize, usize)]| Edit {

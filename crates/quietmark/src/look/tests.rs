@@ -240,6 +240,29 @@ fn lays_out_a_table() {
 }
 
 #[test]
+fn finds_a_delimiter_row_after_a_lone_carriage_return() {
+    // The parser ends a line at a lone `\r`, where a line here goes on to
+    // the next `\n`, so the delimiter row shares the header's line, and the
+    // line after it stays as it is.
+    let text = "f\r|-\nxyz";
+    let look = look(text, &Options::note());
+    let [table] = look.tables.as_slice() else {
+        panic!("one table");
+    };
+    assert_eq!(table.delimiter, Range::new(2, 4));
+    let delimiter = look
+        .markers
+        .iter()
+        .find(|marker| marker.range == table.delimiter)
+        .expect("the delimiter row is a marker");
+    assert_eq!(delimiter.fold, None);
+    assert!(look.markers.iter().all(|marker| marker.range.from < 5));
+    // In a quote the marks before the row stay.
+    let quoted = super::look("> f\r> |-\n", &Options::note());
+    assert_eq!(quoted.tables[0].delimiter, Range::new(6, 8));
+}
+
+#[test]
 fn keeps_an_escaped_pipe_in_its_cell() {
     let text = "| a \\| b | c \\|\n|---|---|\n";
     let look = look(text, &Options::note());

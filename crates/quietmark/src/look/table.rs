@@ -39,18 +39,28 @@ impl Builder<'_> {
             return;
         };
         let line = self.lines.of(header.range.to) + 1;
-        let delimiter = if top {
-            self.lines.range(line, line)
-        } else {
-            // In a list or a quote the line starts with their marks, which
-            // stay, so only the row itself hides and the line stays put.
-            let start = self.lines.start(line);
-            let content = self.lines.content(line);
-            let at = content.find(['|', '-', ':']).unwrap_or(content.len());
-            Range::new(start + at, self.lines.end(line))
+        // In a list or a quote the line starts with their marks, which
+        // stay, so only the row itself hides and the line stays put.
+        let row = |start: usize, text: &str| {
+            let at = if top {
+                0
+            } else {
+                text.find(['|', '-', ':']).unwrap_or(text.len())
+            };
+            Range::new(start + at, start + text.len())
+        };
+        let inline = self.delimiter_on_header_line(header.range.to);
+        let delimiter = match inline {
+            Some(start) => {
+                let rest = self.text.get(start..).unwrap_or("");
+                let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
+                row(start, &rest[..end])
+            }
+            None if top => self.lines.range(line, line),
+            None => row(self.lines.start(line), self.lines.content(line)),
         };
         if self.options.fold_lines {
-            let fold = top.then_some(line);
+            let fold = (top && inline.is_none()).then_some(line);
             self.marker_with(delimiter.from, delimiter.to, Some(range), None, fold);
         } else {
             self.marker(delimiter.from, delimiter.to, None);
@@ -70,6 +80,17 @@ impl Builder<'_> {
             delimiter,
             rows,
         });
+    }
+
+    /// Where the delimiter row starts when it shares the header's line. The
+    /// parser ends a line at a lone `\r` too, where a line here goes on to
+    /// the next `\n`, so after a header row that ends in one the delimiter
+    /// row is the rest of the same line.
+    fn delimiter_on_header_line(&self, header_end: usize) -> Option<usize> {
+        let rest = self.text.get(header_end..)?;
+        let after = rest.trim_start_matches([' ', '\t']);
+        let lone = after.starts_with('\r') && !after.starts_with("\r\n");
+        lone.then(|| header_end + rest.len() - after.len() + 1)
     }
 
     /// A cell's text without the spaces around it, after its `|` hide as
