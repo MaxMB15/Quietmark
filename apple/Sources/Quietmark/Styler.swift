@@ -79,7 +79,8 @@ final class Styler {
         for index in model.blocks(touching: range) {
             let look = model.look(ofBlock: index)
             let base = model.base(ofBlock: index)
-            plans.append((look, base, HidePlan(look: look, base: base, selection: selection)))
+            let line = Int(model.blocks[index].line)
+            plans.append((look, base, HidePlan(look: look, base: base, line: line, selection: selection)))
         }
         for (look, base, _) in plans { lineStyles(look, base: base, in: range) }
         for (look, base, _) in plans { spans(look, base: base, in: range) }

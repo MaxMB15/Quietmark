@@ -256,6 +256,7 @@ open class QuietmarkTextView: UITextView {
         let old = NSRange(location: edited.location, length: edited.length - delta)
         let inserted = (storage.string as NSString).substring(with: edited)
         let dirty = model.replace(old, with: inserted)
+        moveHostedViews(after: old, by: delta)
         if applying || composing || markedTextRange != nil {
             remember(dirty)
             return
@@ -502,16 +503,17 @@ open class QuietmarkTextView: UITextView {
         else { return nil }
         let frame = fragment.layoutFragmentFrame
         guard inContainer.y >= frame.minY, inContainer.y <= frame.maxY else { return nil }
+        let start = layout.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
         // A card spans the container, but its fragment is only as wide as
         // the hidden text under it, so only the height decides a card.
-        if let line = paragraph.attribute(.quietmarkLine, at: 0, effectiveRange: nil) as? LineMark,
-           let card = line.card
-        {
-            return .block(card.block)
+        if (paragraph.attribute(.quietmarkLine, at: 0, effectiveRange: nil) as? LineMark)?.card != nil {
+            // The card keeps the block as it was when it was styled, and
+            // text typed above it since moved it, so the model says where
+            // it is now.
+            return model.drawnBlock(startingAt: start).map { .block($0) }
         }
         guard frame.contains(inContainer) else { return nil }
         let local = CGPoint(x: inContainer.x - frame.minX, y: inContainer.y - frame.minY)
-        let start = layout.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
         for line in fragment.textLineFragments {
             let bounds = line.typographicBounds
             guard local.y >= bounds.minY, local.y <= bounds.maxY else { continue }
@@ -592,6 +594,34 @@ open class QuietmarkTextView: UITextView {
         return CardMark(block: block, height: height, image: image, hosted: false)
     }
 
+    /// Where a card's block is now. A card sits on its block's first line,
+    /// and an edit restyles only the blocks it touches, so text typed above
+    /// a card moves its line without restyling it.
+    private static func range(of card: CardMark, lineAt start: Int) -> NSRange {
+        card.block.moved(by: start - card.block.range.location).range.nsRange
+    }
+
+    /// Keeps the hosted views keyed by where their blocks are after an edit
+    /// that replaced `old` and moved the text after it by `delta`. A view
+    /// whose block's first line the edit replaced goes; restyling that
+    /// block asks for a new one.
+    private func moveHostedViews(after old: NSRange, by delta: Int) {
+        guard !hosted.isEmpty, old.length > 0 || delta != 0 else { return }
+        var moved: [HostKey: UIView] = [:]
+        for (key, view) in hosted {
+            var key = key
+            if key.location >= old.end {
+                key.location += delta
+            } else if key.location >= old.location {
+                view.removeFromSuperview()
+                continue
+            }
+            moved[key]?.removeFromSuperview()
+            moved[key] = view
+        }
+        hosted = moved
+    }
+
     private func hostedView(for block: DrawnBlock) -> UIView? {
         let key = HostKey(location: block.range.location, kind: block.kind, source: block.source)
         if let view = hosted[key] { return view }
@@ -635,9 +665,9 @@ open class QuietmarkTextView: UITextView {
     private func restyleCards(_ matching: (DrawnBlock) -> Bool) {
         var ranges: [NSRange] = []
         textStorage.enumerateAttribute(.quietmarkLine, in: NSRange(location: 0, length: textStorage.length)) {
-            value, _, _ in
+            value, run, _ in
             guard let card = (value as? LineMark)?.card, matching(card.block) else { return }
-            ranges.append(card.block.range.nsRange)
+            ranges.append(Self.range(of: card, lineAt: run.location))
         }
         guard !ranges.isEmpty else { return }
         restyle(ranges, selection: currentSelection, wholeLines: true)
@@ -649,8 +679,8 @@ open class QuietmarkTextView: UITextView {
     private func restyleWidthBound() {
         var ranges: [NSRange] = []
         let whole = NSRange(location: 0, length: textStorage.length)
-        textStorage.enumerateAttribute(.quietmarkLine, in: whole) { value, _, _ in
-            if let card = (value as? LineMark)?.card { ranges.append(card.block.range.nsRange) }
+        textStorage.enumerateAttribute(.quietmarkLine, in: whole) { value, run, _ in
+            if let card = (value as? LineMark)?.card { ranges.append(Self.range(of: card, lineAt: run.location)) }
         }
         textStorage.enumerateAttribute(.quietmarkGlyph, in: whole) { value, range, _ in
             if let mark = value as? GlyphMark, case .formula = mark.glyph { ranges.append(range) }

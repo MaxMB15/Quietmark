@@ -8,10 +8,23 @@ import XCTest
 final class HidePlanTests: XCTestCase {
     private func plans(_ text: String, _ selection: NSRange?, options: Options = noteOptions()) -> (EditorModel, [HidePlan]) {
         let model = EditorModel(text: text, options: options)
-        let plans = (0..<model.blocks.count).map { index in
-            HidePlan(look: model.look(ofBlock: index), base: model.base(ofBlock: index), selection: selection)
+        return (model, plans(model, selection))
+    }
+
+    private func plans(_ model: EditorModel, _ selection: NSRange?) -> [HidePlan] {
+        (0..<model.blocks.count).map { index in
+            HidePlan(
+                look: model.look(ofBlock: index), base: model.base(ofBlock: index),
+                line: Int(model.blocks[index].line), selection: selection)
         }
-        return (model, plans)
+    }
+
+    /// The blocks a look draws whole.
+    private func drawn(_ look: Look) -> [DrawnBlock] {
+        look.markers.compactMap {
+            guard case .block(let block)? = $0.glyph else { return nil }
+            return block
+        }
     }
 
     private func runs(_ plans: [HidePlan], in text: String) -> [(String, HidePlan.Mode)] {
@@ -97,6 +110,40 @@ final class HidePlanTests: XCTestCase {
         let (_, on) = plans(text, NSRange(location: 11, length: 0))
         XCTAssertTrue(on.flatMap(\.cards).isEmpty)
         XCTAssertFalse(runs(on, in: text).contains { $0.1 == .syntax && $0.0.contains("x^2") })
+    }
+
+    func testCardsCountFromTheTextsStart() {
+        // Each block's look counts from the block's start; a card's offsets
+        // and lines come out as the whole text read at once gives them.
+        let text = "😀 intro\n\n- a\n- b\n\n$$\nx^2\n$$\n\n```mermaid\ngraph\n```"
+        let (model, plans) = plans(text, nil)
+        let cards = plans.flatMap(\.cards)
+        XCTAssertEqual(cards.count, 2)
+        XCTAssertEqual(cards, drawn(model.document.look()))
+        XCTAssertEqual(cards.map(\.firstLine), [5, 9])
+    }
+
+    func testACardTypedAboveIsFoundWhereAFreshReadPutsIt() throws {
+        // A view restyles only the blocks an edit touches, so a card keeps
+        // the block it was styled with while text typed above moves it. A
+        // press asks the model for the block on the card's line instead.
+        let text = NSMutableString(string: "intro\n\n$$\nx^2\n$$\n\nafter")
+        let model = EditorModel(text: text as String, options: noteOptions())
+        let styled = try XCTUnwrap(plans(model, nil).flatMap(\.cards).first)
+        for (at, insert) in [(0, "more "), (0, "new\n\n"), (3, "é😀")] {
+            let range = NSRange(location: at, length: 0)
+            text.replaceCharacters(in: range, with: insert)
+            let dirty = model.replace(range, with: insert)
+            let fresh = try XCTUnwrap(drawn(Document(text: text as String, options: noteOptions()).look()).first)
+            XCTAssertFalse(dirty.contains { NSIntersectionRange($0, fresh.range.nsRange).length > 0 }, insert)
+            XCTAssertNotEqual(styled.range, fresh.range, insert)
+            XCTAssertEqual(model.drawnBlock(startingAt: fresh.range.location), fresh, insert)
+            XCTAssertNil(model.drawnBlock(startingAt: fresh.range.location + 1), insert)
+            // The card's line tells how far the stored block moved.
+            let moved = styled.moved(by: fresh.range.location - styled.range.location)
+            XCTAssertEqual(moved.range, fresh.range, insert)
+            XCTAssertEqual(moved.caret, fresh.caret, insert)
+        }
     }
 
     func testFlipsNameOnlyTheMarkersThatChange() {
