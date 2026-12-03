@@ -12,16 +12,16 @@ use super::Builder;
 use crate::{BlockKind, BlockRule, Range};
 
 /// A container's opening line.
-struct Opener<'a> {
-    colons: usize,
-    name: &'a str,
+pub(crate) struct Opener<'a> {
+    pub colons: usize,
+    pub name: &'a str,
     /// What follows the name: a `[label]`, `{attributes}` or both.
     attributes: &'a str,
 }
 
 /// A container that opens on `line`: three or more colons, a name, then
 /// an optional `[label]` and `{attributes}`, and nothing else.
-fn opener(line: &str) -> Option<Opener<'_>> {
+pub(crate) fn opener(line: &str) -> Option<Opener<'_>> {
     let colons = line.bytes().take_while(|&byte| byte == b':').count();
     if colons < 3 {
         return None;
@@ -82,7 +82,7 @@ fn bracketed(text: &str, open: u8, close: u8) -> Option<usize> {
 
 /// How many colons close a container on `line`, which holds only them and
 /// white space after.
-fn closer(line: &str) -> Option<usize> {
+pub(crate) fn closer(line: &str) -> Option<usize> {
     let colons = line.bytes().take_while(|&byte| byte == b':').count();
     let rest = line.get(colons..)?;
     (colons >= 3 && rest.trim().is_empty()).then_some(colons)
@@ -92,7 +92,9 @@ impl Builder<'_> {
     /// Each top-level container whose name the app registered draws whole.
     /// A container inside it closes at its own closing line first. One that
     /// never closes holds the rest of the text, so nothing after it draws.
-    pub(super) fn directives(&mut self, nodes: &[&Node]) {
+    /// Says whether a container is still open at the text's end, which a
+    /// later line might close.
+    pub(super) fn directives(&mut self, nodes: &[&Node]) -> bool {
         let registered: Vec<&str> = self
             .options
             .blocks
@@ -103,7 +105,7 @@ impl Builder<'_> {
             })
             .collect();
         if registered.is_empty() || !self.text.contains(":::") {
-            return;
+            return false;
         }
         // A `:::` line in code, a formula or raw HTML is their text.
         let literal: Vec<(usize, usize)> = nodes
@@ -160,5 +162,6 @@ impl Builder<'_> {
                 caret,
             );
         }
+        !open.is_empty()
     }
 }

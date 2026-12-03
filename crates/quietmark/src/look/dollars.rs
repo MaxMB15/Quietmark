@@ -34,6 +34,18 @@ pub(super) fn stand_in(texts: &[&str]) -> Option<u8> {
         .find(|&byte| !seen[usize::from(byte)])
 }
 
+/// The stand-in [`stand_in`] picks for a text, from how many of each ASCII
+/// byte it holds, which a document keeps up to date as it changes.
+pub(super) fn stand_in_of(counts: &[usize; 128]) -> Option<u8> {
+    if counts[usize::from(b'$')] == 0 {
+        return None;
+    }
+    STAND_INS
+        .iter()
+        .copied()
+        .find(|&byte| counts[usize::from(byte)] == 0)
+}
+
 /// `text` with each `$` that isn't around math swapped for `stand_in`.
 /// `$$` is left to the parser.
 pub(super) fn guard(text: &str, stand_in: Option<u8>) -> Cow<'_, str> {
