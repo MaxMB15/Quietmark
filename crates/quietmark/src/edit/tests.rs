@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Max Boksem
 
-//! The cases the corpus doesn't spell out.
+//! The cases the corpus doesn't spell out, and a sweep that every key at
+//! every position of awkward texts returns an edit that applies.
 
 use super::{Change, Edit, Key, key, toggle_task};
 use crate::Range;
@@ -268,4 +269,76 @@ fn toggle_finds_the_box_on_the_line() {
     assert_eq!(toggle("- [ ]‸"), None);
     assert_eq!(toggle("[ ] a‸"), None);
     assert_eq!(toggle("- [ ] a\n  more‸"), None);
+}
+
+const AWKWARD: &[&str] = &[
+    "",
+    "\n",
+    "\r\n",
+    "\r",
+    "-",
+    "- ",
+    "1.",
+    ">",
+    "> ",
+    "- a\r\n- b\r\n",
+    "- a\r- b\r",
+    "> é\n> - [ ] ü\n>   - 日本",
+    "1. one\n   2. two\n\t- tab\n",
+    "```\n- a\n```\n- b",
+    "| a | b |\n| - | - |\n| c | d |",
+    "- | a |\n  | - |",
+    "[^1]: note\n    - a\n    - b",
+    "- a\n\n  b\n\n- c",
+    "* [x] done\n+ [X] Done\n  - [ ] \n",
+    "- milk\n  - ",
+    "Title\n- ",
+    "> > - a\n> > lazy\nlazier",
+    "$$\nx\n$$\n- y",
+    "<div>\n- a\n</div>",
+    "  -   \t  x\n\t\t- y",
+    "-\n  foo",
+    "1)\n2.\n3) 🎉",
+    "9999999999. x\n999999999. y",
+    "- - - a\n    - b",
+    "> - a\n>\n> - b",
+    "- [ ]\u{a0}x\n- [\u{3000}] y",
+    "-\t[x]\tz\n\t-\t\u{1F600}",
+];
+
+const KEYS: [Key; 4] = [Key::Enter, Key::Tab, Key::ShiftTab, Key::Backspace];
+
+/// Every key at every byte of every awkward text, and every selection of
+/// the short ones: nothing panics, and every edit applies on character
+/// boundaries.
+#[test]
+fn every_key_anywhere_returns_an_edit_that_applies() {
+    for text in AWKWARD {
+        for at in 0..=text.len() + 1 {
+            for pressed in KEYS {
+                if let Some(edit) = key(text, Range::caret(at), pressed) {
+                    assert!(text.is_char_boundary(at), "{text:?} at {at}");
+                    check(text, &edit);
+                }
+            }
+            if let Some(edit) = toggle_task(text, at) {
+                assert_eq!(edit.changes.len(), 1, "{text:?} at {at}");
+                check(text, &edit);
+            }
+        }
+        if text.len() > 40 {
+            continue;
+        }
+        for from in 0..=text.len() {
+            for to in from..=text.len() {
+                for pressed in KEYS {
+                    if let Some(edit) = key(text, Range::new(from, to), pressed) {
+                        check(text, &edit);
+                    }
+                }
+            }
+        }
+        // A selection backwards is no selection a view sends.
+        assert_eq!(key(text, Range::new(1, 0), Key::Enter), None);
+    }
 }
