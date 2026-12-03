@@ -46,6 +46,44 @@ final class MappingTests: XCTestCase {
         XCTAssertTrue(dirty.contains { $0.location <= 3 && $0.end >= 8 })
     }
 
+    func testBlocksFollowEditsAsAFreshReadGivesThem() {
+        // Edits that add, join and split blocks, with wide characters on
+        // both sides, checked each time against the document's own list.
+        let text = NSMutableString(string: "é 😀\n\n- [ ] ü **b**\n\n> 😀 x\n\n```\ncode\n```\n\nplain [a]\n\n[a]: https://example.com")
+        let model = EditorModel(text: text as String, options: noteOptions())
+        let inserts = ["x", "é", "😀\n", "\n\n", "", "**ü**", "```\n", "> "]
+        var seed: UInt32 = 11
+        for round in 0..<300 {
+            seed = seed &* 1_103_515_245 &+ 12_345
+            var from = Int(seed >> 8) % (text.length + 1)
+            var to = min(from + Int(seed >> 20) % 5, text.length)
+            // A view never splits a surrogate pair.
+            if from > 0, from < text.length, UTF16.isTrailSurrogate(text.character(at: from)) { from -= 1 }
+            if to > 0, to < text.length, UTF16.isTrailSurrogate(text.character(at: to)) { to -= 1 }
+            let range = NSRange(location: from, length: to - from)
+            let insert = inserts[round % inserts.count]
+            text.replaceCharacters(in: range, with: insert)
+            model.replace(range, with: insert)
+            XCTAssertEqual(model.document.text(), text as String, "round \(round)")
+            XCTAssertEqual(model.length, text.length, "round \(round)")
+            XCTAssertEqual(model.blocks, model.document.blocks(), "round \(round)")
+            let fresh = EditorModel(text: text as String, options: noteOptions())
+            for index in model.blocks.indices {
+                XCTAssertEqual(model.look(ofBlock: index), fresh.look(ofBlock: index), "round \(round) block \(index)")
+            }
+        }
+    }
+
+    func testFocusFlipsOnlyTheMarkersAtTheCaret() {
+        let text = "**a** and **b**\n\n*c* and *d*"
+        let model = EditorModel(text: text, options: noteOptions())
+        let caret = NSRange(location: 2, length: 0)
+        let flips = model.flips(from: nil, to: caret)
+        XCTAssertEqual(flips.map(\.range), [NSRange(location: 0, length: 2), NSRange(location: 3, length: 2)])
+        XCTAssertEqual(model.flips(from: caret, to: nil).map(\.range), flips.map(\.range))
+        XCTAssertTrue(model.flips(from: nil, to: NSRange(location: 8, length: 0)).isEmpty)
+    }
+
     func testARangeOffTheTextChangesNothing() {
         let model = EditorModel(text: "😀", options: noteOptions())
         model.replace(NSRange(location: 2, length: 1), with: "x")
