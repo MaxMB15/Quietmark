@@ -47,6 +47,28 @@ final class HidePlanTests: XCTestCase {
         XCTAssertEqual(runs(on, in: text).first { $0.0 == "-" }?.1, .syntax)
     }
 
+    func testAQuoteMarkerShowsWithTheCaretOnIt() {
+        let text = "intro\n\n> a quote\n> more\n\n> > deep"
+        let modes = { (caret: Int) in
+            self.runs(self.plans(text, NSRange(location: caret, length: 0)).1, in: text).map(\.1)
+        }
+        XCTAssertEqual(modes(0), [.hidden, .hidden, .hidden, .hidden])
+        // Before the marker, on it and just after it, where a writer who
+        // deletes it puts the caret, it shows; on the quote's words it
+        // doesn't. Only the line the caret is on reveals its marker.
+        for caret in [7, 8, 9] {
+            XCTAssertEqual(modes(caret), [.syntax, .hidden, .hidden, .hidden], "caret \(caret)")
+        }
+        XCTAssertEqual(modes(12), [.hidden, .hidden, .hidden, .hidden])
+        XCTAssertEqual(modes(19), [.hidden, .syntax, .hidden, .hidden])
+        // A nested quote's markers show together.
+        XCTAssertEqual(modes(28), [.hidden, .hidden, .syntax, .syntax])
+
+        let model = EditorModel(text: text, options: noteOptions())
+        let flips = model.flips(from: NSRange(location: 12, length: 0), to: NSRange(location: 9, length: 0))
+        XCTAssertEqual(flips.map { (text as NSString).substring(with: $0.range) }, ["> "])
+    }
+
     func testATaskDrawsItsBox() {
         let text = "intro\n\n- [x] done"
         let (_, away) = plans(text, NSRange(location: 0, length: 0))
