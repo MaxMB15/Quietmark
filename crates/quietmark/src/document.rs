@@ -21,7 +21,7 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range as Indexes;
 
-use crate::look::{self as reading, Labels, Read, could_use};
+use crate::look::{self as reading, Labels, Read, could_use, identifier};
 use crate::{
     Definitions, Edit, Fence, FenceCode, Glyph, LineLook, Link, LinkDefinition, Look, Marker,
     NoteDefinition, Options, Range, Row, Span, Table,
@@ -692,10 +692,6 @@ fn scan_definitions(text: &str) -> Definitions {
         let Some(rest) = line.trim_start_matches([' ', '>']).strip_prefix('[') else {
             continue;
         };
-        let (note, rest) = match rest.strip_prefix('^') {
-            Some(rest) => (true, rest),
-            None => (false, rest),
-        };
         let Some(close) = rest.find(']') else {
             continue;
         };
@@ -703,17 +699,24 @@ fn scan_definitions(text: &str) -> Definitions {
         if label.trim().is_empty() || !rest[close..].starts_with("]:") {
             continue;
         }
-        let id = label
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase();
-        let label = label.to_owned();
-        if note {
+        // A footnote's label holds no white space: with some, `[^a b]:`
+        // defines a link.
+        let note = label
+            .strip_prefix('^')
+            .filter(|label| !label.is_empty() && !label.contains([' ', '\t']));
+        if let Some(label) = note {
+            let id = identifier(label);
             if notes.insert(id.clone()) {
-                found.notes.push(NoteDefinition { id, label });
+                found.notes.push(NoteDefinition {
+                    id,
+                    label: label.to_owned(),
+                });
             }
-        } else if links.insert(id.clone()) {
+            continue;
+        }
+        let id = identifier(label);
+        let label = label.to_owned();
+        if links.insert(id.clone()) {
             found.links.push(LinkDefinition {
                 id,
                 label,

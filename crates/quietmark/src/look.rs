@@ -216,38 +216,52 @@ pub(crate) fn unreadable(text: &str, options: &Options) -> bool {
 /// A block reads after only the definitions it could use, so a note with
 /// many of them doesn't parse them all again for every block, and one that
 /// comes or goes reads again only the blocks that could use it. A reference
-/// matches a definition when their labels match with white space collapsed
-/// and case folded, so each word of the label, folded, is somewhere in the
-/// folded text of any block that uses it. The longest word rules out the
-/// most blocks.
+/// matches a definition when their labels give the same [`identifier`],
+/// which collapses white space and folds case, and drops the first gap of a
+/// label that starts with no white space, so `[r ef]` matches `[ref]`. Each
+/// word of an identifier, folded, is then somewhere in the folded text of
+/// any block that uses it once its white space is taken out. The longest
+/// word rules out the most blocks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Labels(Vec<Label>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Label {
-    /// The definition as a line of its own, as `[label]: x` or
-    /// `[^label]: x`, and a blank line, since a link's definition right
-    /// after a footnote's would go on the footnote's text.
+    /// The definition as a line of its own, as `[ id]: x` or `[^id]: x`,
+    /// and a blank line, since a link's definition right after a footnote's
+    /// would go on the footnote's text.
     line: String,
-    /// The label's longest word, folded.
+    /// The identifier's longest word, folded.
     word: String,
 }
 
 impl Labels {
     pub fn new(defined: &Definitions) -> Self {
-        let labels = defined
-            .links
+        let links = defined.links.iter().map(|link| {
+            // A space before the identifier keeps the parser from dropping
+            // its first gap again, and keeps one that starts with `^` a
+            // link's rather than a footnote's.
+            let space = if link.id.contains(' ') || link.id.starts_with('^') {
+                " "
+            } else {
+                ""
+            };
+            (format!("[{space}{}]: x\n\n", link.id), &link.id)
+        });
+        let notes = defined
+            .notes
             .iter()
-            .map(|link| ("", &link.label))
-            .chain(defined.notes.iter().map(|note| ("^", &note.label)));
+            .map(|note| (format!("[^{}]: x\n\n", note.id), &note.id));
         let mut out = Vec::new();
-        for (caret, label) in labels {
-            let words: Vec<&str> = label.split_whitespace().collect();
-            let Some(longest) = words.iter().max_by_key(|word| word.len()) else {
+        for (line, id) in links.chain(notes) {
+            let Some(longest) = id.split(is_gap).max_by_key(|word| word.len()) else {
                 continue;
             };
+            if longest.is_empty() {
+                continue;
+            }
             out.push(Label {
-                line: format!("[{caret}{}]: x\n\n", words.join(" ")),
+                line,
                 word: fold(longest),
             });
         }
@@ -302,15 +316,45 @@ pub(crate) fn could_use(text: &str, words: &[String]) -> bool {
     words.iter().any(|word| folded.contains(word.as_str()))
 }
 
+/// The identifier the parser gives a label as written, which a reference
+/// and a definition match on: its white space collapsed to single spaces,
+/// lower case, then upper case, then lower case again. When the label
+/// starts with no white space, the parser drops its first gap altogether.
+pub(crate) fn identifier(label: &str) -> String {
+    let mut words = label.split(is_gap).filter(|word| !word.is_empty());
+    let mut out = String::with_capacity(label.len());
+    out.extend(words.next());
+    let mut gap = label.starts_with(is_gap);
+    for word in words {
+        if gap {
+            out.push(' ');
+        }
+        gap = true;
+        out.push_str(word);
+    }
+    out.to_lowercase().to_uppercase().to_lowercase()
+}
+
+/// The white space of a label, which is less than Unicode's.
+fn is_gap(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | ' ')
+}
+
 /// `text` with its case folded as the parser folds a label: lower case,
 /// then upper case, a character at a time, which gives what folding the
 /// whole does, so a folded word is in the folded text whenever the word,
-/// in any case, is in the text.
+/// in any case, is in the text. Its white space is left out, since the
+/// parser may drop a gap in a label.
 fn fold(text: &str) -> String {
     if text.is_ascii() {
-        return text.to_ascii_uppercase();
+        return text
+            .bytes()
+            .filter(|&byte| !is_gap(char::from(byte)))
+            .map(|byte| char::from(byte.to_ascii_uppercase()))
+            .collect();
     }
     text.chars()
+        .filter(|&c| !is_gap(c))
         .flat_map(char::to_lowercase)
         .flat_map(char::to_uppercase)
         .collect()
