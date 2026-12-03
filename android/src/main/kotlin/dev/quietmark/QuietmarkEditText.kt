@@ -21,7 +21,6 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.Layout
 import android.text.SpanWatcher
-import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextWatcher
 import android.util.AttributeSet
@@ -48,6 +47,7 @@ import dev.quietmark.ffi.DrawnBlock
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.Key
 import dev.quietmark.ffi.Options
+import dev.quietmark.ffi.TextRange
 import dev.quietmark.ffi.noteOptions
 import java.net.URI
 import java.net.URLEncoder
@@ -418,16 +418,20 @@ open class QuietmarkEditText @JvmOverloads constructor(
         var end = range.end
         while (true) {
             var grown = false
+            // A point's spans include those that end or start there, as a
+            // paragraph's line span meets the next one's. Only a span with
+            // text on both sides crosses, or every paragraph would pull in
+            // the one beside it and each restyle would take the whole text.
             for (span in text.getSpans(start, start, QuietmarkSpan::class.java)) {
                 val from = text.getSpanStart(span)
-                if (from in 0 until start) {
+                if (from in 0 until start && text.getSpanEnd(span) > start) {
                     start = Paragraphs.start(text, from)
                     grown = true
                 }
             }
             for (span in text.getSpans(end, end, QuietmarkSpan::class.java)) {
                 val to = text.getSpanEnd(span)
-                if (to > end) {
+                if (to > end && text.getSpanStart(span) < end) {
                     end = Paragraphs.end(text, to - 1)
                     grown = true
                 }
@@ -564,15 +568,9 @@ open class QuietmarkEditText @JvmOverloads constructor(
             hint = null
             return
         }
-        // The placeholder sits where the first line's text will.
-        val context = styleContext
-        val line = context.lineHeight.roundToInt()
-        val styled = SpannableString(shown)
-        styled.setSpan(
-            LineSpan(LineMark(height = line, above = context.above(context.body, line))), 0, styled.length,
-            Spanned.SPAN_INCLUSIVE_INCLUSIVE,
-        )
-        hint = styled
+        // The placeholder lays out as the empty text's line does, so the
+        // space that line takes puts it where the first line's text will.
+        hint = shown
     }
 
     private fun layoutWidth(): Int = max(width - totalPaddingLeft - totalPaddingRight, 0)
@@ -600,6 +598,36 @@ open class QuietmarkEditText @JvmOverloads constructor(
     /** The laid-out text's height with the padding, or -1 before layout. */
     val contentHeight: Int
         get() = layout?.let { it.height + totalPaddingTop + totalPaddingBottom } ?: -1
+
+    // The layout gives the empty line after a final line break, and the
+    // empty text's one line, the font's own height, since no span reaches
+    // a line without characters. The view pads that line to a body line's
+    // height, so an empty message box is as tall as one holding a line of
+    // text. With no text the baseline rises as a body line's does, so the
+    // caret and the placeholder sit where that text will.
+
+    override fun getCompoundPaddingTop(): Int = super.getCompoundPaddingTop() + emptyLineSpace(above = true)
+
+    override fun getCompoundPaddingBottom(): Int = super.getCompoundPaddingBottom() + emptyLineSpace(above = false)
+
+    /** What the empty last line lacks of a body line, above it or below it. */
+    private fun emptyLineSpace(above: Boolean): Int {
+        if (!ready) return 0
+        val layout = layout ?: return 0
+        val text = text ?: return 0
+        if (text.isNotEmpty() && text[text.length - 1] != '\n') return 0
+        val last = layout.lineCount - 1
+        val top = layout.getLineTop(last)
+        val line = styleContext.lineHeight.roundToInt()
+        val lacking = max(line - (layout.getLineBottom(last) - top), 0)
+        // After other lines the empty one keeps its place and only grows.
+        val rise = if (text.isEmpty()) {
+            (styleContext.above(styleContext.body, line) - (layout.getLineBaseline(last) - top)).coerceIn(0, lacking)
+        } else {
+            0
+        }
+        return if (above) rise else lacking - rise
+    }
 
     private fun checkContentHeight() {
         val height = contentHeight
@@ -673,10 +701,25 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private fun restyleCards(matching: (DrawnBlock) -> Boolean) {
         val editable = text ?: return
         val ranges = editable.getSpans(0, editable.length, LineSpan::class.java)
-            .mapNotNull { it.mark.card?.block }
+            .mapNotNull { cardBlock(editable, it) }
             .filter(matching)
             .map { it.range.utf16 }
         if (ranges.isNotEmpty()) restyle(ranges, currentSelection, wholeLines = true)
+    }
+
+    /**
+     * The block [span]'s card draws, where it is now. The card keeps the
+     * block as it was styled, which started where the span did, and text
+     * typed above moves the span without restyling it.
+     */
+    private fun cardBlock(text: Spanned, span: LineSpan): DrawnBlock? {
+        val block = span.mark.card?.block ?: return null
+        val shift = text.getSpanStart(span) - block.range.from.toInt()
+        if (shift == 0) return block
+        return block.copy(
+            range = TextRange((block.range.from.toInt() + shift).toUInt(), (block.range.to.toInt() + shift).toUInt()),
+            caret = (block.caret.toInt() + shift).toUInt(),
+        )
     }
 
     /**
@@ -688,7 +731,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         val editable = text ?: return
         val ranges = ArrayList<Utf16Range>()
         for (span in editable.getSpans(0, editable.length, LineSpan::class.java)) {
-            span.mark.card?.let { ranges.add(it.block.range.utf16) }
+            cardBlock(editable, span)?.let { ranges.add(it.range.utf16) }
         }
         for (span in editable.getSpans(0, editable.length, GlyphSpan::class.java)) {
             if (span.glyph is Glyph.Formula) ranges.add(Utf16Range(editable.getSpanStart(span), editable.getSpanEnd(span)))
@@ -832,9 +875,9 @@ open class QuietmarkEditText @JvmOverloads constructor(
         val start = layout.getLineStart(line)
         val end = layout.getLineEnd(line)
         if (start >= end) return null
-        val mark = editable.getSpans(start, start + 1, LineSpan::class.java).firstOrNull()?.mark
+        val paragraph = editable.getSpans(start, start + 1, LineSpan::class.java).firstOrNull()
         // A card spans the line whatever its hidden text's width.
-        mark?.card?.let { return Target.Block(it.block) }
+        paragraph?.let { cardBlock(editable, it) }?.let { return Target.Block(it) }
         if (isEditable) {
             val slack = styleContext.dp(8f)
             for (span in editable.getSpans(start, end, GlyphSpan::class.java)) {

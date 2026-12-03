@@ -6,10 +6,10 @@ caret is away from it and shows again when the caret reaches it, and
 tables, formulas and pictures draw as they will read.
 
 The editor is a native view on the Quietmark Rust core. On iOS it wraps the
-Swift editor in [`apple/`](../../apple). Android is coming. A view on the
-same core is being built now, and until it lands the package runs on iOS
-only. The props, events and ref methods below are meant to stay the same
-on both.
+Swift editor in [`apple/`](../../apple), and on Android the Kotlin editor
+in [`android/`](../../android). The props, events and ref methods below
+are the same on both. [Platform differences](#platform-differences) lists
+where the two behave differently.
 
 ## Requirements
 
@@ -17,38 +17,43 @@ on both.
   code.
 - React 19, since the component takes `ref` as a prop. The example app
   uses Expo SDK 58 and React Native 0.88.
-- iOS 16.4 or later.
+- iOS 16.4 or later, or Android 7.0 (API 24) or later.
 
 ## Installing
 
 The package isn't on npm yet. A packed copy carries the native core
-already built, so the app that installs it needs no Rust. To make one, you
-need a Mac with Xcode and the Rust toolchain that
-[apple/README.md](../../apple/README.md#building-the-core) lists:
+already built for both platforms, so the app that installs it needs no
+Rust. Packing builds both cores, so it needs a Mac with Xcode and the Rust
+toolchain that [apple/README.md](../../apple/README.md#building-the-core)
+lists, plus the Android SDK, an NDK and the Rust targets that
+[android/README.md](../../android/README.md#building-the-core) lists. On
+Linux, `pnpm pack` builds the Android core alone.
 
 ```sh
 cd packages/expo-quietmark
 pnpm pack
 ```
 
-`pnpm pack` builds the core first. Then, in the app:
+`pnpm pack` builds the cores first. Then, in the app:
 
 ```sh
 npm install path/to/expo-quietmark-0.1.0.tgz
 npx expo run:ios
+npx expo run:android
 ```
 
 To work on the package itself, link the folder instead and run
 `pnpm vendor` in it, once and again after every change to the Rust core or
-the Swift sources. The native build reads from `ios/Vendor`, which that
-command fills and git ignores. The example app in `example/` is set up
-this way:
+the Swift or Kotlin sources. The native builds read from `ios/Vendor` and
+`android/Vendor`, which that command fills and git ignores.
+`pnpm vendor --ios` or `pnpm vendor --android` fills only one. The example
+app in `example/` is set up this way:
 
 ```sh
 cd packages/expo-quietmark/example
 pnpm install
 pnpm vendor
-pnpm ios
+pnpm ios        # or: pnpm android
 ```
 
 ## Usage
@@ -156,7 +161,11 @@ changes the fields it names:
 
 Anything left out keeps its default, and the defaults follow light and
 dark mode. A plain color stays the same in both. For one that changes, pass
-a `PlatformColor`, or a `DynamicColorIOS` on iOS.
+a `PlatformColor`, or a `DynamicColorIOS` on iOS. On Android a
+`PlatformColor` names a resource or a theme attribute, such as
+`PlatformColor("?attr/colorAccent")`, and the editor resolves it again when
+the mode changes. Another way, on either platform, is to pass a different
+theme when `useColorScheme()` changes.
 
 ```tsx
 <QuietmarkEditor theme={{ baseFontSize: 16, accent: "#5b3fd9", calloutTints: { tip: "#1d8a52" } }} />
@@ -215,3 +224,22 @@ Each method returns a promise that settles once the editor has done it.
 | `setText(text)` | Replaces the text and clears undo. `onChangeText` reports it. |
 | `insertText(text)` | Inserts at the selection the way typing does, so it undoes. |
 | `setSelection(start, end?)` | Selects from `start` to `end`, or puts the caret at `start`. |
+
+## Platform differences
+
+Both editors run the same core against the same test corpus, so they hide,
+show and edit the same Markdown. On Android:
+
+- Changing `theme` or `options` sets the text again to restyle it, which
+  clears undo and restarts the keyboard's input. iOS restyles in place.
+- Undo is the platform's, so one step takes back what the keyboard
+  grouped.
+- While the keyboard is composing a word, Enter and Backspace go to the
+  keyboard, not to the core's list and task rules.
+- A fenced code block's background reaches the right edge, and `<kbd>`
+  keys sit closer together.
+- Inside a `ScrollView`, a drag on an editor whose text can scroll moves
+  the text. A drag on one whose text fits moves the `ScrollView`.
+
+[android/README.md](../../android/README.md#differences-from-ios) has the
+full list for the native view.

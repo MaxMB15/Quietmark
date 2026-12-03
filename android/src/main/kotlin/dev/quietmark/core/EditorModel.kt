@@ -22,9 +22,14 @@ import dev.quietmark.ffi.Options
  * only the blocks a change names are read again.
  */
 class EditorModel(val document: Document) : AutoCloseable {
-    var blocks: List<BlockInfo> = document.blocks()
-        private set
-    private var looks: MutableList<Look?> = MutableList(blocks.size) { null }
+    private var list: ArrayList<BlockInfo> = ArrayList(document.blocks())
+
+    /**
+     * Where each block is, in text order. The list and its entries follow
+     * every change, so a caller that keeps an entry past one copies it.
+     */
+    val blocks: List<BlockInfo> get() = list
+    private var looks: MutableList<Look?> = MutableList(list.size) { null }
     var length: Int = document.utf16Len().toInt()
         private set
 
@@ -82,22 +87,18 @@ class EditorModel(val document: Document) : AutoCloseable {
     fun apply(edit: Edit): List<Utf16Range> = absorb(document.apply(edit), null)
 
     private fun absorb(changed: Changed, edited: Utf16Range?): List<Utf16Range> {
-        val fresh = document.blocks()
+        val before = length
         length = document.utf16Len().toInt()
         val at = changed.at.toInt()
         val removed = changed.removed.toInt()
         val added = changed.added.toInt()
-        if (at + removed <= looks.size && looks.size - removed + added == fresh.size) {
-            val window = looks.subList(at, at + removed)
-            window.clear()
-            window.addAll(List(added) { null })
-        } else {
-            looks = MutableList(fresh.size) { null }
+        if (!follow(at, removed, added, moved = length - before)) {
+            list = ArrayList(document.blocks())
+            looks = MutableList(list.size) { null }
         }
         for (index in changed.reread) {
             if (index.toInt() < looks.size) looks[index.toInt()] = null
         }
-        blocks = fresh
         if (edited == null) return listOf(Utf16Range(0, length))
         // What lies between the blocks either side of the new ones, which
         // covers what the old blocks held and any blank lines that took
@@ -113,17 +114,49 @@ class EditorModel(val document: Document) : AutoCloseable {
     }
 
     /**
+     * Splices the blocks a change added into the list, and moves the ones
+     * after them by what the text moved, rather than reading every block
+     * across the boundary on each keystroke. Returns false where the
+     * change doesn't fit the list, which is then read whole.
+     */
+    private fun follow(at: Int, removed: Int, added: Int, moved: Int): Boolean {
+        if (at + removed > list.size) return false
+        val count = list.size - removed + added
+        // One more than the change added: the block after them says how
+        // far the rest moved, in units and in lines.
+        val fresh = document.blocksIn(at.toUInt(), (at + added + 1).toUInt())
+        if (fresh.size != minOf(added + 1, count - at)) return false
+        if (fresh.size > added) {
+            val old = list[at + removed]
+            val new = fresh[added]
+            if (new.range.from.toInt() - old.range.from.toInt() != moved) return false
+            val lines = new.line.toLong() - old.line.toLong()
+            // The entries are the model's own, so they move in place.
+            for (index in at + removed until list.size) {
+                val block = list[index]
+                block.range.from = (block.range.from.toInt() + moved).toUInt()
+                block.range.to = (block.range.to.toInt() + moved).toUInt()
+                block.line = (block.line.toLong() + lines).toUInt()
+            }
+        }
+        list.subList(at, at + removed).clear()
+        list.addAll(at, fresh.subList(0, added))
+        looks.subList(at, at + removed).clear()
+        looks.addAll(at, List(added) { null })
+        return true
+    }
+
+    /**
      * The markers that show for one selection and hide for the other, or the
      * other way round, as the ranges a view styles again. A `null` selection
      * is a view that isn't being edited.
      */
     fun flips(old: Utf16Range?, new: Utf16Range?): List<Flip> {
-        val indexes: Iterable<Int> = if (old == null || new == null) {
-            // Going in or out of editing shows or hides every marker.
-            blocks.indices
-        } else {
-            (blocksTouching(old) + blocksTouching(new)).toSortedSet()
-        }
+        // A marker shows only while a selection touches what reveals it,
+        // which lies in its block, so only the blocks either selection
+        // touches can flip, going in or out of editing too.
+        val indexes = sortedSetOf<Int>()
+        for (selection in listOfNotNull(old, new)) indexes.addAll(blocksTouching(selection))
         val flips = ArrayList<Flip>()
         for (index in indexes) {
             val look = look(index)

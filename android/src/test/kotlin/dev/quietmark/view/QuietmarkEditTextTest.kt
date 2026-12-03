@@ -38,6 +38,7 @@ import dev.quietmark.ffi.Document
 import dev.quietmark.ffi.DrawnBlock
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.Key
+import dev.quietmark.ffi.TextRange
 import dev.quietmark.ffi.messageOptions
 import dev.quietmark.ffi.noteOptions
 import org.junit.After
@@ -186,6 +187,33 @@ class QuietmarkEditTextTest {
         check(view, "joined into a fence")
     }
 
+    /**
+     * Typing, and the caret coming and going, restyle the paragraphs they
+     * touch and leave the rest of the text's spans alone.
+     */
+    @Test
+    fun anEditRestylesOnlyWhatItTouches() {
+        val view = editor((1..8).joinToString("\n\n") { "**p$it** with *more* text" }, focus = false)
+        fun last(): List<Any> {
+            val text = view.text as Spanned
+            val at = text.toString().lastIndexOf("**p8")
+            return text.getSpans(at, text.length, QuietmarkSpan::class.java).filter { text.getSpanStart(it) >= at }
+        }
+        val before = last()
+        assertTrue(before.isNotEmpty())
+        view.requestFocus()
+        view.setSelection(2)
+        settle(view)
+        connection(view).commitText("x", 1)
+        settle(view)
+        view.clearFocus()
+        settle(view)
+        val after = last()
+        assertEquals(before.size, after.size)
+        assertTrue(before.all { span -> after.any { it === span } })
+        check(view, "typed far above")
+    }
+
     @Test
     fun optionsAndThemeRestyleEverything() {
         val view = editor("```js\nlet a = 1\n```\n\nafter")
@@ -202,6 +230,7 @@ class QuietmarkEditTextTest {
         val text = view.markdown
         assertEquals(step, text, view.model.document.text())
         assertEquals(step, text.toByteArray().size, view.model.document.text().toByteArray().size)
+        assertEquals(step, view.model.document.blocks(), view.model.blocks)
         val focused = view.isFocused
         val start = view.selectionStart
         val end = view.selectionEnd
@@ -252,9 +281,16 @@ class QuietmarkEditTextTest {
 
     private fun describe(mark: LineMark): String = listOf(
         mark.height, mark.above, mark.spacingBefore, mark.firstIndent, mark.restIndent, mark.quote, mark.callout,
-        mark.indent, mark.code, mark.roundTop, mark.roundBottom, mark.table, mark.card?.block, mark.card?.height,
-        mark.folded,
+        mark.indent, mark.code, mark.roundTop, mark.roundBottom, mark.table, mark.card?.block?.let(::fromItsStart),
+        mark.card?.height, mark.folded,
     ).joinToString(" ")
+
+    /**
+     * A card's block counted from its own start. Its span says where it
+     * starts, and the view reads it from there.
+     */
+    private fun fromItsStart(block: DrawnBlock): DrawnBlock =
+        block.copy(range = TextRange(0u, block.range.to - block.range.from), caret = block.caret - block.range.from)
 
     private fun <T> spans(view: QuietmarkEditText, kind: Class<T>): List<T> {
         val text = view.text as Spanned
@@ -398,6 +434,37 @@ class QuietmarkEditTextTest {
         assertEquals(pressed[1].caret.toInt(), view.selectionStart)
     }
 
+    /**
+     * Typing above a card moves it without restyling it, and pressing it
+     * then reports where its block is now.
+     */
+    @Test
+    fun aCardMovedByTypingAboveReportsWhereItIsNow() {
+        val pressed = ArrayList<DrawnBlock>()
+        val view = editor("intro\n\n$$\nx^2\n$$\n\nafter") {
+            it.listener = object : QuietmarkEditText.Listener {
+                override fun onBlockPressed(view: QuietmarkEditText, block: DrawnBlock): Boolean {
+                    pressed.add(block)
+                    return true
+                }
+            }
+        }
+        val card = spans(view, LineSpan::class.java).single { it.mark.card != null }
+        view.setSelection(0)
+        connection(view).commitText("more ", 1)
+        view.setSelection(view.markdown.length)
+        settle(view)
+        assertTrue(spans(view, LineSpan::class.java).single { it.mark.card != null } === card)
+        val (x, y) = middle(view, card, x = WIDTH / 2f)
+        tap(view, x, y)
+        val expected = Document(view.markdown, noteOptions()).use { document ->
+            document.look().markers.firstNotNullOf { (it.glyph as? Glyph.Block)?.block }
+        }
+        assertEquals(expected.range, pressed.single().range)
+        assertEquals(expected.caret, pressed.single().caret)
+        assertEquals(expected.caret.toInt(), view.selectionStart)
+    }
+
     // MARK: Text
 
     @Test
@@ -473,6 +540,34 @@ class QuietmarkEditTextTest {
         settle(view)
         assertTrue(view.contentHeight > before)
         assertEquals(view.contentHeight, heights.last())
+    }
+
+    /**
+     * An empty editor, and the empty line after a final line break, are as
+     * tall as a line of text, so a message box doesn't jump when its first
+     * letter or a new line's first letter is typed. With no text the
+     * baseline, where the caret stands, is where the text's will be.
+     */
+    @Test
+    fun anEmptyLineIsAsTallAsALineOfText() {
+        fun height(text: String, setUp: (QuietmarkEditText) -> Unit = {}): Int {
+            val view = editor(text, focus = false, setUp = setUp)
+            assertEquals(text, view.measuredHeight, view.contentHeight)
+            return view.contentHeight
+        }
+        fun baseline(text: String): Int {
+            val view = editor(text, focus = false)
+            return view.totalPaddingTop + view.layout.getLineBaseline(0)
+        }
+        val line = height("a")
+        assertEquals("empty", line, height(""))
+        assertEquals("baseline", baseline("a"), baseline(""))
+        assertEquals("placeholder", line, height("") { it.placeholder = "Message" })
+        assertEquals("message options", line, height("") { it.options = messageOptions() })
+        val step = height("a\nb") - line
+        for (before in listOf("a", "# Heading", "> quote", "- item", "```\ncode\n```", "$$\nx\n$$", "| a |\n| - |\n| 1 |")) {
+            assertEquals("after $before", height(before) + step, height("$before\n"))
+        }
     }
 
     @Test
