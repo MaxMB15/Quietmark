@@ -170,7 +170,8 @@ editor.options = options
 `contentHeight` is the laid-out text's height with the padding, and
 `onContentHeightChanged` reports each change. A view that sets its own
 height from it grows as lines are added. An empty editor is as tall as one
-holding a line of text.
+holding a line of text, and so is the empty line after a final line break,
+so typing a line's first letter doesn't move anything below it.
 
 ## Theming
 
@@ -239,6 +240,9 @@ The two views follow the same core and the same corpus. Where they differ:
 - A fenced code block's background reaches the right edge, without the
   indent iOS leaves there.
 - `<kbd>` keys draw as pills with less space between neighbours.
+- On the empty line after a final line break, the caret stands a little
+  higher than the text typed there will. In an empty editor it stands
+  where the text will.
 - Inside a scroll view, a drag on an editor whose text can scroll moves
   the text; a drag on one whose text fits moves the scroll view.
 - Restyling in full, as a change of theme or options does, sets the whole

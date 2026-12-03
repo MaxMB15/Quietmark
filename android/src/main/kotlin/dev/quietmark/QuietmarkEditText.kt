@@ -21,7 +21,6 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.Layout
 import android.text.SpanWatcher
-import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextWatcher
 import android.util.AttributeSet
@@ -569,15 +568,9 @@ open class QuietmarkEditText @JvmOverloads constructor(
             hint = null
             return
         }
-        // The placeholder sits where the first line's text will.
-        val context = styleContext
-        val line = context.lineHeight.roundToInt()
-        val styled = SpannableString(shown)
-        styled.setSpan(
-            LineSpan(LineMark(height = line, above = context.above(context.body, line))), 0, styled.length,
-            Spanned.SPAN_INCLUSIVE_INCLUSIVE,
-        )
-        hint = styled
+        // The placeholder lays out as the empty text's line does, so the
+        // space that line takes puts it where the first line's text will.
+        hint = shown
     }
 
     private fun layoutWidth(): Int = max(width - totalPaddingLeft - totalPaddingRight, 0)
@@ -605,6 +598,36 @@ open class QuietmarkEditText @JvmOverloads constructor(
     /** The laid-out text's height with the padding, or -1 before layout. */
     val contentHeight: Int
         get() = layout?.let { it.height + totalPaddingTop + totalPaddingBottom } ?: -1
+
+    // The layout gives the empty line after a final line break, and the
+    // empty text's one line, the font's own height, since no span reaches
+    // a line without characters. The view pads that line to a body line's
+    // height, so an empty message box is as tall as one holding a line of
+    // text. With no text the baseline rises as a body line's does, so the
+    // caret and the placeholder sit where that text will.
+
+    override fun getCompoundPaddingTop(): Int = super.getCompoundPaddingTop() + emptyLineSpace(above = true)
+
+    override fun getCompoundPaddingBottom(): Int = super.getCompoundPaddingBottom() + emptyLineSpace(above = false)
+
+    /** What the empty last line lacks of a body line, above it or below it. */
+    private fun emptyLineSpace(above: Boolean): Int {
+        if (!ready) return 0
+        val layout = layout ?: return 0
+        val text = text ?: return 0
+        if (text.isNotEmpty() && text[text.length - 1] != '\n') return 0
+        val last = layout.lineCount - 1
+        val top = layout.getLineTop(last)
+        val line = styleContext.lineHeight.roundToInt()
+        val lacking = max(line - (layout.getLineBottom(last) - top), 0)
+        // After other lines the empty one keeps its place and only grows.
+        val rise = if (text.isEmpty()) {
+            (styleContext.above(styleContext.body, line) - (layout.getLineBaseline(last) - top)).coerceIn(0, lacking)
+        } else {
+            0
+        }
+        return if (above) rise else lacking - rise
+    }
 
     private fun checkContentHeight() {
         val height = contentHeight

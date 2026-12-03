@@ -542,6 +542,34 @@ class QuietmarkEditTextTest {
         assertEquals(view.contentHeight, heights.last())
     }
 
+    /**
+     * An empty editor, and the empty line after a final line break, are as
+     * tall as a line of text, so a message box doesn't jump when its first
+     * letter or a new line's first letter is typed. With no text the
+     * baseline, where the caret stands, is where the text's will be.
+     */
+    @Test
+    fun anEmptyLineIsAsTallAsALineOfText() {
+        fun height(text: String, setUp: (QuietmarkEditText) -> Unit = {}): Int {
+            val view = editor(text, focus = false, setUp = setUp)
+            assertEquals(text, view.measuredHeight, view.contentHeight)
+            return view.contentHeight
+        }
+        fun baseline(text: String): Int {
+            val view = editor(text, focus = false)
+            return view.totalPaddingTop + view.layout.getLineBaseline(0)
+        }
+        val line = height("a")
+        assertEquals("empty", line, height(""))
+        assertEquals("baseline", baseline("a"), baseline(""))
+        assertEquals("placeholder", line, height("") { it.placeholder = "Message" })
+        assertEquals("message options", line, height("") { it.options = messageOptions() })
+        val step = height("a\nb") - line
+        for (before in listOf("a", "# Heading", "> quote", "- item", "```\ncode\n```", "$$\nx\n$$", "| a |\n| - |\n| 1 |")) {
+            assertEquals("after $before", height(before) + step, height("$before\n"))
+        }
+    }
+
     @Test
     fun beginAndEndEditingMoveFocus() {
         val changes = ArrayList<Boolean>()
