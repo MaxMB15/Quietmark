@@ -1,0 +1,29 @@
+{
+  "name": "quietmark-example-web",
+  "private": true,
+  "version": "0.0.0",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "shots": "node scripts/shots.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "prosemirror-commands": "1.7.2",
+    "prosemirror-history": "1.5.2",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-model": "1.25.13",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-view": "1.44.0",
+    "quietmark": "workspace:^",
+    "quietmark-prosemirror": "workspace:^"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2",
+    "typescript": "^7.0.2",
+    "vite": "8.4.0"
+  }
+}

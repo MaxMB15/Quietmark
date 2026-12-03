@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Max Boksem -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quietmark editor</title>
+  </head>
+  <body>
+    <header class="bar">
+      <h1>Quietmark</h1>
+      <p class="hint">Live preview that never rewrites the Markdown.</p>
+      <div class="controls">
+        <button type="button" id="theme" aria-pressed="false">Dark</button>
+        <button type="button" id="readonly" aria-pressed="false">Read-only</button>
+        <button type="button" id="source" aria-pressed="true">Source</button>
+      </div>
+    </header>
+    <main class="panes">
+      <section class="pane" aria-label="Editor">
+        <div id="editor"></div>
+      </section>
+      <section class="pane source" id="source-pane" aria-label="The Markdown">
+        <div class="source-head">
+          <span>The Markdown, as stored</span>
+          <span id="bytes"></span>
+        </div>
+        <pre id="markdown"></pre>
+      </section>
+    </main>
+    <p class="status" id="status" role="status"></p>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
