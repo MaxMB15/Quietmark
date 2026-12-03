@@ -246,6 +246,10 @@ pub struct Options {
     pub html: bool,
     /// Blocks the app draws itself.
     pub blocks: Vec<BlockRule>,
+    /// The longest block, in characters, that reads as Markdown. A longer
+    /// one stays plain, all but a fence it starts with.
+    #[uniffi(default = 50000)]
+    pub max_block: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]

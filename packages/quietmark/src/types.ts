@@ -229,4 +229,9 @@ export interface Options {
   html: boolean;
   /** Blocks the app draws itself. */
   blocks: BlockRule[];
+  /**
+   * The longest block, in characters, that reads as Markdown. A longer one
+   * stays plain, all but a fence it starts with.
+   */
+  maxBlock: number;
 }

@@ -45,10 +45,22 @@ export function docOf(text: string, target: Schema = schema): Node {
   );
 }
 
+/**
+ * What an inline node with no text of its own, such as an app's mention
+ * chip, reads as: U+FFFC, one character for its one position, so offsets
+ * and positions stay one sum apart and the look reads it as a word.
+ */
+export const OBJECT = "\uFFFC";
+
+/** The text between two positions, with each line break as `\n`. */
+export function textBetween(node: Node, from: number, to: number): string {
+  return node.textBetween(from, to, "\n", OBJECT);
+}
+
 /** The text a document holds: its lines joined with `\n`. */
 export function textOf(doc: Node): string {
   const lines: string[] = [];
-  doc.forEach((line) => lines.push(line.textContent));
+  doc.forEach((line) => lines.push(textBetween(line, 0, line.content.size)));
   return lines.join("\n");
 }
 

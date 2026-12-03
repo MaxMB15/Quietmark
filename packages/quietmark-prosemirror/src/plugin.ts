@@ -33,7 +33,7 @@ import {
   showingKey,
   within,
 } from "./draw.js";
-import { offsetAt, posAt, sliceOf, textLength, textOf } from "./schema.js";
+import { offsetAt, posAt, sliceOf, textBetween, textLength, textOf } from "./schema.js";
 
 const HELD_MS = 250;
 const SAFE_LINK = /^(https?:|mailto:)/i;
@@ -77,7 +77,7 @@ function readChange(drawn: QuietmarkState, tr: Transaction, selection: Range | n
     head.doc = doc;
     return readAll(drawn, doc, selection);
   }
-  const insert = doc.textBetween(posAt(doc, fromOffset), posAt(doc, toBefore + chars), "\n");
+  const insert = textBetween(doc, posAt(doc, fromOffset), posAt(doc, toBefore + chars));
   const changed = core.replace({ from: fromOffset, to: toBefore }, insert);
   head.doc = doc;
 

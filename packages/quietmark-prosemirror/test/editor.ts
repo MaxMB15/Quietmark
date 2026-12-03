@@ -153,7 +153,9 @@ export function shown(view: EditorView): string {
     }
     if (!(node instanceof HTMLElement)) return;
     if (node.classList.contains("ProseMirror-widget") || node.contentEditable === "false") {
-      const glyph = widgetText(node);
+      // An inline node of the app's own, rather than a widget, is the one
+      // character it reads as.
+      const glyph = node.classList.contains("ProseMirror-widget") ? widgetText(node) : hidden ? "" : "\uFFFC";
       if (glyph === null) return;
       flush(offsetOf(node, 0));
       out += glyph;

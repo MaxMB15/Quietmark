@@ -335,6 +335,9 @@ fn read_options(body: &str) -> Result<Options, String> {
             ("math", Some(on)) => options.math = on,
             ("images", Some(on)) => options.images = on,
             ("html", Some(on)) => options.html = on,
+            ("max_block", _) if rest.parse::<usize>().is_ok() => {
+                options.max_block = rest.parse().unwrap_or(options.max_block);
+            }
             _ => return Err(format!("an option it doesn't know: {line}")),
         }
     }

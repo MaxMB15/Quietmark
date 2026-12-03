@@ -371,3 +371,91 @@ after‸
 
 after‸
 ```
+
+## A block past the longest one read stays plain
+
+A block reads again on every change in it, so past `max_block` characters
+it stays as written.
+
+```options
+max_block 30
+```
+
+```text
+**short** one
+
+**a block longer than the cap** here
+
+after‸
+```
+
+```view
+short one
+
+**a block longer than the cap** here
+
+after‸
+```
+
+## A fence past the longest block still reads from its lines
+
+````options
+max_block 12
+````
+
+````text
+```js
+let a = 1
+
+let b = 2
+```
+
+after‸
+````
+
+````view
+let a = 1
+
+let b = 2
+
+after‸
+````
+
+## A drawn fence past the longest block still draws
+
+````options
+max_block 12
+````
+
+````text
+```mermaid
+graph TD
+  a --> b
+```
+
+after‸
+````
+
+````view
+⟦mermaid⟧
+
+after‸
+````
+
+## What follows a fence in a block past the longest one stays plain
+
+````options
+max_block 12
+````
+
+````text
+```js
+let a = 1
+```
+**not bold**‸
+````
+
+````view
+let a = 1
+**not bold**‸
+````

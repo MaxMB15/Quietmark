@@ -121,8 +121,10 @@ describe("options", () => {
       images: true,
       html: true,
       blocks: [{ fence: "mermaid" }],
+      maxBlock: 50_000,
     });
     expect(messageOptions().bullets).toBe(false);
+    expect(messageOptions().maxBlock).toBe(50_000);
   });
 
   test("register a directive the app draws", () => {

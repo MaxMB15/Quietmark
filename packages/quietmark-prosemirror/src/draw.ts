@@ -10,6 +10,7 @@
 import { type BlockLook, type Marker, type Range, shows, type SpanStyle, touches } from "quietmark";
 import type { Node } from "prosemirror-model";
 import { Decoration, DecorationSet } from "prosemirror-view";
+import { textBetween } from "./schema.js";
 import { tablePads } from "./table.js";
 import { blockWidget, type DrawHooks, glyphWidget, padWidget, type TaskToggle } from "./widgets.js";
 
@@ -202,7 +203,7 @@ function decorate(
   });
 
   if (context.highlight && look.code.length > 0) {
-    const text = own.textBetween(0, own.content.size, "\n");
+    const text = textBetween(own, 0, own.content.size);
     for (const fence of look.code) {
       let tokens = tokenCache.get(fence);
       if (!tokens) {
@@ -218,7 +219,7 @@ function decorate(
   }
 
   if (look.tables.length > 0) {
-    const text = own.textBetween(0, own.content.size, "\n");
+    const text = textBetween(own, 0, own.content.size);
     for (const table of look.tables) {
       const delimiter = look.markers.findIndex(
         (marker) => marker.range.from === table.delimiter.from && marker.fold !== undefined,

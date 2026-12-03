@@ -130,6 +130,7 @@ export function readOptions(
     else if (word === "no-blocks") options.blocks = [];
     else if (word === "fence" && rest) options.blocks.push({ fence: rest } satisfies BlockRule);
     else if (word === "directive" && rest) options.blocks.push({ directive: rest });
+    else if (word === "max_block" && /^\d+$/.test(rest)) options.maxBlock = Number(rest);
     else if (switches[word] && on !== undefined) {
       (options as unknown as Record<string, boolean>)[switches[word]] = on;
     } else throw new Error(`an option it doesn't know: ${line}`);

@@ -63,6 +63,9 @@ impl Range {
     }
 }
 
+/// The longest block the presets read as Markdown, in characters.
+pub const MAX_BLOCK: usize = 50_000;
+
 /// What the look draws. A note turns on more of it than a message box.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
@@ -84,6 +87,10 @@ pub struct Options {
     pub html: bool,
     /// Blocks the app draws itself, such as a Mermaid fence.
     pub blocks: Vec<BlockRule>,
+    /// The longest block, in characters, that reads as Markdown. A block
+    /// reads again on every change in it, so a longer one stays plain,
+    /// all but a fence it starts with, which reads from its lines.
+    pub max_block: usize,
 }
 
 impl Options {
@@ -97,6 +104,7 @@ impl Options {
             images: true,
             html: true,
             blocks: vec![BlockRule::fence("mermaid")],
+            max_block: MAX_BLOCK,
         }
     }
 
@@ -110,6 +118,7 @@ impl Options {
             images: false,
             html: false,
             blocks: vec![BlockRule::fence("mermaid")],
+            max_block: MAX_BLOCK,
         }
     }
 }

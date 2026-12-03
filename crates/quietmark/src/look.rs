@@ -38,7 +38,17 @@ pub(crate) use open::{contains_ignoring_case, raw_end};
 
 /// How `text` looks.
 pub fn look(text: &str, options: &Options) -> Look {
+    // A block past the longest one stays plain, so a text that long reads
+    // block by block, as a document does.
+    if longer(text, options.max_block) {
+        return crate::Document::new(text, options.clone()).look();
+    }
     look_with(text, options, &Definitions::default())
+}
+
+/// Whether `text` has more than `max` characters.
+fn longer(text: &str, max: usize) -> bool {
+    text.len() > max && text.chars().count() > max
 }
 
 /// How `text` looks when it's one block of a longer text, whose other
@@ -82,6 +92,9 @@ pub(crate) fn read(
     after_held: bool,
     after: &str,
 ) -> Read {
+    if longer(text, options.max_block) {
+        return read_long(text, options);
+    }
     let prefix = if text.contains('[') { prefix } else { "" };
     let dollar = if options.math { dollar } else { None };
     if !after_held {
@@ -93,6 +106,73 @@ pub(crate) fn read(
     before.push_str(lead);
     before.push('\n');
     parse(text, options, &before, dollar, after)
+}
+
+/// Reads a block too long to parse on every change. A fence it starts with
+/// reads from its lines, as code or as a block the app draws, and the rest
+/// stays plain. A fence with no closing line reads as open, as the parser
+/// would read it.
+fn read_long(text: &str, options: &Options) -> Read {
+    let mut read = Read {
+        look: Look::default(),
+        calls: Vec::new(),
+        open: false,
+        held: false,
+    };
+    let Some((mark, length)) = lines::opening_fence(text, false) else {
+        return read;
+    };
+    let first = text.split('\n').next().unwrap_or("");
+    let info = first[length..].trim();
+    if mark == b'`' && info.contains('`') {
+        return read;
+    }
+    let closes = |line: &str| {
+        let rest = line.trim_start_matches(' ');
+        line.len() - rest.len() < 4
+            && lines::opening_fence(rest, false).is_some_and(|(each, count)| {
+                each == mark && count >= length && rest[count..].trim().is_empty()
+            })
+    };
+    // The code runs from the line after the opening one to the closing
+    // line, or to the end of the text when none closes it.
+    let inside = (first.len() + 1).min(text.len());
+    let mut at = inside;
+    let mut close = None;
+    for line in text[inside..].split_inclusive('\n') {
+        let content = line.trim_end_matches(['\n', '\r']);
+        if closes(content) {
+            close = Some((at, at + content.len()));
+            break;
+        }
+        at += line.len();
+    }
+    let (code_end, end) = close.unwrap_or((text.len(), text.len()));
+    let code = &text[inside..code_end];
+    let value = code.strip_suffix('\n').unwrap_or(code);
+    let mut words = info.splitn(2, char::is_whitespace);
+    let lang = words.next().filter(|lang| !lang.is_empty());
+    let meta = words.next().map(str::trim).filter(|meta| !meta.is_empty());
+    let lines_before = |offset: usize| text[..offset].matches('\n').count();
+    let column = end - text[..end].rfind('\n').map_or(0, |at| at + 1);
+    let node = Node::Code(markdown::mdast::Code {
+        value: value.to_owned(),
+        position: Some(markdown::unist::Position::new(
+            1,
+            1,
+            0,
+            lines_before(end) + 1,
+            column + 1,
+            end,
+        )),
+        lang: lang.map(str::to_owned),
+        meta: meta.map(str::to_owned),
+    });
+    let mut builder = Builder::new(text, options, 0, None);
+    builder.walk(&node, true, 0);
+    read.look = builder.finish();
+    read.open = close.is_none();
+    read
 }
 
 /// A list item for a text to follow after a blank line, so the text's first
