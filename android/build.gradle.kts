@@ -44,6 +44,11 @@ android {
                 test.systemProperty("jna.library.path", generated.resolve("host").path)
                 test.inputs.dir(generated.resolve("host"))
                 test.systemProperty("quietmark.corpus", rootDir.resolve("../corpus").path)
+                // TypingTiming runs only with -Pquietmark.timing=<label>.
+                test.systemProperty(
+                    "quietmark.timing",
+                    providers.gradleProperty("quietmark.timing").getOrElse(""),
+                )
                 test.maxHeapSize = "1g"
             }
         }
