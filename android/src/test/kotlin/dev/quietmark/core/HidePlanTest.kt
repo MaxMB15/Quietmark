@@ -4,19 +4,23 @@
 package dev.quietmark.core
 
 import dev.quietmark.ffi.BlockKind
+import dev.quietmark.ffi.Document
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.noteOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HidePlanTest {
     private fun plans(text: String, selection: Utf16Range?): List<HidePlan> {
-        EditorModel(text, noteOptions()).use { model ->
-            return model.blocks.indices.map { HidePlan.of(model.look(it), model.base(it), selection) }
-        }
+        EditorModel(text, noteOptions()).use { model -> return plans(model, selection) }
     }
+
+    private fun plans(model: EditorModel, selection: Utf16Range?): List<HidePlan> =
+        model.blocks.indices.map { HidePlan.of(model.look(it), model.base(it), selection, model.blocks[it].line.toInt()) }
 
     private fun runs(plans: List<HidePlan>, text: String): List<Pair<String, HidePlan.Mode>> =
         plans.flatMap { it.runs }.map { text.substring(it.range.start, it.range.end) to it.mode }
@@ -75,6 +79,46 @@ class HidePlanTest {
         val on = plans(text, caret(11))
         assertTrue(on.flatMap { it.cards }.isEmpty())
         assertFalse(runs(on, text).any { it.second == HidePlan.Mode.Syntax && it.first.contains("x^2") })
+    }
+
+    @Test
+    fun cardsCountFromTheTextsStart() {
+        // Each block's look counts from the block's start; a card's offsets
+        // and lines come out as the whole text read at once gives them.
+        val text = "😀 intro\n\n- a\n- b\n\n$$\nx^2\n$$\n\n```mermaid\ngraph\n```"
+        EditorModel(text, noteOptions()).use { model ->
+            val cards = plans(model, null).flatMap { it.cards }
+            assertEquals(2, cards.size)
+            assertEquals(model.document.look().markers.mapNotNull { (it.glyph as? Glyph.Block)?.block }, cards)
+            assertEquals(listOf(5u, 9u), cards.map { it.firstLine })
+        }
+    }
+
+    @Test
+    fun aCardTypedAboveIsFoundWhereAFreshReadPutsIt() {
+        // A view restyles only the blocks an edit touches, so a card keeps
+        // the block it was styled with while text typed above moves it. A
+        // press asks the model for the block on the card's line instead.
+        val text = StringBuilder("intro\n\n$$\nx^2\n$$\n\nafter")
+        EditorModel(text.toString(), noteOptions()).use { model ->
+            val styled = plans(model, null).flatMap { it.cards }.first()
+            for ((at, insert) in listOf(0 to "more ", 0 to "new\n\n", 3 to "é😀")) {
+                text.insert(at, insert)
+                val dirty = model.replace(Utf16Range.caret(at), insert)
+                val fresh = Document(text.toString(), noteOptions()).use { document ->
+                    document.look().markers.firstNotNullOf { (it.glyph as? Glyph.Block)?.block }
+                }
+                val start = fresh.range.from.toInt()
+                assertFalse(insert, dirty.any { it.start < fresh.range.to.toInt() && it.end > start })
+                assertNotEquals(insert, styled.range, fresh.range)
+                assertEquals(insert, fresh, model.drawnBlockStartingAt(start))
+                assertNull(insert, model.drawnBlockStartingAt(start + 1))
+                // The card's line tells how far the stored block moved.
+                val moved = styled.moved(start - styled.range.from.toInt())
+                assertEquals(insert, fresh.range, moved.range)
+                assertEquals(insert, fresh.caret, moved.caret)
+            }
+        }
     }
 
     @Test

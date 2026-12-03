@@ -286,11 +286,15 @@ class QuietmarkEditTextTest {
     ).joinToString(" ")
 
     /**
-     * A card's block counted from its own start. Its span says where it
-     * starts, and the view reads it from there.
+     * A card's block counted from its own start and line. Its span says
+     * where it starts, and a press asks the model for the rest.
      */
-    private fun fromItsStart(block: DrawnBlock): DrawnBlock =
-        block.copy(range = TextRange(0u, block.range.to - block.range.from), caret = block.caret - block.range.from)
+    private fun fromItsStart(block: DrawnBlock): DrawnBlock = block.copy(
+        range = TextRange(0u, block.range.to - block.range.from),
+        caret = block.caret - block.range.from,
+        firstLine = 0u,
+        lastLine = block.lastLine - block.firstLine,
+    )
 
     private fun <T> spans(view: QuietmarkEditText, kind: Class<T>): List<T> {
         val text = view.text as Spanned
@@ -460,8 +464,7 @@ class QuietmarkEditTextTest {
         val expected = Document(view.markdown, noteOptions()).use { document ->
             document.look().markers.firstNotNullOf { (it.glyph as? Glyph.Block)?.block }
         }
-        assertEquals(expected.range, pressed.single().range)
-        assertEquals(expected.caret, pressed.single().caret)
+        assertEquals(expected, pressed.single())
         assertEquals(expected.caret.toInt(), view.selectionStart)
     }
 

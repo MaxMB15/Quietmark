@@ -40,6 +40,7 @@ import dev.quietmark.ffi.Edit
 import dev.quietmark.core.EditorModel
 import dev.quietmark.core.Utf16Range
 import dev.quietmark.core.applyBackToFront
+import dev.quietmark.core.moved
 import dev.quietmark.core.selectedRange
 import dev.quietmark.core.utf16
 import dev.quietmark.ffi.BlockKind
@@ -47,7 +48,6 @@ import dev.quietmark.ffi.DrawnBlock
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.Key
 import dev.quietmark.ffi.Options
-import dev.quietmark.ffi.TextRange
 import dev.quietmark.ffi.noteOptions
 import java.net.URI
 import java.net.URLEncoder
@@ -714,12 +714,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
      */
     private fun cardBlock(text: Spanned, span: LineSpan): DrawnBlock? {
         val block = span.mark.card?.block ?: return null
-        val shift = text.getSpanStart(span) - block.range.from.toInt()
-        if (shift == 0) return block
-        return block.copy(
-            range = TextRange((block.range.from.toInt() + shift).toUInt(), (block.range.to.toInt() + shift).toUInt()),
-            caret = (block.caret.toInt() + shift).toUInt(),
-        )
+        return block.moved(text.getSpanStart(span) - block.range.from.toInt())
     }
 
     /**
@@ -876,8 +871,11 @@ open class QuietmarkEditText @JvmOverloads constructor(
         val end = layout.getLineEnd(line)
         if (start >= end) return null
         val paragraph = editable.getSpans(start, start + 1, LineSpan::class.java).firstOrNull()
-        // A card spans the line whatever its hidden text's width.
-        paragraph?.let { cardBlock(editable, it) }?.let { return Target.Block(it) }
+        // A card spans the line whatever its hidden text's width. It keeps
+        // the block as it was styled, so the model says where it is now.
+        if (paragraph?.mark?.card != null) {
+            return model.drawnBlockStartingAt(editable.getSpanStart(paragraph))?.let { Target.Block(it) }
+        }
         if (isEditable) {
             val slack = styleContext.dp(8f)
             for (span in editable.getSpans(start, end, GlyphSpan::class.java)) {

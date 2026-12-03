@@ -94,7 +94,7 @@ internal class Styler(
         val plans = model.blocksTouching(range).map { index ->
             val look = model.look(index)
             val base = model.base(index)
-            Triple(look, base, HidePlan.of(look, base, selection))
+            Triple(look, base, HidePlan.of(look, base, selection, model.blocks[index].line.toInt()))
         }
         for ((look, base) in plans) lineStyles(look, base)
         for ((look, base) in plans) spans(look, base)

@@ -6,6 +6,7 @@ package dev.quietmark.core
 import dev.quietmark.ffi.BlockInfo
 import dev.quietmark.ffi.Changed
 import dev.quietmark.ffi.Document
+import dev.quietmark.ffi.DrawnBlock
 import dev.quietmark.ffi.Edit
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.LinkTarget
@@ -168,6 +169,21 @@ class EditorModel(val document: Document) : AutoCloseable {
             }
         }
         return flips
+    }
+
+    /**
+     * The block drawn whole from the line that starts at [start], as a fresh
+     * read gives it, with offsets and lines from the text's start.
+     */
+    fun drawnBlockStartingAt(start: Int): DrawnBlock? {
+        for (index in blocksTouching(Utf16Range.caret(start))) {
+            val base = base(index)
+            for (marker in look(index).markers) {
+                val block = (marker.glyph as? Glyph.Block)?.block ?: continue
+                if (base + block.range.from.toInt() == start) return block.absolute(base, blocks[index].line.toInt())
+            }
+        }
+        return null
     }
 
     /**
