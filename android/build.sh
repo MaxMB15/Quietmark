@@ -13,7 +13,8 @@
 # emulator.
 #
 # Needs cargo-ndk and an NDK it can find (ANDROID_NDK_HOME, or the newest
-# one under ANDROID_HOME/ndk).
+# one under ANDROID_HOME, ANDROID_SDK_ROOT or Android Studio's default SDK
+# folder).
 #
 # Output, all ignored by git:
 #   android/generated/jniLibs/<abi>/libquietmark_ffi.so
@@ -62,11 +63,24 @@ cargo "$toolchain" ndk "${ndk_targets[@]}" -P "$platform" -o "$generated/jniLibs
 if [[ "$profile" == release ]]; then
   # cargo-ndk's link keeps the standard library's debug info, which is
   # three quarters of each library. The NDK's own strip drops it.
+  # The NDK is found as cargo-ndk finds it: ANDROID_NDK_HOME, else the
+  # newest under the SDK, which is ANDROID_HOME, ANDROID_SDK_ROOT or
+  # Android Studio's default folder. A find that fails must not stop the
+  # script, which pipefail would do without a word.
   ndk="${ANDROID_NDK_HOME:-}"
-  if [[ -z "$ndk" && -n "${ANDROID_HOME:-}" ]]; then
-    ndk="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
+  sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+  if [[ -z "$sdk" ]]; then
+    for guess in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do
+      if [[ -d "$guess" ]]; then sdk="$guess" && break; fi
+    done
   fi
-  strip_tool="$(find "$ndk/toolchains/llvm/prebuilt" -path '*/bin/llvm-strip' 2>/dev/null | head -n 1)"
+  if [[ -z "$ndk" && -n "$sdk" ]]; then
+    ndk="$(find "$sdk/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+  fi
+  strip_tool=""
+  if [[ -n "$ndk" ]]; then
+    strip_tool="$(find "$ndk/toolchains/llvm/prebuilt" -path '*/bin/llvm-strip' 2>/dev/null | head -n 1 || true)"
+  fi
   if [[ -n "$strip_tool" ]]; then
     for abi in "${abis[@]}"; do "$strip_tool" --strip-debug "$generated/jniLibs/$abi/libquietmark_ffi.so"; done
   else
