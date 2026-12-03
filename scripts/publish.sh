@@ -101,12 +101,14 @@ echo
 ls -l "$out"
 echo
 
+sent=0
 for name in "${packages[@]}"; do
   tarball="$out/$name-$version.tgz"
   if [[ -n "$(npm view "$name@$version" version 2>/dev/null)" ]]; then
     echo "$name@$version is already on npm, so it's skipped"
     continue
   fi
+  sent=$((sent + 1))
   case "$mode" in
     publish) npm publish ${tag[@]+"${tag[@]}"} "$tarball" ;;
     dry-run) npm publish --dry-run ${tag[@]+"${tag[@]}"} "$tarball" ;;
@@ -114,6 +116,10 @@ for name in "${packages[@]}"; do
   esac
 done
 
+if [[ "$sent" -eq 0 ]]; then
+  echo "Nothing to do: every package's $version is already on npm."
+  exit 0
+fi
 case "$mode" in
   publish) echo "Published $version." ;;
   dry-run) echo "Dry run of $version done; nothing was published." ;;

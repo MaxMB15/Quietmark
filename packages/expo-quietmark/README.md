@@ -61,7 +61,7 @@ pnpm ios        # or: pnpm android
 
 To try a packed copy the way npm would install it, run `pnpm pack` in
 `packages/expo-quietmark`, which builds the cores first, and install the
-`.tgz` it writes into an app with `npm install path/to/expo-quietmark-0.1.0.tgz`.
+`.tgz` it writes into an app with `npm install path/to/expo-quietmark-<version>.tgz`.
 
 ## Usage
 

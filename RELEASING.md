@@ -62,8 +62,8 @@ If the script stops part way, fix the cause and run it again. It skips any
 package whose version is already on npm.
 
 You can tag the commit, `v0.1.0` for the first version, and push the tag.
-The release workflow then finds all three versions on npm and stages
-nothing.
+The release workflow then finds all three versions on npm, stages
+nothing and says so.
 
 ## Trusted publishing
 
