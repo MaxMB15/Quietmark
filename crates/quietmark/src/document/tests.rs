@@ -408,9 +408,9 @@ fn a_fence_in_a_quote_takes_in_the_line_after_it() {
 
 #[test]
 fn a_label_matches_as_the_parser_matches_it() {
-    // The parser drops the first gap of a label that starts with no white
-    // space, so `[r ef]` and `[re f]` match `[ref]` but not `[ r ef]`, and
-    // the gap after a quote's line break leaves its `>` in the label.
+    // A label's gaps collapse, so `[r ef]` matches `[ r  ef]` but not
+    // `[ref]`, and the gap after a quote's line break leaves its `>` in the
+    // label.
     for text in [
         "[r ef]\n\n[ref]:t",
         "[re f]\n\n[ref]: t",
@@ -430,13 +430,15 @@ fn a_label_matches_as_the_parser_matches_it() {
         }
     }
     let document = Document::new("[r ef]\n\n[ref]:t", Options::note());
+    assert!(document.blocks()[0].look.links.is_empty());
+    let document = Document::new("[r ef]\n\n[ r  ef]:t", Options::note());
     assert_eq!(document.blocks()[0].look.links.len(), 1);
     // A definition that comes or goes reads the block that uses it again.
     let mut document = Document::new("[r ef]\n\nx", Options::note());
-    document.replace(Range::new(8, 9), "[ref]: t");
+    document.replace(Range::new(8, 9), "[R Ef]: t");
     assert_eq!(document.blocks()[0].look.links.len(), 1);
     assert_reads_whole(&document, "");
-    document.replace(Range::new(8, 16), "x");
+    document.replace(Range::new(8, 17), "x");
     assert!(document.blocks()[0].look.links.is_empty());
     assert_reads_whole(&document, "");
 }

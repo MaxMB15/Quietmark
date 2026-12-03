@@ -317,22 +317,14 @@ pub(crate) fn could_use(text: &str, words: &[String]) -> bool {
 }
 
 /// The identifier the parser gives a label as written, which a reference
-/// and a definition match on: its white space collapsed to single spaces,
-/// lower case, then upper case, then lower case again. When the label
-/// starts with no white space, the parser drops its first gap altogether.
+/// and a definition match on: its white space trimmed and collapsed to
+/// single spaces, lower case, then upper case, then lower case again.
 pub(crate) fn identifier(label: &str) -> String {
-    let mut words = label.split(is_gap).filter(|word| !word.is_empty());
-    let mut out = String::with_capacity(label.len());
-    out.extend(words.next());
-    let mut gap = label.starts_with(is_gap);
-    for word in words {
-        if gap {
-            out.push(' ');
-        }
-        gap = true;
-        out.push_str(word);
-    }
-    out.to_lowercase().to_uppercase().to_lowercase()
+    let words: Vec<&str> = label
+        .split(is_gap)
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.join(" ").to_lowercase().to_uppercase().to_lowercase()
 }
 
 /// The white space of a label, which is less than Unicode's.
@@ -343,8 +335,8 @@ fn is_gap(c: char) -> bool {
 /// `text` with its case folded as the parser folds a label: lower case,
 /// then upper case, a character at a time, which gives what folding the
 /// whole does, so a folded word is in the folded text whenever the word,
-/// in any case, is in the text. Its white space is left out, since the
-/// parser may drop a gap in a label.
+/// in any case, is in the text. Its white space is left out, since a
+/// label's gaps collapse to one space whatever they hold.
 fn fold(text: &str) -> String {
     if text.is_ascii() {
         return text

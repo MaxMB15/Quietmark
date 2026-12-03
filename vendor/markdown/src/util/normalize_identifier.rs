@@ -59,7 +59,10 @@ pub fn normalize_identifier(value: &str) -> String {
         }
         // First non-whitespace we see after whitespace.
         else if in_whitespace {
-            if start != 0 {
+            // A space before each word but the first. Asking whether
+            // `start` is `0` left out the first gap when the value starts
+            // with a word, so `r ef` matched `ref`.
+            if !result.is_empty() {
                 result.push(' ');
             }
 

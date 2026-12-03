@@ -684,6 +684,18 @@ fn reads_a_table_after_a_head_a_lazy_line_ends() {
     assert_eq!(table.range.from, at(text, "\n\n") + 2);
 }
 
+/// A label matches a definition with the same words, whatever its gaps
+/// and case. Stock markdown 1.0.0 also leaves out the first gap of a label
+/// that starts with a word, so `[r ef]` matched `[ref]:`.
+#[test]
+fn matches_a_label_word_for_word() {
+    let options = Options::note();
+    assert!(look("[r ef]\n\n[ref]: t", &options).links.is_empty());
+    assert!(look("[ref]\n\n[r ef]: t", &options).links.is_empty());
+    assert_eq!(look("[R  Ef]\n\n[ r ef ]: t", &options).links.len(), 1);
+    assert_eq!(look("[r\nef]\n\n[r ef]: t", &options).links.len(), 1);
+}
+
 /// Text built at random from bits of syntax, to find the panics no list
 /// of cases thought of.
 #[test]

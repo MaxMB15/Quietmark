@@ -3,9 +3,9 @@
 ## markdown 1.0.0
 
 `vendor/markdown` is [markdown](https://crates.io/crates/markdown) 1.0.0 as
-published on crates.io (MIT, see `vendor/markdown/license`), with two
-changes, one in `src/construct/list_item.rs` and one in
-`src/construct/gfm_table.rs`. The root `Cargo.toml` swaps it in through
+published on crates.io (MIT, see `vendor/markdown/license`), with three
+changes, in `src/construct/list_item.rs`, `src/construct/gfm_table.rs` and
+`src/util/normalize_identifier.rs`. The root `Cargo.toml` swaps it in through
 `[patch.crates-io]`, so every build made from this repository uses it: the
 tests, the WebAssembly package and the Apple framework.
 
@@ -33,9 +33,15 @@ headings, so the next table whose head started with `|` counted a cell too
 many and read as text (`> b\n| a |\n| - |\n\n| a |\n| - |`). The change
 clears it when the head backs out.
 
+**Labels.** A reference and a definition match when their labels have the
+same words, with gaps collapsed and case folded. The port of that rule left
+out a label's first gap when the label started with a word, so `[r ef]`
+matched `[ref]:` and `[ab c]` matched `[a bc]:`. The change keeps a space
+between every two words, as micromark and CommonMark do.
+
 The `quietmark` crate still names `markdown = "1.0.0"`. A build of it from
 crates.io gets the stock parser: its `catch_unwind` guard reads text the
-list bug panics on as empty where panics unwind, and the table bug stays.
+list bug panics on as empty where panics unwind, and the other two stay.
 
-When a markdown release fixes both, delete this folder and the
+When a markdown release fixes all three, delete this folder and the
 `[patch.crates-io]` and `exclude` entries in the root `Cargo.toml`.
