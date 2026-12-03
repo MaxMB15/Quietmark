@@ -6,8 +6,8 @@ caret is away from it and shows again when the caret reaches it, and
 tables, formulas and pictures draw as they will read.
 
 The editor is a native view on the Quietmark Rust core. On iOS it wraps the
-Swift editor in [`apple/`](../../apple), and on Android the Kotlin editor
-in [`android/`](../../android). The props, events and ref methods below
+Swift editor in [`apple/`](https://github.com/MaxMB15/Quietmark/tree/main/apple), and on Android the Kotlin editor
+in [`android/`](https://github.com/MaxMB15/Quietmark/tree/main/android). The props, events and ref methods below
 are the same on both. [Platform differences](#platform-differences) lists
 where the two behave differently.
 
@@ -44,9 +44,9 @@ the Swift or Kotlin sources. The native builds read from `ios/Vendor` and
 `android/Vendor`, which that command fills and git ignores.
 `pnpm vendor --ios` or `pnpm vendor --android` fills only one. Building
 both cores needs a Mac with Xcode and the Rust toolchain that
-[apple/README.md](../../apple/README.md#building-the-core) lists, plus the
+[apple/README.md](https://github.com/MaxMB15/Quietmark/blob/main/apple/README.md#building-the-core) lists, plus the
 Android SDK, an NDK and the Rust targets that
-[android/README.md](../../android/README.md#building-the-core) lists. The
+[android/README.md](https://github.com/MaxMB15/Quietmark/blob/main/android/README.md#building-the-core) lists. The
 iOS core builds only on a Mac, so elsewhere `pnpm vendor` fills
 `android/Vendor` alone.
 
@@ -248,5 +248,5 @@ show and edit the same Markdown. On Android:
 - Inside a `ScrollView`, a drag on an editor whose text can scroll moves
   the text. A drag on one whose text fits moves the `ScrollView`.
 
-[android/README.md](../../android/README.md#differences-from-ios) has the
+[android/README.md](https://github.com/MaxMB15/Quietmark/blob/main/android/README.md#differences-from-ios) has the
 full list for the native view.

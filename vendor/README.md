@@ -7,7 +7,7 @@ published on crates.io (MIT, see `vendor/markdown/license`), with three
 changes, in `src/construct/list_item.rs`, `src/construct/gfm_table.rs` and
 `src/util/normalize_identifier.rs`. The root `Cargo.toml` swaps it in through
 `[patch.crates-io]`, so every build made from this repository uses it: the
-tests, the WebAssembly package and the Apple framework.
+tests, the WebAssembly package, the Apple framework and the Android libraries.
 
 **Lists.** To find where a list item ends, the list resolver skipped past
 every list item that came right after it with no event between. That only
