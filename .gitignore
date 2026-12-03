@@ -3,6 +3,20 @@ target/
 node_modules/
 dist/
 
+# Apple builds: frameworks, bindings and SwiftPM state are made by
+# apple/build.sh and the Expo module's vendor script.
+apple/build/
+apple/.build/
+apple/Sources/QuietmarkCore/Generated/
+.swiftpm/
+xcuserdata/
+DerivedData/
+packages/expo-quietmark/ios/Vendor/
+packages/expo-quietmark/build/
+packages/expo-quietmark/example/ios/
+packages/expo-quietmark/example/android/
+packages/expo-quietmark/example/.expo/
+
 # Editors and OS
 .vscode/
 .idea/
