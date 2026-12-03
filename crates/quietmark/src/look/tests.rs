@@ -240,6 +240,29 @@ fn lays_out_a_table() {
 }
 
 #[test]
+fn finds_a_delimiter_row_after_a_lone_carriage_return() {
+    // The parser ends a line at a lone `\r`, where a line here goes on to
+    // the next `\n`, so the delimiter row shares the header's line, and the
+    // line after it stays as it is.
+    let text = "f\r|-\nxyz";
+    let look = look(text, &Options::note());
+    let [table] = look.tables.as_slice() else {
+        panic!("one table");
+    };
+    assert_eq!(table.delimiter, Range::new(2, 4));
+    let delimiter = look
+        .markers
+        .iter()
+        .find(|marker| marker.range == table.delimiter)
+        .expect("the delimiter row is a marker");
+    assert_eq!(delimiter.fold, None);
+    assert!(look.markers.iter().all(|marker| marker.range.from < 5));
+    // In a quote the marks before the row stay.
+    let quoted = super::look("> f\r> |-\n", &Options::note());
+    assert_eq!(quoted.tables[0].delimiter, Range::new(6, 8));
+}
+
+#[test]
 fn keeps_an_escaped_pipe_in_its_cell() {
     let text = "| a \\| b | c \\|\n|---|---|\n";
     let look = look(text, &Options::note());
@@ -645,6 +668,32 @@ fn reads_a_list_after_an_item_a_fence_ends() {
             toggle_task(text, at);
         }
     }
+}
+
+/// A table head in a quote that a lazy line ends. Stock markdown 1.0.0
+/// keeps the head's last `|` in mind past it, and the next table whose head
+/// starts with `|` then reads as text; the copy in `vendor/markdown` forgets
+/// it.
+#[test]
+fn reads_a_table_after_a_head_a_lazy_line_ends() {
+    let text = "> b\n| a |\n| - |\n\n| a |\n| - |";
+    let look = look(text, &Options::note());
+    let [table] = look.tables.as_slice() else {
+        panic!("one table in {:?}", look.tables);
+    };
+    assert_eq!(table.range.from, at(text, "\n\n") + 2);
+}
+
+/// A label matches a definition with the same words, whatever its gaps
+/// and case. Stock markdown 1.0.0 also leaves out the first gap of a label
+/// that starts with a word, so `[r ef]` matched `[ref]:`.
+#[test]
+fn matches_a_label_word_for_word() {
+    let options = Options::note();
+    assert!(look("[r ef]\n\n[ref]: t", &options).links.is_empty());
+    assert!(look("[ref]\n\n[r ef]: t", &options).links.is_empty());
+    assert_eq!(look("[R  Ef]\n\n[ r ef ]: t", &options).links.len(), 1);
+    assert_eq!(look("[r\nef]\n\n[r ef]: t", &options).links.len(), 1);
 }
 
 /// Text built at random from bits of syntax, to find the panics no list

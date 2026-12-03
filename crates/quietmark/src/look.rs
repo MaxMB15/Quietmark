@@ -51,7 +51,7 @@ pub fn look_with(text: &str, options: &Options, defined: &Definitions) -> Look {
     } else {
         None
     };
-    parse(text, options, &prefix, dollar).look
+    parse(text, options, &prefix, dollar, "").look
 }
 
 /// What one block of a longer text reads as.
@@ -70,26 +70,29 @@ pub(crate) struct Read {
 
 /// Reads one block of a longer text. `prefix` is [`Labels::prefix`] of the
 /// definitions the text holds, `dollar` is the stand-in the whole text
-/// takes, and `after_held` says whether the block before ends as
-/// [`Read::held`] says, so the block parses as it does in the whole.
+/// takes, `after_held` says whether the block before ends as [`Read::held`]
+/// says, and `after` is what the whole text goes on with right after the
+/// block, which it parses before, as there: its line break, and the blank
+/// lines after that when indented code could take them in.
 pub(crate) fn read(
     text: &str,
     options: &Options,
     prefix: &str,
     dollar: Option<u8>,
     after_held: bool,
+    after: &str,
 ) -> Read {
     let prefix = if text.contains('[') { prefix } else { "" };
     let dollar = if options.math { dollar } else { None };
     if !after_held {
-        return parse(text, options, prefix, dollar);
+        return parse(text, options, prefix, dollar, after);
     }
     let lead = held_lead(text);
     let mut before = String::with_capacity(prefix.len() + lead.len() + 2);
     before.push_str(prefix);
     before.push_str(lead);
     before.push('\n');
-    parse(text, options, &before, dollar)
+    parse(text, options, &before, dollar, after)
 }
 
 /// A list item for a text to follow after a blank line, so the text's first
@@ -110,16 +113,23 @@ pub(crate) fn stand_in_of(counts: &[usize; 128]) -> Option<u8> {
     dollars::stand_in_of(counts)
 }
 
-/// Parses `text` after `prefix`, with each `$` that isn't math swapped for
-/// `dollar`, and walks what it holds.
-fn parse(text: &str, options: &Options, prefix: &str, dollar: Option<u8>) -> Read {
+/// Parses `text` after `prefix` and before `after`, with each `$` that
+/// isn't math swapped for `dollar`, and walks what it holds.
+fn parse(text: &str, options: &Options, prefix: &str, dollar: Option<u8>, after: &str) -> Read {
     // The other blocks' definitions go before the text, so a reference in
     // it finds them, and the nodes they make are left out by where they
     // start. Ahead of the text they can't change how it reads, as they
     // could after it if it ended in an open block.
-    let mut source = String::with_capacity(prefix.len() + text.len());
+    let mut source = String::with_capacity(prefix.len() + text.len() + after.len());
     source.push_str(&dollars::guard(prefix, dollar));
     source.push_str(&dollars::guard(text, dollar));
+    // The parser reads a last line at the very end of what it parses
+    // differently from one a line break ends: a lazy line that could start
+    // a fence or raw HTML, such as a lone backtick under a quote, stays out
+    // of the quote. So a block the whole text goes on past ends in its
+    // line break, as it does there. `after` holds only white space and line
+    // breaks, which have no `$` to guard.
+    source.push_str(after);
 
     // An empty look is the safe answer for a text the parser can't read.
     let Some(root) = crate::parse::mdast(&source, &parse_options(options)) else {
@@ -148,7 +158,19 @@ fn parse(text: &str, options: &Options, prefix: &str, dollar: Option<u8>) -> Rea
         builder.walk(node, true, 0);
     }
     let held = builder.ends_held(&nodes);
-    let mut open = builder.ends_open(&nodes);
+    // A node that reaches past the text into what comes after takes in the
+    // lines there, as a fence in a quote whose last line is only a `>`
+    // does with the blank line after it, or indented code with an indented
+    // blank line: the whole text counts those lines in the code, blank as
+    // they are. Read together with what follows, the block reads as it does
+    // there, so it counts as open.
+    let end = prefix.len() + text.len();
+    let reaches = root
+        .children()
+        .and_then(|children| children.last())
+        .and_then(Node::position)
+        .is_some_and(|position| position.end.offset > end);
+    let mut open = reaches || builder.ends_open(&nodes);
     if options.html {
         open |= builder.html_blocks(&nodes);
     }
@@ -194,38 +216,52 @@ pub(crate) fn unreadable(text: &str, options: &Options) -> bool {
 /// A block reads after only the definitions it could use, so a note with
 /// many of them doesn't parse them all again for every block, and one that
 /// comes or goes reads again only the blocks that could use it. A reference
-/// matches a definition when their labels match with white space collapsed
-/// and case folded, so each word of the label, folded, is somewhere in the
-/// folded text of any block that uses it. The longest word rules out the
-/// most blocks.
+/// matches a definition when their labels give the same [`identifier`],
+/// which collapses white space and folds case, and drops the first gap of a
+/// label that starts with no white space, so `[r ef]` matches `[ref]`. Each
+/// word of an identifier, folded, is then somewhere in the folded text of
+/// any block that uses it once its white space is taken out. The longest
+/// word rules out the most blocks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Labels(Vec<Label>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Label {
-    /// The definition as a line of its own, as `[label]: x` or
-    /// `[^label]: x`, and a blank line, since a link's definition right
-    /// after a footnote's would go on the footnote's text.
+    /// The definition as a line of its own, as `[ id]: x` or `[^id]: x`,
+    /// and a blank line, since a link's definition right after a footnote's
+    /// would go on the footnote's text.
     line: String,
-    /// The label's longest word, folded.
+    /// The identifier's longest word, folded.
     word: String,
 }
 
 impl Labels {
     pub fn new(defined: &Definitions) -> Self {
-        let labels = defined
-            .links
+        let links = defined.links.iter().map(|link| {
+            // A space before the identifier keeps the parser from dropping
+            // its first gap again, and keeps one that starts with `^` a
+            // link's rather than a footnote's.
+            let space = if link.id.contains(' ') || link.id.starts_with('^') {
+                " "
+            } else {
+                ""
+            };
+            (format!("[{space}{}]: x\n\n", link.id), &link.id)
+        });
+        let notes = defined
+            .notes
             .iter()
-            .map(|link| ("", &link.label))
-            .chain(defined.notes.iter().map(|note| ("^", &note.label)));
+            .map(|note| (format!("[^{}]: x\n\n", note.id), &note.id));
         let mut out = Vec::new();
-        for (caret, label) in labels {
-            let words: Vec<&str> = label.split_whitespace().collect();
-            let Some(longest) = words.iter().max_by_key(|word| word.len()) else {
+        for (line, id) in links.chain(notes) {
+            let Some(longest) = id.split(is_gap).max_by_key(|word| word.len()) else {
                 continue;
             };
+            if longest.is_empty() {
+                continue;
+            }
             out.push(Label {
-                line: format!("[{caret}{}]: x\n\n", words.join(" ")),
+                line,
                 word: fold(longest),
             });
         }
@@ -280,15 +316,37 @@ pub(crate) fn could_use(text: &str, words: &[String]) -> bool {
     words.iter().any(|word| folded.contains(word.as_str()))
 }
 
+/// The identifier the parser gives a label as written, which a reference
+/// and a definition match on: its white space trimmed and collapsed to
+/// single spaces, lower case, then upper case, then lower case again.
+pub(crate) fn identifier(label: &str) -> String {
+    let words: Vec<&str> = label
+        .split(is_gap)
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.join(" ").to_lowercase().to_uppercase().to_lowercase()
+}
+
+/// The white space of a label, which is less than Unicode's.
+fn is_gap(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | ' ')
+}
+
 /// `text` with its case folded as the parser folds a label: lower case,
 /// then upper case, a character at a time, which gives what folding the
 /// whole does, so a folded word is in the folded text whenever the word,
-/// in any case, is in the text.
+/// in any case, is in the text. Its white space is left out, since a
+/// label's gaps collapse to one space whatever they hold.
 fn fold(text: &str) -> String {
     if text.is_ascii() {
-        return text.to_ascii_uppercase();
+        return text
+            .bytes()
+            .filter(|&byte| !is_gap(char::from(byte)))
+            .map(|byte| char::from(byte.to_ascii_uppercase()))
+            .collect();
     }
     text.chars()
+        .filter(|&c| !is_gap(c))
         .flat_map(char::to_lowercase)
         .flat_map(char::to_uppercase)
         .collect()

@@ -359,6 +359,142 @@ fn a_list_after_an_item_a_fence_ends() {
 }
 
 #[test]
+fn a_block_reads_with_the_line_break_after_it() {
+    // A lazy line that could start a fence or raw HTML stays out of the
+    // quote above it only where the text ends right after it, so a block
+    // the text goes on past reads with its line break.
+    for text in [
+        ">t\n`\n",
+        ">t\n`\n\nx",
+        ">t\n~~\n\nx",
+        ">t\n<a\n\nx",
+        "> - t\n`\n\nx",
+        ">t\r\n`\r\n\r\nx",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+    // Typing the lazy line reads it into the quote too.
+    let mut document = Document::new(">t\n\n\nx", Options::note());
+    document.replace(Range::caret(3), "`");
+    assert_eq!(document.text(), ">t\n`\n\nx");
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_fence_in_a_quote_takes_in_the_line_after_it() {
+    // A fence in a quote whose last line is only a `>` reaches into the
+    // blank line after it, so that line shows as code in the whole text,
+    // and the block reads together with the one after.
+    for text in [
+        ">```\n>\n",
+        ">```\n>\n\nx",
+        ">```\n>a\n>\n\nx",
+        ">```\n>\n>\n\n\nx",
+        "> - ```\n>   a\n>\n\nx",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+    let document = Document::new(">```\n>\n\nx", Options::note());
+    assert_eq!(document.blocks().len(), 1);
+    // A closed fence doesn't reach past its closing line.
+    let document = Document::new(">```\n>a\n>```\n>\n\nx", Options::note());
+    assert_eq!(document.blocks().len(), 2);
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_label_matches_as_the_parser_matches_it() {
+    // A label's gaps collapse, so `[r ef]` matches `[ r  ef]` but not
+    // `[ref]`, and the gap after a quote's line break leaves its `>` in the
+    // label.
+    for text in [
+        "[r ef]\n\n[ref]:t",
+        "[re f]\n\n[ref]: t",
+        "x [r ef]\n\n[ r ef]: t",
+        "x [ r ef]\n\n[ r ef]: t",
+        "x [R  Ef]\n\n[ref]: t",
+        "> [r\n> ef]\n\n[r> ef]: t",
+        "> [r\n> ef]: t\n\n[ r> ef]",
+        "- [r\n  ef]\n\n[ref]: t",
+        "x[^a b]\n\n[^a b]: t",
+        "x[^a]\n\n[^ a]: t",
+        "[r\u{a0}ef]\n\n[r\u{a0}ef]: t",
+        "[r\u{a0}ef]\n\n[r ef]: t",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+    let document = Document::new("[r ef]\n\n[ref]:t", Options::note());
+    assert!(document.blocks()[0].look.links.is_empty());
+    let document = Document::new("[r ef]\n\n[ r  ef]:t", Options::note());
+    assert_eq!(document.blocks()[0].look.links.len(), 1);
+    // A definition that comes or goes reads the block that uses it again.
+    let mut document = Document::new("[r ef]\n\nx", Options::note());
+    document.replace(Range::new(8, 9), "[R Ef]: t");
+    assert_eq!(document.blocks()[0].look.links.len(), 1);
+    assert_reads_whole(&document, "");
+    document.replace(Range::new(8, 17), "x");
+    assert!(document.blocks()[0].look.links.is_empty());
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn indented_code_takes_in_the_indented_blank_lines_after_it() {
+    // Indented code goes on over a blank line indented as far as code, and
+    // over the blank lines before that one, so the whole text shows them as
+    // code, and a block reads with them.
+    for text in [
+        "    `\n    ",
+        "    `\n    \nx",
+        "    `\n\n    ",
+        "    a\n\n\n    \n\nx",
+        "    a\n  \n\t\nx",
+        "- a\n\n      `\n      ",
+        "- a\n\n      b\n      \n\nx",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+    // Indenting a blank line that far reads it into the code, and taking
+    // the spaces out again reads it back out.
+    let mut document = Document::new("    a\n\nx", Options::note());
+    document.replace(Range::caret(6), "    ");
+    assert_eq!(document.text(), "    a\n    \nx");
+    assert_reads_whole(&document, "");
+    document.replace(Range::new(6, 10), "");
+    assert_reads_whole(&document, "");
+    // A blank line indented less leaves the blocks apart.
+    let document = Document::new("    a\n  \nx", Options::note());
+    assert_eq!(document.blocks().len(), 2);
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_delimiter_row_can_share_the_header_line() {
+    // After a header row that ends in a lone `\r`, the delimiter row is the
+    // rest of that line, so the line after it is the block's no more than
+    // the whole text's.
+    for text in [
+        "f\r|-\n",
+        "f\r|-\nxyz",
+        "f  \r|-\n\nx",
+        "> f\r> |-\n\n> y",
+        "- f\r  |-\n\nx",
+        "f\r|-\r\nx",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+}
+
+#[test]
 fn an_edit_out_of_order_changes_nothing() {
     let mut document = Document::new("abc", Options::note());
     let edit = |ranges: &[(usize, usize)]| Edit {

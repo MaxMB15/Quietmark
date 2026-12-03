@@ -443,6 +443,9 @@ pub fn head_delimiter_start(tokenizer: &mut Tokenizer) -> State {
 
     if tokenizer.lazy || tokenizer.pierce {
         tokenizer.tokenize_state.size = 0;
+        // Also forget a `|` the head row ended in, or the next table whose
+        // head starts with one counts a cell too many.
+        tokenizer.tokenize_state.seen = false;
         State::Nok
     } else {
         tokenizer.enter(Name::GfmTableDelimiterRow);
