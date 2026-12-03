@@ -1,0 +1,20 @@
+[package]
+name = "quietmark-wasm"
+description = "WebAssembly bindings for quietmark, with offsets in UTF-16 as a web page counts them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+quietmark = { path = "../quietmark" }
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6.5"
+# The CLI that writes the JavaScript glue must match this exactly, so it is
+# pinned here and in CI.
+wasm-bindgen = "=0.2.130"
