@@ -50,3 +50,20 @@ jobs:
       - run: pnpm test
       - run: pnpm typecheck
       - run: pnpm --filter quietmark-example-web build
+
+  apple:
+    name: Apple
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: apple
+      - run: apple/build.sh --debug
+        env:
+          QUIETMARK_TOOLCHAIN: +stable
+      - run: swift test
+        working-directory: apple
