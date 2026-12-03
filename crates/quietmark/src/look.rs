@@ -66,9 +66,8 @@ pub fn look_with(text: &str, options: &Options, defined: &Definitions) -> Look {
         },
         ..ParseOptions::gfm()
     };
-    // Without MDX, which isn't on, parsing can't fail, but an empty look is
-    // the safe answer if it ever does.
-    let Ok(root) = markdown::to_mdast(&source, &parse) else {
+    // An empty look is the safe answer for a text the parser can't read.
+    let Some(root) = crate::parse::mdast(&source, &parse) else {
         return Look::default();
     };
     let nodes: Vec<&Node> = root

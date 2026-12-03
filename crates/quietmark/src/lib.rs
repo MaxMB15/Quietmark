@@ -21,6 +21,7 @@
 mod document;
 mod edit;
 mod look;
+mod parse;
 mod utf16;
 mod view;
 
