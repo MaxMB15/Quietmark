@@ -1,0 +1,17 @@
+{
+  "name": "quietmark-workspace",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "pnpm@11.5.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:wasm": "pnpm --filter quietmark run build:wasm",
+    "build": "pnpm --filter \"./packages/*\" run build",
+    "test": "pnpm --filter \"./packages/*\" run test",
+    "typecheck": "pnpm -r run typecheck",
+    "shots": "pnpm --filter quietmark-example-web run shots"
+  }
+}

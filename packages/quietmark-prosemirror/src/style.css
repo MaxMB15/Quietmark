@@ -1,0 +1,318 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 Max Boksem */
+
+/*
+ * The look of a quietmark editor. Every colour and font is a variable on
+ * .qm-editor, so a page restyles it by setting them. Dark colours apply
+ * when the system asks for them, or under [data-theme="dark"] on the
+ * editor or any element around it; [data-theme="light"] keeps it light.
+ */
+
+.qm-editor {
+  --qm-text: #1f2328;
+  --qm-muted: #59636e;
+  --qm-subtle: #8c959f;
+  --qm-primary: #0969da;
+  --qm-border: #d1d9e0;
+  --qm-code-bg: #f6f8fa;
+  --qm-panel: #f6f8fa;
+  --qm-mark: #fff8c5;
+  --qm-quote-bar: #d1d9e0;
+  --qm-note: #0969da;
+  --qm-tip: #1a7f37;
+  --qm-important: #8250df;
+  --qm-warning: #9a6700;
+  --qm-caution: #d1242f;
+  --qm-font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --qm-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  color: var(--qm-text);
+  font-family: var(--qm-font);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .qm-editor:not([data-theme="light"], [data-theme="light"] *) {
+    --qm-text: #e6edf3;
+    --qm-muted: #9198a1;
+    --qm-subtle: #6e7681;
+    --qm-primary: #4493f8;
+    --qm-border: #3d444d;
+    --qm-code-bg: #262c36;
+    --qm-panel: #151b23;
+    --qm-mark: #5c4a0a;
+    --qm-quote-bar: #3d444d;
+    --qm-note: #4493f8;
+    --qm-tip: #3fb950;
+    --qm-important: #ab7df8;
+    --qm-warning: #d29922;
+    --qm-caution: #f85149;
+  }
+}
+
+[data-theme="dark"] .qm-editor:not([data-theme="light"]),
+.qm-editor[data-theme="dark"] {
+  --qm-text: #e6edf3;
+  --qm-muted: #9198a1;
+  --qm-subtle: #6e7681;
+  --qm-primary: #4493f8;
+  --qm-border: #3d444d;
+  --qm-code-bg: #262c36;
+  --qm-panel: #151b23;
+  --qm-mark: #5c4a0a;
+  --qm-quote-bar: #3d444d;
+  --qm-note: #4493f8;
+  --qm-tip: #3fb950;
+  --qm-important: #ab7df8;
+  --qm-warning: #d29922;
+  --qm-caution: #f85149;
+}
+
+.qm-editor p {
+  margin: 0;
+  min-height: 1.6em;
+}
+
+/* Inline styles. */
+.qm-editor .qm-strong { font-weight: 600; }
+.qm-editor .qm-em { font-style: italic; }
+.qm-editor .qm-strike,
+.qm-editor .qm-done { text-decoration: line-through; }
+.qm-editor .qm-done { color: var(--qm-muted); }
+.qm-editor .qm-link { color: var(--qm-primary); }
+.qm-editor .qm-comment { color: var(--qm-subtle); font-style: italic; }
+.qm-editor .qm-code,
+.qm-editor .qm-math {
+  font-family: var(--qm-mono);
+  font-size: 0.9em;
+  background: var(--qm-code-bg);
+  border: 1px solid var(--qm-border);
+  border-radius: 4px;
+  padding: 0 3px;
+}
+
+/* Paired HTML tags, drawn the way a page would. */
+.qm-editor .qm-tag-mark { background: var(--qm-mark); }
+.qm-editor .qm-tag-kbd {
+  font-family: var(--qm-mono);
+  font-size: 0.85em;
+  border: 1px solid var(--qm-border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.qm-editor .qm-tag-code,
+.qm-editor .qm-tag-samp,
+.qm-editor .qm-tag-tt { font-family: var(--qm-mono); font-size: 0.9em; }
+.qm-editor .qm-tag-sub { vertical-align: sub; font-size: 0.8em; }
+.qm-editor .qm-tag-sup { vertical-align: super; font-size: 0.8em; }
+.qm-editor .qm-tag-ins,
+.qm-editor .qm-tag-u { text-decoration: underline; }
+.qm-editor .qm-tag-del,
+.qm-editor .qm-tag-s,
+.qm-editor .qm-tag-strike { text-decoration: line-through; }
+.qm-editor .qm-tag-b,
+.qm-editor .qm-tag-strong { font-weight: 600; }
+.qm-editor .qm-tag-i,
+.qm-editor .qm-tag-em,
+.qm-editor .qm-tag-var { font-style: italic; }
+
+/* Markers: quiet while they show, gone while they hide. */
+.qm-editor .qm-marker { color: var(--qm-subtle); }
+.qm-editor .qm-hidden { font-size: 0; }
+
+/* Headings. */
+.qm-editor p.qm-heading { font-weight: 600; }
+.qm-editor p.qm-h1 { font-size: 1.6em; line-height: 1.3; margin-top: 0.4em; }
+.qm-editor p.qm-h2 { font-size: 1.33em; line-height: 1.35; margin-top: 0.3em; }
+.qm-editor p.qm-h3 { font-size: 1.15em; }
+.qm-editor p.qm-h4 { font-size: 1em; }
+.qm-editor p.qm-h5,
+.qm-editor p.qm-h6 { font-size: 0.9em; color: var(--qm-muted); }
+
+/* Quotes: one bar per level, and callouts in their own colour. */
+.qm-editor p.qm-quote {
+  --qm-quote-depth: 1;
+  padding-left: calc(var(--qm-quote-depth) * 14px);
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--qm-quote-bar) 0 3px,
+    transparent 3px 14px
+  );
+  background-size: calc(var(--qm-quote-depth) * 14px) 100%;
+  background-repeat: no-repeat;
+  color: var(--qm-muted);
+}
+.qm-editor p.qm-quote-2 { --qm-quote-depth: 2; }
+.qm-editor p.qm-quote-3 { --qm-quote-depth: 3; }
+.qm-editor p.qm-quote-4 { --qm-quote-depth: 4; }
+.qm-editor p.qm-quote-5 { --qm-quote-depth: 5; }
+.qm-editor p.qm-quote-6 { --qm-quote-depth: 6; }
+.qm-editor p.qm-callout-note { --qm-quote-bar: var(--qm-note); }
+.qm-editor p.qm-callout-tip { --qm-quote-bar: var(--qm-tip); }
+.qm-editor p.qm-callout-important { --qm-quote-bar: var(--qm-important); }
+.qm-editor p.qm-callout-warning { --qm-quote-bar: var(--qm-warning); }
+.qm-editor p.qm-callout-caution { --qm-quote-bar: var(--qm-caution); }
+
+/* Code blocks: a panel around the fence's lines. */
+.qm-editor p.qm-code-line {
+  font-family: var(--qm-mono);
+  font-size: 0.9em;
+  background: var(--qm-panel);
+  border-inline: 1px solid var(--qm-border);
+  padding-inline: 10px;
+}
+.qm-editor p.qm-code-first {
+  border-top: 1px solid var(--qm-border);
+  border-radius: 6px 6px 0 0;
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.qm-editor p.qm-code-last {
+  border-bottom: 1px solid var(--qm-border);
+  border-radius: 0 0 6px 6px;
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+}
+.qm-editor p.qm-code-first.qm-code-last { border-radius: 6px; }
+.qm-editor p.qm-fence { color: var(--qm-subtle); }
+
+/* A line that folds away while its marker hides. */
+.qm-editor p.qm-folded {
+  min-height: 0;
+  line-height: 0;
+  padding-block: 3px;
+}
+.qm-editor p.qm-code-line.qm-folded { padding-block: 2px; }
+
+/* A rule: the line itself, drawn across. */
+.qm-editor p.qm-rule-drawn {
+  min-height: 1lh;
+  background: linear-gradient(var(--qm-border), var(--qm-border)) center / 100% 1px no-repeat;
+}
+
+/* Glyphs. */
+.qm-editor .qm-bullet {
+  display: inline-block;
+  width: 1.2ch;
+  color: var(--qm-muted);
+  user-select: none;
+}
+.qm-editor .qm-task {
+  margin: 0 6px 0 0;
+  vertical-align: -2px;
+  cursor: pointer;
+}
+.qm-editor[contenteditable="false"] .qm-task { cursor: default; }
+.qm-editor p.qm-task-done { color: var(--qm-muted); }
+.qm-editor .qm-footnote {
+  font-size: 75%;
+  vertical-align: super;
+  line-height: 0;
+  color: var(--qm-primary);
+  cursor: text;
+  user-select: none;
+}
+.qm-editor .qm-formula {
+  font-family: var(--qm-mono);
+  font-size: 0.9em;
+  background: var(--qm-code-bg);
+  border-radius: 10px;
+  padding: 0 6px;
+  cursor: text;
+  user-select: none;
+}
+
+/* Tables: fixed-width lines with room added so the cells line up. */
+.qm-editor p.qm-table {
+  font-family: var(--qm-mono);
+  font-size: 0.9em;
+  width: fit-content;
+  max-width: 100%;
+  border-bottom: 1px solid var(--qm-border);
+  white-space: pre;
+  overflow-x: auto;
+}
+.qm-editor p.qm-table-head {
+  border-top: 1px solid var(--qm-border);
+  font-weight: 600;
+}
+.qm-editor p.qm-table-delimiter { color: var(--qm-subtle); }
+/* The folded delimiter row takes no room, so the grid's lines run on
+   unbroken from the head to the first row. The caret unfolds it. */
+.qm-editor p.qm-table-delimiter.qm-folded {
+  height: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+}
+.qm-editor p.qm-table .qm-code,
+.qm-editor p.qm-table .qm-math,
+.qm-editor p.qm-table .qm-formula {
+  font-size: 1em;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.qm-editor .qm-cell-border {
+  display: inline-block;
+  width: 1ch;
+  height: 1lh;
+  vertical-align: top;
+  background: linear-gradient(var(--qm-border), var(--qm-border)) center / 1px 100% no-repeat;
+}
+.qm-editor .qm-pad { display: inline-block; }
+
+/* Drawn blocks, and the lines they stand for. */
+.qm-editor p.qm-preview-source { display: none; }
+.qm-editor .qm-block {
+  margin: 4px 0;
+  white-space: normal;
+  cursor: text;
+  user-select: none;
+}
+.qm-editor .qm-block-source,
+.qm-editor .qm-block-body {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.qm-editor .qm-block-math .qm-block-source {
+  font-family: var(--qm-mono);
+  text-align: center;
+  padding: 6px;
+}
+.qm-editor .qm-block-image img { max-width: 100%; border-radius: 6px; }
+.qm-editor .qm-block-callout {
+  --qm-quote-bar: var(--qm-note);
+  border-left: 3px solid var(--qm-quote-bar);
+  padding: 4px 12px;
+}
+.qm-editor .qm-block-callout[data-callout="tip"] { --qm-quote-bar: var(--qm-tip); }
+.qm-editor .qm-block-callout[data-callout="important"] { --qm-quote-bar: var(--qm-important); }
+.qm-editor .qm-block-callout[data-callout="warning"] { --qm-quote-bar: var(--qm-warning); }
+.qm-editor .qm-block-callout[data-callout="caution"] { --qm-quote-bar: var(--qm-caution); }
+.qm-editor .qm-block-callout .qm-block-title {
+  color: var(--qm-quote-bar);
+  font-weight: 600;
+}
+.qm-editor .qm-block-fence,
+.qm-editor .qm-block-directive,
+.qm-editor .qm-block-html {
+  border: 1px solid var(--qm-border);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+.qm-editor .qm-block-fence .qm-block-title,
+.qm-editor .qm-block-directive .qm-block-title {
+  color: var(--qm-subtle);
+  font-size: 0.85em;
+}
+.qm-editor .qm-block-fence .qm-block-source,
+.qm-editor .qm-block-html .qm-block-source {
+  font-family: var(--qm-mono);
+  font-size: 0.9em;
+}
+.qm-editor .qm-block-html { color: var(--qm-muted); }

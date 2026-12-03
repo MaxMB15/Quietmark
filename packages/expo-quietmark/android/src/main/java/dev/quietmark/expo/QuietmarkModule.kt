@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+package dev.quietmark.expo
+
+import expo.modules.kotlin.functions.Queues
+import expo.modules.kotlin.modules.Module
+import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
+
+class QuietmarkModule : Module() {
+    override fun definition() = ModuleDefinition {
+        Name("ExpoQuietmark")
+
+        View(QuietmarkEditorView::class) {
+            Events(
+                "onNativeChange", "onNativeSelection", "onNativeBlockPress", "onNativeLinkPress", "onNativeFocus",
+                "onNativeBlur", "onNativeContentSize",
+            )
+
+            // Props only record what they're given. The view applies them
+            // together once a batch has arrived, in an order that doesn't
+            // restyle the text more than once.
+            Prop("defaultValue") { view: QuietmarkEditorView, text: String? ->
+                view.props.defaultValue = text
+            }
+            Prop("value") { view: QuietmarkEditorView, value: ValueRecord? ->
+                view.props.value = value
+                view.props.valueChanged = true
+            }
+            Prop("options") { view: QuietmarkEditorView, options: OptionsRecord? ->
+                view.props.options = options
+                view.props.optionsChanged = true
+            }
+            Prop("theme") { view: QuietmarkEditorView, theme: ThemeRecord? ->
+                view.props.theme = theme
+                view.props.themeChanged = true
+            }
+            Prop("editable", true) { view: QuietmarkEditorView, editable: Boolean ->
+                view.editor.isEditable = editable
+            }
+            Prop("placeholder") { view: QuietmarkEditorView, text: String? ->
+                view.editor.placeholder = text
+            }
+            Prop("autoFocus", false) { view: QuietmarkEditorView, autoFocus: Boolean ->
+                view.autoFocus = autoFocus
+            }
+            Prop("scrollEnabled", true) { view: QuietmarkEditorView, enabled: Boolean ->
+                view.setScrollEnabled(enabled)
+            }
+            Prop("contentInset") { view: QuietmarkEditorView, inset: InsetRecord? ->
+                view.setContentInset(inset)
+            }
+            Prop("openLinks", true) { view: QuietmarkEditorView, open: Boolean ->
+                view.openLinks = open
+            }
+            Prop("editBlockOnPress", true) { view: QuietmarkEditorView, edit: Boolean ->
+                view.editBlockOnPress = edit
+            }
+            Prop("imageBaseUrl") { view: QuietmarkEditorView, address: String? ->
+                view.editor.baseUrl = address
+            }
+            Prop("allowedImageDirectories") { view: QuietmarkEditorView, paths: List<String>? ->
+                view.setAllowedImageDirectories(paths.orEmpty())
+            }
+
+            OnViewDidUpdateProps { view: QuietmarkEditorView ->
+                view.applyProps()
+            }
+
+            AsyncFunction("focus") { view: QuietmarkEditorView ->
+                view.editor.beginEditing()
+            }.runOnQueue(Queues.MAIN)
+            AsyncFunction("blur") { view: QuietmarkEditorView ->
+                view.editor.endEditing()
+            }.runOnQueue(Queues.MAIN)
+            AsyncFunction("getText") { view: QuietmarkEditorView ->
+                view.editor.markdown
+            }.runOnQueue(Queues.MAIN)
+            AsyncFunction("setText") { view: QuietmarkEditorView, text: String ->
+                view.setText(text)
+            }.runOnQueue(Queues.MAIN)
+            AsyncFunction("insertText") { view: QuietmarkEditorView, text: String ->
+                view.insertText(text)
+            }.runOnQueue(Queues.MAIN)
+            AsyncFunction("setSelection") { view: QuietmarkEditorView, start: Int, end: Int ->
+                view.setSelection(start, end)
+            }.runOnQueue(Queues.MAIN)
+        }
+    }
+}
+
+/**
+ * A controlled text with the number of changes the app had seen when it
+ * set it, so a value that lags behind the typing doesn't undo it.
+ */
+class ValueRecord : Record {
+    @Field val text: String = ""
+
+    @Field val eventCount: Int = 0
+}
+
+class OptionsRecord : Record {
+    /** `note` or `message`. */
+    @Field val preset: String = "note"
+
+    @Field val foldLines: Boolean? = null
+
+    @Field val bullets: Boolean? = null
+
+    @Field val tasks: Boolean? = null
+
+    @Field val math: Boolean? = null
+
+    @Field val images: Boolean? = null
+
+    @Field val html: Boolean? = null
+
+    /**
+     * Blocks the app draws itself, each `{ fence }` or `{ directive }`.
+     * When given, they replace the preset's.
+     */
+    @Field val blocks: List<BlockRuleRecord>? = null
+}
+
+class BlockRuleRecord : Record {
+    @Field val fence: String? = null
+
+    @Field val directive: String? = null
+}
+
+/**
+ * Colors arrive as React Native sends them: a string, a number, or a
+ * `PlatformColor` map. [QuietmarkEditorView] resolves them.
+ */
+class ThemeRecord : Record {
+    @Field val baseFontSize: Double? = null
+
+    @Field val lineHeightMultiple: Double? = null
+
+    @Field val text: Any? = null
+
+    @Field val syntax: Any? = null
+
+    @Field val secondaryText: Any? = null
+
+    @Field val placeholder: Any? = null
+
+    @Field val link: Any? = null
+
+    @Field val accent: Any? = null
+
+    @Field val codeBackground: Any? = null
+
+    @Field val inlineCodeBackground: Any? = null
+
+    @Field val quoteBar: Any? = null
+
+    @Field val rule: Any? = null
+
+    @Field val tableGrid: Any? = null
+
+    @Field val tableHeaderBackground: Any? = null
+
+    @Field val cardBackground: Any? = null
+
+    @Field val cardBorder: Any? = null
+
+    @Field val highlight: Any? = null
+
+    /** Callout tints by kind. Kinds left out keep their default. */
+    @Field val calloutTints: Map<String, Any>? = null
+}
+
+class InsetRecord : Record {
+    @Field val top: Double = 0.0
+
+    @Field val left: Double = 0.0
+
+    @Field val bottom: Double = 0.0
+
+    @Field val right: Double = 0.0
+}

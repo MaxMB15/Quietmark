@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="120" viewBox="0 0 360 120">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Copyright (c) 2026 Max Boksem -->
+  <rect width="360" height="120" rx="14" fill="#eef2f7"/>
+  <rect x="24" y="28" width="64" height="64" rx="12" fill="#3b6fd8"/>
+  <path d="M42 46h28M42 60h20M42 74h28" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+  <text x="108" y="70" font-family="system-ui, sans-serif" font-size="30" font-weight="600" fill="#24324a">quiet mark</text>
+</svg>

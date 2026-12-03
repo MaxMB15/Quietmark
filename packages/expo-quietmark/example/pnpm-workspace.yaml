@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Max Boksem
+
+# The example installs on its own, apart from the repository's workspace, so
+# the library's packages never pull in React Native. It links the module from
+# the folder above, as an app links an installed copy.
+packages:
+  - .
+
+# expo-modules-core 58.0.30 links against a class React Native added in
+# 0.88.1, so on 0.88.0 the app stops at launch with a missing symbol. 58.0.28
+# runs on 0.88.0.
+overrides:
+  expo-modules-core: 58.0.28

@@ -1,0 +1,86 @@
+{
+  "name": "quietmark-prosemirror",
+  "version": "0.1.0",
+  "description": "Live-preview Markdown editing in ProseMirror and TipTap that never rewrites your text",
+  "license": "MIT",
+  "author": "Max Boksem",
+  "homepage": "https://github.com/MaxMB15/Quietmark/tree/main/packages/quietmark-prosemirror#readme",
+  "bugs": {
+    "url": "https://github.com/MaxMB15/Quietmark/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MaxMB15/Quietmark.git",
+    "directory": "packages/quietmark-prosemirror"
+  },
+  "keywords": [
+    "markdown",
+    "editor",
+    "live-preview",
+    "prosemirror",
+    "tiptap"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./tiptap": {
+      "types": "./dist/tiptap.d.ts",
+      "default": "./dist/tiptap.js"
+    },
+    "./style.css": "./dist/style.css",
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-css.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "quietmark": "workspace:^"
+  },
+  "peerDependencies": {
+    "@tiptap/core": "^3.0.0",
+    "@tiptap/pm": "^3.0.0",
+    "prosemirror-model": "^1.22.0",
+    "prosemirror-state": "^1.4.0",
+    "prosemirror-transform": "^1.9.0",
+    "prosemirror-view": "^1.33.0"
+  },
+  "peerDependenciesMeta": {
+    "@tiptap/core": {
+      "optional": true
+    },
+    "@tiptap/pm": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@tiptap/core": "3.35.1",
+    "@tiptap/pm": "3.35.1",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^26.6.11",
+    "jsdom": "31.0.1",
+    "prosemirror-commands": "1.7.2",
+    "prosemirror-history": "1.5.2",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-model": "1.25.13",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-transform": "1.12.7",
+    "prosemirror-view": "1.44.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

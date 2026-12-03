@@ -14,12 +14,18 @@
 //! Offsets are UTF-8 byte offsets into the text, and lines count from 0. A
 //! view that counts in UTF-16, as a web page or UIKit does, converts at its
 //! edge with [`Utf16Map`].
+//!
+//! An editor keeps a [`Document`], which reads the text block by block so a
+//! keystroke reads again only what it touched.
 
+mod document;
 mod edit;
 mod look;
+mod parse;
 mod utf16;
 mod view;
 
+pub use document::{BlockLook, Changed, Document};
 pub use edit::{Change, Edit, Key, key, toggle_task};
 pub use look::{look, look_with};
 pub use utf16::Utf16Map;
@@ -60,7 +66,7 @@ impl Range {
 /// What the look draws. A note turns on more of it than a message box.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
-    /// A fence's own lines, a heading's underline, a rule and a table's
+    /// A fence's own lines, a heading's underline and a table's
     /// delimiter row fold away while the selection is off their block. A
     /// message box, where every line should stay put, turns it off.
     pub fold_lines: bool,
@@ -120,7 +126,7 @@ pub enum BlockRule {
     /// A fence whose info string starts with these words, such as `mermaid`
     /// or `html visual`.
     Fence { info: String },
-    /// A `:::name` container, as remark-directive reads one.
+    /// A `:::name` container, as the generic directives proposal writes one.
     Directive { name: String },
 }
 

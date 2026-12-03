@@ -1,0 +1,786 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+use super::*;
+use crate::{BlockRule, Change, Key};
+
+#[test]
+fn a_change_is_read_into_the_look() {
+    let mut document = Document::new("one", Options::note());
+    document.replace(Range::new(0, 3), "**one**");
+    assert_eq!(document.text(), "**one**");
+    assert_eq!(document.look(), crate::look("**one**", &Options::note()));
+}
+
+#[test]
+fn a_range_off_the_text_changes_nothing() {
+    let mut document = Document::new("é", Options::note());
+    assert_eq!(document.replace(Range::new(1, 1), "x"), Changed::default());
+    assert_eq!(document.replace(Range::new(0, 9), "x"), Changed::default());
+    assert_eq!(document.text(), "é");
+}
+
+/// Pieces of Markdown that read differently alone than among others, or
+/// that hold blank lines a split could cut.
+const SNIPPETS: &[&str] = &[
+    "plain **bold** _it_ `code` and ~~gone~~",
+    "# Heading",
+    "Title\n===",
+    "Sub\n---",
+    "x\n-",
+    "p\n2. two",
+    "---",
+    "    indented code\n\n    more",
+    "- a\n- b",
+    "- a\n\n- b",
+    "- a\n\n  para\n\n- b",
+    "1. one\n2. two",
+    "3) three\n\n4) four",
+    "- [ ] task\n- [x] done",
+    "- a\n  - nested\n    - deeper",
+    "-",
+    "- [ ]",
+    "- ```\n  a",
+    "* item\n\n      code in item",
+    "```\na\n\nb\n```",
+    "```rust\nfn x() {}\n\n```",
+    "~~~\n\n~~~",
+    "```",
+    "````\n```\n\n````",
+    "```mermaid\ngraph TD\n\nA --> B\n```",
+    "$$\nx\n\ny\n$$",
+    "$$x$",
+    "$a$ and $5 or $10",
+    "$a\\\n\nb$",
+    "$$",
+    "<details>\n<summary>S</summary>\n\nbody\n\n</details>",
+    "<details>\n\nopen",
+    "<!--\n\n-->",
+    "<!-- open",
+    "<div>\n\nx\n\n</div>",
+    "<pre>\n\n</pre>",
+    "<kbd>k</kbd> and a<br>b",
+    ":::note\n\ntext\n\n:::",
+    "::::warn\n:::note\n\n:::\n::::",
+    ":::note",
+    "| a | b |\n| - | :-: |\n| 1 | 2 |",
+    "a | b\n--|--\n\nc | d",
+    "text[^1] and[^n] and [^gone]",
+    "[^1]: one",
+    "[^n]: note\n\n    more[^1]",
+    "[^n]",
+    "[ref]: https://x.test",
+    "see [a][ref] and [ref] and [Ref][]",
+    "[Ref]: /other",
+    "> [q]: /q",
+    "[q] and [b][q]",
+    "[Two  Words]: /w\n[STRASSE]: /s",
+    "> see [two\n> WORDS] and [Straße][] and [ſtrasse]",
+    "- [two words][] [^Long Note]",
+    "[^long  note]: text",
+    "> a\n> b",
+    "> [!NOTE]\n> callout",
+    "> ```\n> a",
+    ">",
+    "> - quoted item\n>\n> - loose",
+    "a\r\nb",
+    "- a\r\n- b",
+    "```\r\nx\r\n\r\n```",
+    "😀 *é* 👍🏽",
+    "- 🙂 item",
+    "![img](x.png)",
+    "a  \nb\\\nc",
+    "\t- tab",
+    "  - two spaces",
+];
+
+const SEPARATORS: &[&str] = &["\n", "\n\n", "\n\n\n", "\r\n\r\n", "\n  \n"];
+
+fn option_sets() -> Vec<Options> {
+    let mut directives = Options::note();
+    directives.blocks.push(BlockRule::directive("note"));
+    directives.blocks.push(BlockRule::directive("warn"));
+    let no_math = Options {
+        math: false,
+        ..Options::note()
+    };
+    vec![Options::note(), Options::message(), directives, no_math]
+}
+
+/// A small, seeded generator, so a failure repeats.
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Self(seed | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        // xorshift64*
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        usize::try_from(self.next() % u64::try_from(bound.max(1)).unwrap_or(1)).unwrap_or(0)
+    }
+
+    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len())]
+    }
+
+    fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+}
+
+fn env(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(default)
+}
+
+fn text_of(rng: &mut Rng, most: usize) -> String {
+    let mut text = String::new();
+    for index in 0..1 + rng.below(most) {
+        if index > 0 {
+            text.push_str(rng.pick(SEPARATORS));
+        }
+        text.push_str(rng.pick(SNIPPETS));
+    }
+    if rng.chance(20) {
+        text.push_str(rng.pick(SEPARATORS));
+    }
+    text
+}
+
+/// The nearest character boundary at or below `at`.
+fn floor(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+fn assert_reads_whole(document: &Document, context: &str) {
+    let text = document.text();
+    let options = document.options();
+    // A text the parser can't read whole reads as nothing, while its blocks
+    // still read one by one. The parser in vendor/markdown reads every text
+    // the tests make, so this only matters against the stock crate.
+    if crate::look::unreadable(text, options) {
+        return;
+    }
+    assert_eq!(
+        document.look(),
+        crate::look(text, options),
+        "the blocks' look differs from the whole text's for {text:?} with {options:?}{context}"
+    );
+}
+
+#[test]
+fn blocks_read_as_the_whole_text_does() {
+    let mut rng = Rng::new(env("QUIETMARK_SEED", 0x5eed));
+    let texts = env("QUIETMARK_TEXTS", 1500);
+    let sets = option_sets();
+    for snippet in SNIPPETS {
+        for options in &sets {
+            assert_reads_whole(&Document::new(snippet, options.clone()), "");
+        }
+    }
+    for _ in 0..texts {
+        let text = text_of(&mut rng, 8);
+        let options = rng.pick(&sets).clone();
+        assert_reads_whole(&Document::new(&text, options), "");
+    }
+}
+
+#[test]
+fn blocks_split_at_blank_lines() {
+    let document = Document::new("a\n\n- b\n- c\n\n\n```\nd\n\ne\n```\n", Options::note());
+    let ranges: Vec<&str> = document
+        .blocks()
+        .iter()
+        .map(|block| &document.text()[block.range.from..block.range.to])
+        .collect();
+    assert_eq!(ranges, ["a", "- b\n- c", "```\nd\n\ne\n```"]);
+    let lines: Vec<usize> = document.blocks().iter().map(|block| block.line).collect();
+    assert_eq!(lines, [0, 2, 6]);
+    assert!(
+        Document::new("\n \n\n", Options::note())
+            .blocks()
+            .is_empty()
+    );
+}
+
+#[test]
+fn an_open_block_takes_in_the_blocks_after_it() {
+    let text = "- ```\n  a\n\nb\n\nc";
+    let document = Document::new(text, Options::note());
+    let ranges: Vec<&str> = document
+        .blocks()
+        .iter()
+        .map(|block| &text[block.range.from..block.range.to])
+        .collect();
+    assert_eq!(ranges, ["- ```\n  a\n\nb", "c"]);
+
+    // A fence nothing closes runs to the end, blank lines and all.
+    let text = "a\n\n```\nb\n\n";
+    let document = Document::new(text, Options::note());
+    assert_eq!(document.blocks()[1].range, Range::new(3, text.len()));
+}
+
+#[test]
+fn a_footnote_is_numbered_across_blocks() {
+    let mut document = Document::new("b[^b]\n\na[^a]\n\n[^a]: x\n\n[^b]: y", Options::note());
+    let number = |document: &Document, block: usize| {
+        document.blocks()[block]
+            .look
+            .markers
+            .iter()
+            .find_map(|marker| match &marker.glyph {
+                Some(Glyph::Footnote { number, .. }) => Some(*number),
+                _ => None,
+            })
+    };
+    assert_eq!(number(&document, 0), Some(1));
+    assert_eq!(number(&document, 1), Some(2));
+    // A call ahead of both renumbers them, and says the block after it now
+    // reads differently.
+    let changed = document.replace(Range::caret(0), "a[^a]\n\n");
+    assert_eq!(number(&document, 0), Some(1));
+    assert_eq!(number(&document, 1), Some(2));
+    assert_eq!(number(&document, 2), Some(1));
+    assert_eq!(changed.reread, [1, 2]);
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_definition_is_found_from_another_block() {
+    let mut document = Document::new("see [a][r]\n\nmore", Options::note());
+    assert!(document.blocks()[0].look.links.is_empty());
+    let changed = document.replace(Range::new(12, 16), "[r]: /u");
+    assert_eq!(document.blocks()[0].look.links.len(), 1);
+    assert_eq!(
+        changed,
+        Changed {
+            at: 1,
+            removed: 1,
+            added: 1,
+            reread: vec![0],
+        }
+    );
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn typing_in_a_block_reads_only_that_block() {
+    let mut document = Document::new("one\n\ntwo\n\nthree", Options::note());
+    let changed = document.replace(Range::caret(8), "s");
+    assert_eq!(
+        changed,
+        Changed {
+            at: 1,
+            removed: 1,
+            added: 1,
+            reread: Vec::new(),
+        }
+    );
+    assert_eq!(document.blocks()[2].range, Range::new(11, 16));
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn an_opening_fence_takes_in_the_rest() {
+    let mut document = Document::new("a\n\nb\n\nc", Options::note());
+    let changed = document.replace(Range::caret(0), "```\n");
+    assert_eq!(document.blocks().len(), 1);
+    assert_eq!(
+        changed,
+        Changed {
+            at: 0,
+            removed: 3,
+            added: 1,
+            reread: Vec::new(),
+        }
+    );
+    document.replace(Range::new(0, 4), "");
+    assert_eq!(document.blocks().len(), 3);
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_block_after_a_list_reads_as_it_does_in_the_whole_text() {
+    // The line that ends a list item from the block before lets the next
+    // line start a list that couldn't break into a paragraph elsewhere.
+    let mut document = Document::new("- a\n\np\n2. two", Options::note());
+    assert_reads_whole(&document, "");
+    assert!(
+        document.blocks()[1]
+            .look
+            .markers
+            .iter()
+            .any(|marker| marker.range == Range::new(2, 5))
+    );
+    // Without the list the same block is one paragraph, so it reads again.
+    let changed = document.replace(Range::new(0, 2), "");
+    assert_eq!(
+        changed,
+        Changed {
+            at: 0,
+            removed: 1,
+            added: 1,
+            reread: vec![1],
+        }
+    );
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_list_after_an_item_a_fence_ends() {
+    // Stock markdown 1.0.0 panics on this text; the copy in vendor/markdown
+    // reads it, block by block as well as whole.
+    let text = "# Title\n\n- ```\n1. one";
+    let options = Options::note();
+    assert!(!crate::look::unreadable(text, &options));
+    let mut document = Document::new(text, options.clone());
+    assert_eq!(document.blocks().len(), 2);
+    assert_eq!(document.blocks()[0].look, crate::look("# Title", &options));
+    assert_ne!(document.blocks()[1].look, Look::default());
+    assert_reads_whole(&document, "");
+    document.replace(Range::new(10, 11), "*");
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_block_reads_with_the_line_break_after_it() {
+    // A lazy line that could start a fence or raw HTML stays out of the
+    // quote above it only where the text ends right after it, so a block
+    // the text goes on past reads with its line break.
+    for text in [
+        ">t\n`\n",
+        ">t\n`\n\nx",
+        ">t\n~~\n\nx",
+        ">t\n<a\n\nx",
+        "> - t\n`\n\nx",
+        ">t\r\n`\r\n\r\nx",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+    // Typing the lazy line reads it into the quote too.
+    let mut document = Document::new(">t\n\n\nx", Options::note());
+    document.replace(Range::caret(3), "`");
+    assert_eq!(document.text(), ">t\n`\n\nx");
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_fence_in_a_quote_takes_in_the_line_after_it() {
+    // A fence in a quote whose last line is only a `>` reaches into the
+    // blank line after it, so that line shows as code in the whole text,
+    // and the block reads together with the one after.
+    for text in [
+        ">```\n>\n",
+        ">```\n>\n\nx",
+        ">```\n>a\n>\n\nx",
+        ">```\n>\n>\n\n\nx",
+        "> - ```\n>   a\n>\n\nx",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+    let document = Document::new(">```\n>\n\nx", Options::note());
+    assert_eq!(document.blocks().len(), 1);
+    // A closed fence doesn't reach past its closing line.
+    let document = Document::new(">```\n>a\n>```\n>\n\nx", Options::note());
+    assert_eq!(document.blocks().len(), 2);
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_label_matches_as_the_parser_matches_it() {
+    // A label's gaps collapse, so `[r ef]` matches `[ r  ef]` but not
+    // `[ref]`, and the gap after a quote's line break leaves its `>` in the
+    // label.
+    for text in [
+        "[r ef]\n\n[ref]:t",
+        "[re f]\n\n[ref]: t",
+        "x [r ef]\n\n[ r ef]: t",
+        "x [ r ef]\n\n[ r ef]: t",
+        "x [R  Ef]\n\n[ref]: t",
+        "> [r\n> ef]\n\n[r> ef]: t",
+        "> [r\n> ef]: t\n\n[ r> ef]",
+        "- [r\n  ef]\n\n[ref]: t",
+        "x[^a b]\n\n[^a b]: t",
+        "x[^a]\n\n[^ a]: t",
+        "[r\u{a0}ef]\n\n[r\u{a0}ef]: t",
+        "[r\u{a0}ef]\n\n[r ef]: t",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+    let document = Document::new("[r ef]\n\n[ref]:t", Options::note());
+    assert!(document.blocks()[0].look.links.is_empty());
+    let document = Document::new("[r ef]\n\n[ r  ef]:t", Options::note());
+    assert_eq!(document.blocks()[0].look.links.len(), 1);
+    // A definition that comes or goes reads the block that uses it again.
+    let mut document = Document::new("[r ef]\n\nx", Options::note());
+    document.replace(Range::new(8, 9), "[R Ef]: t");
+    assert_eq!(document.blocks()[0].look.links.len(), 1);
+    assert_reads_whole(&document, "");
+    document.replace(Range::new(8, 17), "x");
+    assert!(document.blocks()[0].look.links.is_empty());
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn indented_code_takes_in_the_indented_blank_lines_after_it() {
+    // Indented code goes on over a blank line indented as far as code, and
+    // over the blank lines before that one, so the whole text shows them as
+    // code, and a block reads with them.
+    for text in [
+        "    `\n    ",
+        "    `\n    \nx",
+        "    `\n\n    ",
+        "    a\n\n\n    \n\nx",
+        "    a\n  \n\t\nx",
+        "- a\n\n      `\n      ",
+        "- a\n\n      b\n      \n\nx",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+    // Indenting a blank line that far reads it into the code, and taking
+    // the spaces out again reads it back out.
+    let mut document = Document::new("    a\n\nx", Options::note());
+    document.replace(Range::caret(6), "    ");
+    assert_eq!(document.text(), "    a\n    \nx");
+    assert_reads_whole(&document, "");
+    document.replace(Range::new(6, 10), "");
+    assert_reads_whole(&document, "");
+    // A blank line indented less leaves the blocks apart.
+    let document = Document::new("    a\n  \nx", Options::note());
+    assert_eq!(document.blocks().len(), 2);
+    assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_delimiter_row_can_share_the_header_line() {
+    // After a header row that ends in a lone `\r`, the delimiter row is the
+    // rest of that line, so the line after it is the block's no more than
+    // the whole text's.
+    for text in [
+        "f\r|-\n",
+        "f\r|-\nxyz",
+        "f  \r|-\n\nx",
+        "> f\r> |-\n\n> y",
+        "- f\r  |-\n\nx",
+        "f\r|-\r\nx",
+    ] {
+        for options in option_sets() {
+            assert_reads_whole(&Document::new(text, options), "");
+        }
+    }
+}
+
+#[test]
+fn an_edit_out_of_order_changes_nothing() {
+    let mut document = Document::new("abc", Options::note());
+    let edit = |ranges: &[(usize, usize)]| Edit {
+        changes: ranges
+            .iter()
+            .map(|&(from, to)| Change {
+                range: Range::new(from, to),
+                insert: "x".into(),
+            })
+            .collect(),
+        selection: Range::caret(0),
+    };
+    assert_eq!(document.apply(&edit(&[(2, 3), (0, 1)])), Changed::default());
+    assert_eq!(document.apply(&edit(&[(0, 2), (1, 3)])), Changed::default());
+    assert_eq!(document.apply(&edit(&[(0, 9)])), Changed::default());
+    assert_eq!(document.apply(&edit(&[])), Changed::default());
+    assert_eq!(document.text(), "abc");
+    document.apply(&edit(&[(0, 1), (2, 3)]));
+    assert_eq!(document.text(), "xbx");
+}
+
+/// Checks `changed` against what the blocks were and are.
+fn assert_changed(
+    old: &[BlockLook],
+    new: &[BlockLook],
+    changed: &Changed,
+    shift: &Shift,
+    context: &str,
+) {
+    let Changed {
+        at,
+        removed,
+        added,
+        reread,
+    } = changed;
+    let (at, removed, added) = (*at, *removed, *added);
+    assert!(at + removed <= old.len(), "removed past the end{context}");
+    assert!(at + added <= new.len(), "added past the end{context}");
+    assert_eq!(old.len() - removed, new.len() - added, "{context}");
+    assert!(reread.windows(2).all(|pair| pair[0] < pair[1]), "{context}");
+    for &index in reread {
+        assert!(
+            index < at || index >= at + added,
+            "{index} reread inside the added run{context}"
+        );
+    }
+    for index in 0..at {
+        let (before, after) = (&old[index], &new[index]);
+        assert_eq!(before.range, after.range, "block {index} moved{context}");
+        assert_eq!(before.line, after.line, "block {index} moved{context}");
+        assert_eq!(
+            before.look != after.look,
+            reread.contains(&index),
+            "block {index} reread wrong{context}"
+        );
+    }
+    for offset in 0..old.len() - at - removed {
+        let (before, after) = (&old[at + removed + offset], &new[at + added + offset]);
+        let index = at + added + offset;
+        assert_eq!(
+            after.range,
+            shift.range(before.range),
+            "block {index}{context}"
+        );
+        assert_eq!(
+            after.line + shift.lines_removed,
+            before.line + shift.lines_added,
+            "block {index}{context}"
+        );
+        assert_eq!(
+            before.look != after.look,
+            reread.contains(&index),
+            "block {index} reread wrong{context}"
+        );
+    }
+}
+
+/// What edits type: single characters, line breaks, markers and whole
+/// snippets.
+const TYPED: &[&str] = &[
+    "x",
+    "a b",
+    "\n",
+    "\n\n",
+    "\r\n",
+    " ",
+    "  ",
+    "-",
+    "- ",
+    "1. ",
+    "[ ] ",
+    ">",
+    "> ",
+    "`",
+    "```",
+    "~~~",
+    "$",
+    "$$",
+    "[",
+    "]",
+    "^",
+    "[^1]",
+    "[^n]",
+    ":",
+    "]: /u",
+    "[ref]: /r",
+    "|",
+    "| - |",
+    "<details>",
+    "</details>",
+    "<!--",
+    "-->",
+    ":::",
+    ":::note",
+    "é",
+    "😀",
+    "\\",
+    "*",
+    "#",
+    "=",
+];
+
+#[test]
+fn edits_read_as_a_new_document_does() {
+    let seed = env("QUIETMARK_SEED", 0xd0c);
+    let rounds = env("QUIETMARK_ROUNDS", 60);
+    let steps = env("QUIETMARK_STEPS", 40);
+    let sets = option_sets();
+    let keys = [Key::Enter, Key::Tab, Key::ShiftTab, Key::Backspace];
+    let mut rng = Rng::new(seed);
+    for round in 0..rounds {
+        let options = rng.pick(&sets).clone();
+        let mut text = text_of(&mut rng, 6);
+        let mut document = Document::new(&text, options.clone());
+        for step in 0..steps {
+            let before = text.clone();
+            let old = document.blocks().to_vec();
+            let context = format!(
+                "\nround {round} step {step}, seed {seed}, before {before:?}, options {options:?}"
+            );
+            let choice = rng.below(100);
+            let (changed, shift) = if choice < 5 {
+                // A range off the text, or off a character's boundary.
+                let from = rng.below(text.len() + 4);
+                let to = from + rng.below(4);
+                let range = Range::new(from, to);
+                let fits =
+                    to <= text.len() && text.is_char_boundary(from) && text.is_char_boundary(to);
+                if fits {
+                    continue;
+                }
+                assert_eq!(
+                    document.replace(range, "x"),
+                    Changed::default(),
+                    "{context}"
+                );
+                assert_eq!(document.text(), text, "{context}");
+                continue;
+            } else if choice < 25 {
+                let from = floor(&text, rng.below(text.len() + 1));
+                let to = floor(&text, from + rng.below(4));
+                let selection = Range::new(from, to.max(from));
+                let key = *rng.pick(&keys);
+                let Some(edit) = document.key(selection, key) else {
+                    continue;
+                };
+                if edit.changes.is_empty() {
+                    assert_eq!(document.apply(&edit), Changed::default(), "{context}");
+                    continue;
+                }
+                let first = edit.changes[0].range;
+                let last = edit.changes[edit.changes.len() - 1].range;
+                let mut insert = String::new();
+                let mut at = first.from;
+                for change in &edit.changes {
+                    insert.push_str(&text[at..change.range.from]);
+                    insert.push_str(&change.insert);
+                    at = change.range.to;
+                }
+                let hull = Range::new(first.from, last.to);
+                text = edit.apply(&text);
+                (document.apply(&edit), shift_of(&before, hull, &insert))
+            } else {
+                let from = floor(&text, rng.below(text.len() + 1));
+                let span = if rng.chance(60) { 0 } else { rng.below(12) };
+                let to = floor(&text, from + span).max(from);
+                let insert = if rng.chance(15) {
+                    *rng.pick(SNIPPETS)
+                } else if rng.chance(15) {
+                    ""
+                } else {
+                    *rng.pick(TYPED)
+                };
+                let range = Range::new(from, to);
+                text.replace_range(from..to, insert);
+                (
+                    document.replace(range, insert),
+                    shift_of(&before, range, insert),
+                )
+            };
+            assert_eq!(document.text(), text, "{context}");
+            let fresh = Document::new(&text, options.clone());
+            assert_eq!(
+                document.blocks(),
+                fresh.blocks(),
+                "blocks differ from a new document's for {text:?}{context}"
+            );
+            assert_reads_whole(&document, &context);
+            if !(before == text && changed == Changed::default()) {
+                assert_changed(&old, document.blocks(), &changed, &shift, &context);
+            }
+        }
+    }
+}
+
+fn shift_of(before: &str, edit: Range, insert: &str) -> Shift {
+    let lines = |text: &str| text.bytes().filter(|&byte| byte == b'\n').count();
+    Shift {
+        edit,
+        inserted: insert.len(),
+        lines_removed: lines(&before[edit.from..edit.to]),
+        lines_added: lines(insert),
+    }
+}
+
+/// Texts the key sweep runs over, on top of random ones.
+const KEY_TEXTS: &[&str] = &[
+    "- a\n\n- b\n\n  c\n\n- d",
+    "1. one\n\n2. two\n\n10. ten",
+    "- [ ] a\n- [x] b\n\n- [ ] c",
+    "> a\n>\n> - b\n\nc",
+    "[^n]: - a\n\n    - b",
+    "- a\n  - b\n\n    c\n\nd",
+    "- ```\n  a\n\nb\n\n- c",
+    "$$\n- a\n\n- b\n$$\n\n- c",
+    "$$x$\n\n- a\n\n- b",
+    "- a\r\n\r\n- b\r\n  - c",
+    "% - 😀\n\n- é\n\n\t- tab",
+    "a\n- \n\n- b\n  -\n\n2. x",
+    "Title\n-\n\n- a",
+    "<details>\n\n- a\n\n- b\n\n</details>",
+    "- a\n\n\n- b\n\n   \n- c",
+    "- a\n\np\n2. two\n\n3. three",
+    "1. a\n\nx\n-\n\n- b\n\n* c\n\n  more",
+    "[^n]: a\n\nq\n3. three\n\n- [ ] t",
+];
+
+#[test]
+fn keys_do_what_they_do_in_the_whole_text() {
+    let mut rng = Rng::new(env("QUIETMARK_SEED", 0x6e7));
+    let random = env("QUIETMARK_KEY_TEXTS", 30);
+    let mut texts: Vec<String> = KEY_TEXTS.iter().map(|&text| text.to_owned()).collect();
+    for _ in 0..random {
+        texts.push(text_of(&mut rng, 4));
+    }
+    let sets = [
+        Options::note(),
+        Options {
+            math: false,
+            ..Options::note()
+        },
+    ];
+    let keys = [Key::Enter, Key::Tab, Key::ShiftTab, Key::Backspace];
+    for text in &texts {
+        if crate::edit::unreadable(text) {
+            continue;
+        }
+        for options in &sets {
+            let document = Document::new(text, options.clone());
+            for from in 0..=text.len() + 1 {
+                assert_eq!(
+                    document.toggle_task(from),
+                    crate::toggle_task(text, from),
+                    "toggle at {from} in {text:?} with {options:?}"
+                );
+                for width in 0..=3 {
+                    let selection = Range::new(from, from + width);
+                    for key in keys {
+                        assert_eq!(
+                            document.key(selection, key),
+                            crate::key(text, selection, key),
+                            "{key:?} at {selection:?} in {text:?} with {options:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

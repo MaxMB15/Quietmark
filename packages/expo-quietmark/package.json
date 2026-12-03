@@ -1,0 +1,47 @@
+{
+  "name": "expo-quietmark",
+  "version": "0.1.0",
+  "description": "Live-preview Markdown editing for React Native on iOS and Android: a native text view that never rewrites your text",
+  "license": "MIT",
+  "author": "Max Boksem",
+  "homepage": "https://github.com/MaxMB15/Quietmark/tree/main/packages/expo-quietmark#readme",
+  "bugs": {
+    "url": "https://github.com/MaxMB15/Quietmark/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MaxMB15/Quietmark.git",
+    "directory": "packages/expo-quietmark"
+  },
+  "keywords": [
+    "markdown",
+    "editor",
+    "live-preview",
+    "react-native",
+    "expo",
+    "ios",
+    "android"
+  ],
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "src",
+    "ios",
+    "android/build.gradle",
+    "android/src",
+    "android/Vendor",
+    "expo-module.config.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "prepack": "node scripts/vendor.mjs --build"
+  },
+  "peerDependencies": {
+    "expo": "*",
+    "react": ">=19",
+    "react-native": "*"
+  }
+}

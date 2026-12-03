@@ -2,6 +2,33 @@
 target/
 node_modules/
 dist/
+# Tarballs from scripts/publish.sh
+packs/
+
+# Apple builds: frameworks, bindings and SwiftPM state are made by
+# apple/build.sh and the Expo module's vendor script.
+apple/build/
+apple/.build/
+apple/Sources/QuietmarkCore/Generated/
+.swiftpm/
+xcuserdata/
+DerivedData/
+packages/expo-quietmark/ios/Vendor/
+packages/expo-quietmark/build/
+packages/expo-quietmark/example/ios/
+packages/expo-quietmark/example/android/
+packages/expo-quietmark/example/.expo/
+
+# Android builds: libraries and bindings are made by android/build.sh and
+# the Expo module's vendor script.
+android/generated/
+android/build/
+android/.gradle/
+android/.kotlin/
+local.properties
+packages/expo-quietmark/android/Vendor/
+packages/expo-quietmark/android/build/
+packages/expo-quietmark/android/.gradle/
 
 # Editors and OS
 .vscode/
@@ -20,3 +47,9 @@ CLAUDE.local.md
 .claude/
 .mcp.json
 AGENTS.md
+
+# Generated WebAssembly glue and the example's screenshots
+pkg/
+packages/quietmark/src/wasm/
+examples/web/shots/
+test-results/

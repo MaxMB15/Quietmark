@@ -1,0 +1,252 @@
+# expo-quietmark
+
+`QuietmarkEditor` is a native Markdown editor for React Native. Its text is
+always the Markdown that was typed, byte for byte. Syntax hides while the
+caret is away from it and shows again when the caret reaches it, and
+tables, formulas and pictures draw as they will read.
+
+The editor is a native view on the Quietmark Rust core. On iOS it wraps the
+Swift editor in [`apple/`](https://github.com/MaxMB15/Quietmark/tree/main/apple), and on Android the Kotlin editor
+in [`android/`](https://github.com/MaxMB15/Quietmark/tree/main/android). The props, events and ref methods below
+are the same on both. [Platform differences](#platform-differences) lists
+where the two behave differently.
+
+## Requirements
+
+- An Expo app with a development build. Expo Go can't load the native
+  code.
+- React 19, since the component takes `ref` as a prop. The example app
+  uses Expo SDK 58 and React Native 0.88.
+- iOS 16.4 or later, or Android 7.0 (API 24) or later.
+
+## Installing
+
+```sh
+npx expo install expo-quietmark
+```
+
+Then make a development build, which compiles the native code into the
+app:
+
+```sh
+npx expo run:ios
+npx expo run:android
+```
+
+The package carries the native core already built for both platforms, so
+the app that installs it needs no Rust.
+
+### Working on the package
+
+To work on the package itself, link the folder into an app instead and run
+`pnpm vendor` in it, once and again after every change to the Rust core or
+the Swift or Kotlin sources. The native builds read from `ios/Vendor` and
+`android/Vendor`, which that command fills and git ignores.
+`pnpm vendor --ios` or `pnpm vendor --android` fills only one. Building
+both cores needs a Mac with Xcode and the Rust toolchain that
+[apple/README.md](https://github.com/MaxMB15/Quietmark/blob/main/apple/README.md#building-the-core) lists, plus the
+Android SDK, an NDK and the Rust targets that
+[android/README.md](https://github.com/MaxMB15/Quietmark/blob/main/android/README.md#building-the-core) lists. The
+iOS core builds only on a Mac, so elsewhere `pnpm vendor` fills
+`android/Vendor` alone.
+
+The example app in `example/` is set up this way:
+
+```sh
+cd packages/expo-quietmark/example
+pnpm install
+pnpm vendor
+pnpm ios        # or: pnpm android
+```
+
+To try a packed copy the way npm would install it, run `pnpm pack` in
+`packages/expo-quietmark`, which builds the cores first, and install the
+`.tgz` it writes into an app with `npm install path/to/expo-quietmark-0.1.0.tgz`.
+
+## Usage
+
+A note editor that keeps its own text, and a message box the app controls:
+
+```tsx
+import { QuietmarkEditor, type QuietmarkEditorRef } from "expo-quietmark";
+import { useRef, useState } from "react";
+import { Button, View } from "react-native";
+
+export function Note({ initial, onChange }: { initial: string; onChange: (text: string) => void }) {
+  const editor = useRef<QuietmarkEditorRef>(null);
+  return (
+    <View style={{ flex: 1 }}>
+      <QuietmarkEditor
+        ref={editor}
+        style={{ flex: 1 }}
+        defaultValue={initial}
+        placeholder="Write something"
+        contentInset={{ top: 8, left: 16, bottom: 24, right: 16 }}
+        onChangeText={onChange}
+      />
+      <Button title="Bold" onPress={() => editor.current?.insertText("**bold**")} />
+    </View>
+  );
+}
+
+export function MessageBox({ onSend }: { onSend: (text: string) => void }) {
+  const [message, setMessage] = useState("");
+  const send = () => {
+    onSend(message);
+    setMessage("");
+  };
+  return (
+    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
+      <QuietmarkEditor
+        style={{ flex: 1, minHeight: 38 }}
+        value={message}
+        onChangeText={setMessage}
+        options="message"
+        theme={{ baseFontSize: 16 }}
+        scrollEnabled={false}
+        placeholder="Message"
+        contentInset={{ top: 8, left: 12, bottom: 8, right: 12 }}
+      />
+      <Button title="Send" onPress={send} />
+    </View>
+  );
+}
+```
+
+Every offset, in a selection, a pressed block or `setSelection`, counts
+UTF-16 code units, as a JavaScript string does. `text.slice(start, end)`
+gives the selected text.
+
+## Props
+
+The editor also takes the usual view props, such as `style`.
+
+| Prop | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `defaultValue` | `string` | | The starting text, for an editor that keeps its own. |
+| `value` | `string` | | The text, for an editor the app controls. See below. |
+| `options` | `"note"`, `"message"` or `EditorOptions` | `"note"` | What the editor draws. See below. |
+| `editable` | `boolean` | `true` | |
+| `placeholder` | `string` | | Shown while the text is empty. |
+| `autoFocus` | `boolean` | `false` | Focuses the editor once it's on screen. |
+| `scrollEnabled` | `boolean` | `true` | Without scrolling, the editor grows to fit its text, as a message box does. |
+| `contentInset` | `{ top, left, bottom, right }` | | Space around the text, inside the scrolling area. |
+| `theme` | `QuietmarkTheme` | | Colors and sizes. See below. |
+| `editBlockOnPress` | `boolean` | `true` | Whether pressing a card puts the caret in it to edit its source. |
+| `imageBaseUrl` | `string` | | Where relative image addresses resolve from. |
+| `allowedImageDirectories` | `string[]` | | Folders images may load from as files, as paths or `file://` addresses. Only https images load otherwise. |
+
+A controlled editor takes `value` and sets it from `onChangeText`. If the
+app keeps the old value, the editor goes back to it, so the app can turn a
+change down. A value that arrives after newer typing is dropped, so a slow
+render doesn't undo keystrokes.
+
+### Options
+
+`"note"` draws everything. `"message"` keeps every line where it is and
+only hides markers: folding, bullets, tasks, images and HTML are off, and
+math stays on. An object starts from its `preset`, `"note"` by default, and
+changes the fields it names:
+
+```tsx
+<QuietmarkEditor
+  options={{ preset: "note", foldLines: false, blocks: [{ fence: "mermaid" }, { directive: "cloze" }] }}
+/>
+```
+
+| Field | What it draws while the caret is off it |
+| --- | --- |
+| `foldLines` | A fence's own lines, a heading's underline and a table's delimiter row fold away. |
+| `bullets` | A list's `-`, `*` or `+` draws as a bullet. |
+| `tasks` | `[ ]` and `[x]` draw as boxes, which a tap ticks. |
+| `math` | `$x$` in a sentence and `$$` blocks draw as formulas. |
+| `images` | A picture on a line of its own draws. |
+| `html` | Raw HTML blocks draw as cards. |
+| `blocks` | Fences and `:::` containers that match a rule draw as cards and report presses. A list given here replaces the preset's, which is `[{ fence: "mermaid" }]`. |
+
+### Theme
+
+Anything left out keeps its default, and the defaults follow light and
+dark mode. A plain color stays the same in both. For one that changes, pass
+a `PlatformColor`, or a `DynamicColorIOS` on iOS. On Android a
+`PlatformColor` names a resource or a theme attribute, such as
+`PlatformColor("?attr/colorAccent")`, and the editor resolves it again when
+the mode changes. Another way, on either platform, is to pass a different
+theme when `useColorScheme()` changes.
+
+```tsx
+<QuietmarkEditor theme={{ baseFontSize: 16, accent: "#5b3fd9", calloutTints: { tip: "#1d8a52" } }} />
+```
+
+`baseFontSize` is 17 by default, before the system's text size setting
+scales it, and `lineHeightMultiple` is 1.3. The colors are `text`, `syntax`
+for markers that show and list numbers, `secondaryText`, `placeholder`,
+`link`, `accent` for ticked boxes and untinted callouts, `codeBackground`,
+`inlineCodeBackground`, `quoteBar`, `rule`, `tableGrid`,
+`tableHeaderBackground`, `cardBackground`, `cardBorder` and `highlight` for
+`<mark>`. `calloutTints` maps a callout's kind to its tint, as in
+`{ note: "#2f6fde" }`.
+
+## Events
+
+| Event | Argument | Fires when |
+| --- | --- | --- |
+| `onChangeText` | `text: string` | the text changed |
+| `onSelectionChange` | `{ start, end }` | the selection moved |
+| `onBlockPress` | `PressedBlock` | a card was pressed |
+| `onLinkPress` | `{ url }` | a link was pressed |
+| `onFocus` | | the editor took focus |
+| `onBlur` | | the editor gave up focus |
+| `onContentSizeChange` | `{ width, height }` | the text's size changed |
+
+Without `onLinkPress`, web and mail links open in the system. With it, the
+app decides what a link does.
+
+A `PressedBlock` has the block's `source`, its `range` as
+`{ start, end }`, its `first` and `last` lines counted from 0, and `caret`,
+where the caret goes to edit it. Its `kind` says what it is and brings
+fields of its own:
+
+| `kind` | Markdown | Extra fields |
+| --- | --- | --- |
+| `"math"` | a `$$` block | |
+| `"image"` | `![alt](url)` on a line of its own | `url`, `alt` |
+| `"callout"` | `> [!NOTE]` and the other alerts | `callout` |
+| `"html"` | an HTML block such as `<details>` | |
+| `"fence"` | a fence that matches a `{ fence }` rule | `info` |
+| `"directive"` | a `:::name` container that matches a `{ directive }` rule | `name`, `attributes` |
+
+Only a block at the top level draws as a card. One inside a list or a
+quote stays as text.
+
+## Ref methods
+
+Each method returns a promise that settles once the editor has done it.
+
+| Method | What it does |
+| --- | --- |
+| `focus()` | Focuses the editor. |
+| `blur()` | Drops focus. |
+| `getText()` | Resolves to the text as it is now. |
+| `setText(text)` | Replaces the text and clears undo. `onChangeText` reports it. |
+| `insertText(text)` | Inserts at the selection the way typing does, so it undoes. |
+| `setSelection(start, end?)` | Selects from `start` to `end`, or puts the caret at `start`. |
+
+## Platform differences
+
+Both editors run the same core against the same test corpus, so they hide,
+show and edit the same Markdown. On Android:
+
+- Changing `theme` or `options` sets the text again to restyle it, which
+  clears undo and restarts the keyboard's input. iOS restyles in place.
+- Undo is the platform's, so one step takes back what the keyboard
+  grouped.
+- While the keyboard is composing a word, Enter and Backspace go to the
+  keyboard, not to the core's list and task rules.
+- A fenced code block's background reaches the right edge, and `<kbd>`
+  keys sit closer together.
+- Inside a `ScrollView`, a drag on an editor whose text can scroll moves
+  the text. A drag on one whose text fits moves the `ScrollView`.
+
+[android/README.md](https://github.com/MaxMB15/Quietmark/blob/main/android/README.md#differences-from-ios) has the
+full list for the native view.

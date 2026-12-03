@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+import ExpoModulesCore
+import UIKit
+
+public final class QuietmarkModule: Module {
+    public func definition() -> ModuleDefinition {
+        Name("ExpoQuietmark")
+
+        View(QuietmarkEditorView.self) {
+            Events(
+                "onNativeChange", "onNativeSelection", "onNativeBlockPress", "onNativeLinkPress", "onNativeFocus",
+                "onNativeBlur", "onNativeContentSize")
+
+            // Props only record what they're given. The view applies them
+            // together once a batch has arrived, in an order that doesn't
+            // restyle the text more than once.
+            Prop("defaultValue") { (view: QuietmarkEditorView, text: String?) in
+                view.props.defaultValue = text
+            }
+            Prop("value") { (view: QuietmarkEditorView, value: ValueRecord?) in
+                view.props.value = value
+                view.props.valueChanged = true
+            }
+            Prop("options") { (view: QuietmarkEditorView, options: OptionsRecord?) in
+                view.props.options = options
+                view.props.optionsChanged = true
+            }
+            Prop("theme") { (view: QuietmarkEditorView, theme: ThemeRecord?) in
+                view.props.theme = theme
+                view.props.themeChanged = true
+            }
+            Prop("editable", true) { (view: QuietmarkEditorView, editable: Bool) in
+                view.editor.isEditable = editable
+            }
+            Prop("placeholder") { (view: QuietmarkEditorView, text: String?) in
+                view.editor.placeholder = text
+            }
+            Prop("autoFocus", false) { (view: QuietmarkEditorView, autoFocus: Bool) in
+                view.autoFocus = autoFocus
+            }
+            Prop("scrollEnabled", true) { (view: QuietmarkEditorView, enabled: Bool) in
+                view.setScrollEnabled(enabled)
+            }
+            Prop("contentInset") { (view: QuietmarkEditorView, inset: InsetRecord?) in
+                view.setContentInset(inset)
+            }
+            Prop("openLinks", true) { (view: QuietmarkEditorView, open: Bool) in
+                view.openLinks = open
+            }
+            Prop("editBlockOnPress", true) { (view: QuietmarkEditorView, edit: Bool) in
+                view.editBlockOnPress = edit
+            }
+            Prop("imageBaseUrl") { (view: QuietmarkEditorView, address: String?) in
+                view.editor.baseURL = address.flatMap(URL.init(string:))
+            }
+            Prop("allowedImageDirectories") { (view: QuietmarkEditorView, paths: [String]?) in
+                view.setAllowedImageDirectories(paths ?? [])
+            }
+
+            OnViewDidUpdateProps { (view: QuietmarkEditorView) in
+                view.applyProps()
+            }
+
+            AsyncFunction("focus") { (view: QuietmarkEditorView) in
+                MainActor.assumeIsolated { view.focus() }
+            }.runOnQueue(.main)
+            AsyncFunction("blur") { (view: QuietmarkEditorView) in
+                MainActor.assumeIsolated { view.blur() }
+            }.runOnQueue(.main)
+            // It answers through the promise: a closure that returns a value
+            // picks the concurrent overload, which can't take the view's
+            // main-actor conformance.
+            AsyncFunction("getText") { (view: QuietmarkEditorView, promise: Promise) in
+                MainActor.assumeIsolated { promise.resolve(view.editor.markdown) }
+            }.runOnQueue(.main)
+            AsyncFunction("setText") { (view: QuietmarkEditorView, text: String) in
+                MainActor.assumeIsolated { view.setText(text) }
+            }.runOnQueue(.main)
+            AsyncFunction("insertText") { (view: QuietmarkEditorView, text: String) in
+                MainActor.assumeIsolated { view.insertText(text) }
+            }.runOnQueue(.main)
+            AsyncFunction("setSelection") { (view: QuietmarkEditorView, start: Int, end: Int) in
+                MainActor.assumeIsolated { view.setSelection(start: start, end: end) }
+            }.runOnQueue(.main)
+        }
+    }
+}
+
+/// A controlled text with the number of changes the app had seen when it
+/// set it, so a value that lags behind the typing doesn't undo it.
+struct ValueRecord: Record {
+    @Field var text: String = ""
+    @Field var eventCount: Int = 0
+}
+
+struct OptionsRecord: Record {
+    /// `note` or `message`.
+    @Field var preset: String = "note"
+    @Field var foldLines: Bool?
+    @Field var bullets: Bool?
+    @Field var tasks: Bool?
+    @Field var math: Bool?
+    @Field var images: Bool?
+    @Field var html: Bool?
+    /// Blocks the app draws itself, each `{ fence }` or `{ directive }`.
+    /// When given, they replace the preset's.
+    @Field var blocks: [BlockRuleRecord]?
+}
+
+struct BlockRuleRecord: Record {
+    @Field var fence: String?
+    @Field var directive: String?
+}
+
+struct ThemeRecord: Record {
+    @Field var baseFontSize: Double?
+    @Field var lineHeightMultiple: Double?
+    @Field var text: UIColor?
+    @Field var syntax: UIColor?
+    @Field var secondaryText: UIColor?
+    @Field var placeholder: UIColor?
+    @Field var link: UIColor?
+    @Field var accent: UIColor?
+    @Field var codeBackground: UIColor?
+    @Field var inlineCodeBackground: UIColor?
+    @Field var quoteBar: UIColor?
+    @Field var rule: UIColor?
+    @Field var tableGrid: UIColor?
+    @Field var tableHeaderBackground: UIColor?
+    @Field var cardBackground: UIColor?
+    @Field var cardBorder: UIColor?
+    @Field var highlight: UIColor?
+    /// Callout tints by kind. Kinds left out keep their default.
+    @Field var calloutTints: [String: UIColor]?
+}
+
+struct InsetRecord: Record {
+    @Field var top: Double = 0
+    @Field var left: Double = 0
+    @Field var bottom: Double = 0
+    @Field var right: Double = 0
+}

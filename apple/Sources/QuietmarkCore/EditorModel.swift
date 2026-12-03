@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+import Foundation
+
+/// A view's side of a `Document`: the block list, each block's look once a
+/// view asked for it, and what a change or a selection move redraws.
+///
+/// Every offset is in UTF-16 code units. A block's look counts from the
+/// block's start, so a look stays right while text before it changes, and
+/// only the blocks a change names are read again.
+public final class EditorModel {
+    public let document: Document
+    public private(set) var blocks: [BlockInfo]
+    private var looks: [Look?]
+    public private(set) var length: Int
+
+    public init(document: Document) {
+        self.document = document
+        blocks = document.blocks()
+        looks = Array(repeating: nil, count: blocks.count)
+        length = Int(document.utf16Len())
+    }
+
+    public convenience init(text: String, options: Options) {
+        self.init(document: Document(text: text, options: options))
+    }
+
+    public var options: Options { document.options() }
+
+    /// Block `index`'s look, counted from the block's start. It's read
+    /// from the document the first time and kept until a change names the
+    /// block.
+    public func look(ofBlock index: Int) -> Look {
+        if let look = looks[index] { return look }
+        let look = document.blockLook(index: UInt32(index)) ?? .empty
+        looks[index] = look
+        return look
+    }
+
+    /// Where block `index` starts in the text.
+    public func base(ofBlock index: Int) -> Int { blocks[index].range.location }
+
+    /// The blocks whose range meets `range`, ends included.
+    public func blocks(touching range: NSRange) -> Range<Int> {
+        // Blocks are in text order and don't overlap, so two searches find
+        // the run.
+        var low = 0, high = blocks.count
+        while low < high {
+            let mid = (low + high) / 2
+            if blocks[mid].range.end < range.location { low = mid + 1 } else { high = mid }
+        }
+        var upper = low
+        while upper < blocks.count, blocks[upper].range.location <= range.end { upper += 1 }
+        return low..<upper
+    }
+
+    /// Mirrors a replacement the view made in its own text. Returns the
+    /// ranges of the text after it whose look may differ.
+    @discardableResult
+    public func replace(_ range: NSRange, with string: String) -> [NSRange] {
+        let changed = document.replace(range: TextRange(range), insert: string)
+        let inserted = NSRange(location: range.location, length: (string as NSString).length)
+        return absorb(changed, edited: inserted)
+    }
+
+    /// Replaces the whole text. Everything draws again.
+    @discardableResult
+    public func setText(_ text: String) -> [NSRange] {
+        absorb(document.setText(text: text), edited: nil)
+    }
+
+    @discardableResult
+    public func setOptions(_ options: Options) -> [NSRange] {
+        absorb(document.setOptions(options: options), edited: nil)
+    }
+
+    /// Applies an edit to the document alone, for a view that keeps no
+    /// text of its own.
+    @discardableResult
+    public func apply(_ edit: Edit) -> [NSRange] {
+        let changed = document.apply(edit: edit)
+        return absorb(changed, edited: nil)
+    }
+
+    private func absorb(_ changed: Changed, edited: NSRange?) -> [NSRange] {
+        let before = length
+        length = Int(document.utf16Len())
+        let at = Int(changed.at), removed = Int(changed.removed), added = Int(changed.added)
+        if !follow(at: at, removed: removed, added: added, moved: length - before) {
+            blocks = document.blocks()
+            looks = Array(repeating: nil, count: blocks.count)
+        }
+        for index in changed.reread where Int(index) < looks.count {
+            looks[Int(index)] = nil
+        }
+        guard edited != nil else {
+            return [NSRange(location: 0, length: length)]
+        }
+        // What lies between the blocks either side of the new ones, which
+        // covers what the old blocks held and any blank lines that took
+        // their place.
+        let start = at > 0 ? blocks[at - 1].range.end : 0
+        let stop = at + added < blocks.count ? blocks[at + added].range.location : length
+        var dirty = [NSRange(location: start, length: max(stop - start, 0))]
+        if let edited { dirty[0] = dirty[0].covering(edited) }
+        dirty += changed.reread.compactMap { index in
+            Int(index) < blocks.count ? blocks[Int(index)].range.nsRange : nil
+        }
+        return dirty
+    }
+
+    /// Splices the blocks a change added into the list, and moves the ones
+    /// after them by what the text moved, rather than reading every block
+    /// across the boundary on each keystroke. Returns false where the
+    /// change doesn't fit the list, which is then read whole.
+    private func follow(at: Int, removed: Int, added: Int, moved: Int) -> Bool {
+        guard at + removed <= blocks.count else { return false }
+        let count = blocks.count - removed + added
+        // One more than the change added: the block after them says how
+        // far the rest moved, in units and in lines.
+        let fresh = document.blocksIn(from: UInt32(at), to: UInt32(at + added + 1))
+        guard fresh.count == min(added + 1, count - at) else { return false }
+        if fresh.count > added {
+            let old = blocks[at + removed], new = fresh[added]
+            guard Int(new.range.from) - Int(old.range.from) == moved else { return false }
+            let lines = Int64(new.line) - Int64(old.line)
+            for index in at + removed..<blocks.count {
+                blocks[index].range.from = UInt32(Int(blocks[index].range.from) + moved)
+                blocks[index].range.to = UInt32(Int(blocks[index].range.to) + moved)
+                blocks[index].line = UInt32(Int64(blocks[index].line) + lines)
+            }
+        }
+        blocks.replaceSubrange(at..<at + removed, with: fresh.prefix(added))
+        looks.replaceSubrange(at..<at + removed, with: repeatElement(nil, count: added))
+        return true
+    }
+
+    /// The markers that show for one selection and hide for the other, or
+    /// the other way round, as the ranges a view styles again. A `nil`
+    /// selection is a view that isn't being edited.
+    public func flips(from old: NSRange?, to new: NSRange?) -> [Flip] {
+        // A marker shows only while a selection touches what reveals it,
+        // which lies in its block, so only the blocks either selection
+        // touches can flip, going in or out of editing too.
+        var indexes = IndexSet()
+        for selection in [old, new].compactMap({ $0 }) {
+            let touching = blocks(touching: selection)
+            indexes.insert(integersIn: touching)
+        }
+        var flips: [Flip] = []
+        for index in indexes {
+            let look = look(ofBlock: index)
+            let base = base(ofBlock: index)
+            for marker in look.markers where marker.reveal != nil {
+                guard marker.shows(base: base, selection: old) != marker.shows(base: base, selection: new)
+                else { continue }
+                flips.append(Flip(marker: marker, look: look, base: base))
+            }
+        }
+        return flips
+    }
+
+    /// The block drawn whole from the line that starts at `start`, as a
+    /// fresh read gives it, with offsets and lines from the text's start.
+    public func drawnBlock(startingAt start: Int) -> DrawnBlock? {
+        for index in blocks(touching: NSRange(location: start, length: 0)) {
+            let base = base(ofBlock: index)
+            for marker in look(ofBlock: index).markers {
+                guard case .block(let block)? = marker.glyph, base + block.range.location == start else { continue }
+                return block.absolute(base: base, line: Int(blocks[index].line))
+            }
+        }
+        return nil
+    }
+
+    /// The address a link points at, following a reference link to its
+    /// definition.
+    public func url(for target: LinkTarget) -> String? {
+        switch target {
+        case .url(let url): return url
+        case .ref(let id): return document.linkUrl(id: id)
+        }
+    }
+}
+
+/// A marker that changed between shown and hidden, and how much of the
+/// text that redraws.
+public struct Flip: Equatable {
+    public var range: NSRange
+    /// The change moves lines, so whole lines redraw.
+    public var wholeLines: Bool
+
+    init(marker: Marker, look: Look, base: Int) {
+        let range = marker.range.absolute(base)
+        // A table's columns line up across its rows, so a row whose borders
+        // show or hide redraws the table.
+        if let table = look.tables.first(where: { $0.range.absolute(base).touches(range) }) {
+            self.range = table.range.absolute(base)
+            wholeLines = true
+            return
+        }
+        if case .block(let block) = marker.glyph {
+            self.range = block.range.absolute(base).covering(range)
+            wholeLines = true
+            return
+        }
+        self.range = range
+        wholeLines = marker.fold
+    }
+
+    public init(range: NSRange, wholeLines: Bool) {
+        self.range = range
+        self.wholeLines = wholeLines
+    }
+}
