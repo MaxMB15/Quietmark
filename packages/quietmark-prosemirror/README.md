@@ -78,7 +78,9 @@ const markdown = textOf(view.state.doc);
 
 Put `quietmark()` ahead of any keymap, so it sees Enter, Tab and Backspace
 first. The document must use `schema`, or a schema shaped like it: a `doc`
-of `paragraph`s that hold only text.
+of `paragraph`s that hold text. An inline node with no text of its own,
+such as a mention chip, can sit in a line too: it reads as U+FFFC, one
+character, and the look draws around it.
 
 ## TipTap
 
@@ -115,7 +117,7 @@ turns `--` into a dash, changes the Markdown.
 
 | Option | What it does |
 | --- | --- |
-| `options` | What the look draws, as in the core: `foldLines`, `bullets`, `tasks`, `math`, `images`, `html` and `blocks`. Any field left out takes the note preset's value. |
+| `options` | What the look draws, as in the core: `foldLines`, `bullets`, `tasks`, `math`, `images`, `html`, `blocks` and `maxBlock`. Any field left out takes the note preset's value. |
 | `highlight` | Colours code in fences. See [Code colours](#code-colours). |
 | `renderBlock` | Draws a block, such as a formula, a picture or a fence you registered. See [Drawing blocks](#drawing-blocks). |
 | `destroyBlock` | Called when a block `renderBlock` drew leaves the page. |
