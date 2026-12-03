@@ -10,6 +10,8 @@
     "start": "expo start",
     "ios": "expo run:ios",
     "ios:prebuild": "expo prebuild --platform ios",
+    "android": "expo run:android",
+    "android:prebuild": "expo prebuild --platform android",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
