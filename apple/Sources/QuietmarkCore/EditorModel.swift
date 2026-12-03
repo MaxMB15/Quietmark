@@ -161,6 +161,19 @@ public final class EditorModel {
         return flips
     }
 
+    /// The block drawn whole from the line that starts at `start`, as a
+    /// fresh read gives it, with offsets and lines from the text's start.
+    public func drawnBlock(startingAt start: Int) -> DrawnBlock? {
+        for index in blocks(touching: NSRange(location: start, length: 0)) {
+            let base = base(ofBlock: index)
+            for marker in look(ofBlock: index).markers {
+                guard case .block(let block)? = marker.glyph, base + block.range.location == start else { continue }
+                return block.absolute(base: base, line: Int(blocks[index].line))
+            }
+        }
+        return nil
+    }
+
     /// The address a link points at, following a reference link to its
     /// definition.
     public func url(for target: LinkTarget) -> String? {

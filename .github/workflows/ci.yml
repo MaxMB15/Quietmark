@@ -67,6 +67,10 @@ jobs:
           QUIETMARK_TOOLCHAIN: +stable
       - run: swift test
         working-directory: apple
+      # The tests run on macOS, which leaves out the UIKit view.
+      - name: Build the view for iOS
+        run: xcodebuild build -scheme Quietmark -destination 'generic/platform=iOS Simulator' -quiet
+        working-directory: apple
 
   android:
     name: Android

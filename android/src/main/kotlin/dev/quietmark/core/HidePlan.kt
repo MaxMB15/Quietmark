@@ -19,7 +19,7 @@ class HidePlan private constructor(
     val runs: List<Run>,
     /** Ranges whose lines fold away with their line breaks. */
     val folds: List<Utf16Range>,
-    /** Blocks that draw whole, with ranges in the text. */
+    /** Blocks that draw whole, with ranges and lines in the text. */
     val cards: List<DrawnBlock>,
 ) {
     sealed class Mode {
@@ -44,10 +44,11 @@ class HidePlan private constructor(
 
     companion object {
         /**
-         * The plan for a block that starts [base] units into the text. With
-         * no selection, every marker that can hide hides.
+         * The plan for a block that starts [base] units into the text, on
+         * its line [line]. With no selection, every marker that can hide
+         * hides.
          */
-        fun of(look: Look, base: Int, selection: Utf16Range?): HidePlan {
+        fun of(look: Look, base: Int, selection: Utf16Range?, line: Int = 0): HidePlan {
             val runs = ArrayList<Run>()
             val folds = ArrayList<Utf16Range>()
             val cards = ArrayList<DrawnBlock>()
@@ -69,7 +70,7 @@ class HidePlan private constructor(
                 when {
                     glyph is Glyph.Block -> {
                         runs.add(Run(range, Mode.Hidden))
-                        cards.add(absolute(glyph.block, base))
+                        cards.add(glyph.block.absolute(base, line))
                     }
                     glyph != null && range.length > 0 -> runs.add(Run(range, Mode.Glyph(glyph)))
                     else -> runs.add(Run(range, Mode.Hidden))
@@ -78,10 +79,24 @@ class HidePlan private constructor(
             }
             return HidePlan(runs, folds, cards)
         }
-
-        private fun absolute(block: DrawnBlock, base: Int): DrawnBlock = block.copy(
-            range = block.range.absolute(base).toTextRange(),
-            caret = base.toUInt() + block.caret,
-        )
     }
 }
+
+/**
+ * The block from a block's look, which counts from the block's start,
+ * counted from the text's: the block starts [base] units in, on line
+ * [line].
+ */
+fun DrawnBlock.absolute(base: Int, line: Int): DrawnBlock = moved(base).copy(
+    firstLine = firstLine + line.toUInt(),
+    lastLine = lastLine + line.toUInt(),
+)
+
+/**
+ * The block [delta] units further on, as text typed above it moves it. Its
+ * line numbers stay as they were.
+ */
+fun DrawnBlock.moved(delta: Int): DrawnBlock = if (delta == 0) this else copy(
+    range = range.absolute(delta).toTextRange(),
+    caret = (caret.toInt() + delta).toUInt(),
+)
