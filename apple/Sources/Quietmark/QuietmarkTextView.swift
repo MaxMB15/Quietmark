@@ -496,14 +496,17 @@ open class QuietmarkTextView: UITextView {
               paragraph.length > 0
         else { return nil }
         let frame = fragment.layoutFragmentFrame
-        guard frame.contains(inContainer) else { return nil }
-        let local = CGPoint(x: inContainer.x - frame.minX, y: inContainer.y - frame.minY)
-        let start = layout.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
+        guard inContainer.y >= frame.minY, inContainer.y <= frame.maxY else { return nil }
+        // A card spans the container, but its fragment is only as wide as
+        // the hidden text under it, so only the height decides a card.
         if let line = paragraph.attribute(.quietmarkLine, at: 0, effectiveRange: nil) as? LineMark,
            let card = line.card
         {
             return .block(card.block)
         }
+        guard frame.contains(inContainer) else { return nil }
+        let local = CGPoint(x: inContainer.x - frame.minX, y: inContainer.y - frame.minY)
+        let start = layout.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
         for line in fragment.textLineFragments {
             let bounds = line.typographicBounds
             guard local.y >= bounds.minY, local.y <= bounds.maxY else { continue }
