@@ -246,3 +246,30 @@ deep‸
 ```view
 • milk‸
 ```
+
+## An open fence ends an item and a numbered list follows
+
+The fence holds the item's last line ending. The numbered list after it is
+a list of its own, not part of the item.
+
+`````text
+- ```
+1. one‸
+`````
+
+`````view
+• ```
+1. one‸
+`````
+
+## An open fence ends an item and another item follows
+
+`````text
+- ```
+- one‸
+`````
+
+`````view
+• ```
+• one‸
+`````
