@@ -6,8 +6,8 @@
 //! where each starts. [`super::prefix`] reads the exact bytes of their
 //! markers from the text.
 
+use markdown::ParseOptions;
 use markdown::mdast::Node;
-use markdown::{ParseOptions, to_mdast};
 
 use super::prefix::{self, PartKind};
 
@@ -101,7 +101,7 @@ impl<'a> Doc<'a> {
         let mut options = ParseOptions::gfm();
         options.constructs.math_flow = true;
         options.constructs.math_text = true;
-        let root = to_mdast(text, &options).ok()?;
+        let root = crate::parse::mdast(text, &options)?;
         Some(Self {
             text,
             lines: lines(text),

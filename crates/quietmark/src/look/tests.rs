@@ -3,9 +3,9 @@
 
 use super::dollars;
 use crate::{
-    Align, BlockKind, BlockRule, CodeLine, Definitions, Fence, FenceCode, Glyph, LineLook,
-    LinkDefinition, LinkTarget, Look, Marker, NoteDefinition, Options, Range, SpanStyle, look,
-    look_with, view,
+    Align, BlockKind, BlockRule, CodeLine, Definitions, Fence, FenceCode, Glyph, Key, LineLook,
+    LinkDefinition, LinkTarget, Look, Marker, NoteDefinition, Options, Range, SpanStyle, key, look,
+    look_with, toggle_task, view,
 };
 
 /// Where `needle` first starts in `text`.
@@ -617,6 +617,35 @@ fn never_panics_on_odd_text() {
         for text in &texts {
             check(text, &look(text, &options));
             check(text, &look_with(text, &options, &defined));
+        }
+    }
+}
+
+/// The parser panics on a list item that ends inside an open fence, raw
+/// HTML or formula when a list of the other kind follows. Such a text reads
+/// as nothing, and no key does anything in it.
+#[test]
+fn reads_a_text_the_parser_panics_on_as_nothing() {
+    let mut math = Options::note();
+    math.math = true;
+    for text in [
+        "- ```\n1. one",
+        "- ~~~\n\n\n1. one",
+        "- <!--\n\n\n1. one",
+        "1. ```\n\n\n- one",
+        "- a\n  ```\n\n\n1. one",
+        "- $$\n\n\n1. one",
+    ] {
+        assert_eq!(look(text, &math), Look::default(), "{text:?}");
+        for at in 0..=text.len() {
+            for pressed in [Key::Enter, Key::Tab, Key::ShiftTab, Key::Backspace] {
+                assert_eq!(
+                    key(text, Range::caret(at), pressed),
+                    None,
+                    "{text:?} at {at}"
+                );
+            }
+            assert_eq!(toggle_task(text, at), None, "{text:?} at {at}");
         }
     }
 }

@@ -13,6 +13,7 @@ mod directive;
 mod dollars;
 mod html;
 mod lines;
+mod open;
 mod table;
 mod walk;
 
@@ -31,6 +32,10 @@ use crate::{
 
 use lines::Lines;
 
+pub(crate) use directive::{closer as directive_closer, opener as directive_opener};
+pub(crate) use html::{depth_of, opening_tag};
+pub(crate) use open::{contains_ignoring_case, raw_end};
+
 /// How `text` looks.
 pub fn look(text: &str, options: &Options) -> Look {
     look_with(text, options, &Definitions::default())
@@ -40,36 +45,90 @@ pub fn look(text: &str, options: &Options) -> Look {
 /// blocks hold `defined`. A reference link or a footnote call only reads as
 /// one when its definition is somewhere in the text.
 pub fn look_with(text: &str, options: &Options, defined: &Definitions) -> Look {
-    // The other blocks' definitions go before the text, so a reference in
-    // it finds them, and the nodes they make are left out by where they
-    // start. Ahead of the text they can't change how it reads, as they
-    // could after it if it ended in an open block.
-    let prefix = if text.contains('[') {
-        definitions_prefix(defined)
-    } else {
-        String::new()
-    };
+    let prefix = Labels::new(defined).prefix(text);
     let dollar = if options.math {
         dollars::stand_in(&[&prefix, text])
     } else {
         None
     };
+    parse(text, options, &prefix, dollar).look
+}
+
+/// What one block of a longer text reads as.
+pub(crate) struct Read {
+    pub look: Look,
+    /// Its footnote calls in order, each as its identifier and whether it's
+    /// in a footnote's own text, which the whole text numbers.
+    pub calls: Vec<(String, bool)>,
+    /// It ends inside something only a later line closes, such as a fence
+    /// with no closing line, so the blocks after it may belong to it.
+    pub open: bool,
+    /// It ends inside a list item or a footnote's text that the next
+    /// block's first line ends, which changes how that block reads.
+    pub held: bool,
+}
+
+/// Reads one block of a longer text. `prefix` is [`Labels::prefix`] of the
+/// definitions the text holds, `dollar` is the stand-in the whole text
+/// takes, and `after_held` says whether the block before ends as
+/// [`Read::held`] says, so the block parses as it does in the whole.
+pub(crate) fn read(
+    text: &str,
+    options: &Options,
+    prefix: &str,
+    dollar: Option<u8>,
+    after_held: bool,
+) -> Read {
+    let prefix = if text.contains('[') { prefix } else { "" };
+    let dollar = if options.math { dollar } else { None };
+    if !after_held {
+        return parse(text, options, prefix, dollar);
+    }
+    let lead = held_lead(text);
+    let mut before = String::with_capacity(prefix.len() + lead.len() + 2);
+    before.push_str(prefix);
+    before.push_str(lead);
+    before.push('\n');
+    parse(text, options, &before, dollar)
+}
+
+/// A list item for a text to follow after a blank line, so the text's first
+/// line ends it as a block that follows a [`Read::held`] one does. Its
+/// marker is one the text doesn't start with, so the text's own list items
+/// start a list of their own rather than go on with it.
+pub(crate) fn held_lead(text: &str) -> &'static str {
+    if text.starts_with('*') {
+        "- x\n"
+    } else {
+        "* x\n"
+    }
+}
+
+/// The whole text's stand-in for a `$` that isn't math, from how often each
+/// ASCII byte appears in it, as [`dollars::stand_in`] picks it.
+pub(crate) fn stand_in_of(counts: &[usize; 128]) -> Option<u8> {
+    dollars::stand_in_of(counts)
+}
+
+/// Parses `text` after `prefix`, with each `$` that isn't math swapped for
+/// `dollar`, and walks what it holds.
+fn parse(text: &str, options: &Options, prefix: &str, dollar: Option<u8>) -> Read {
+    // The other blocks' definitions go before the text, so a reference in
+    // it finds them, and the nodes they make are left out by where they
+    // start. Ahead of the text they can't change how it reads, as they
+    // could after it if it ended in an open block.
     let mut source = String::with_capacity(prefix.len() + text.len());
-    source.push_str(&dollars::guard(&prefix, dollar));
+    source.push_str(&dollars::guard(prefix, dollar));
     source.push_str(&dollars::guard(text, dollar));
 
-    let parse = ParseOptions {
-        constructs: Constructs {
-            math_flow: options.math,
-            math_text: options.math,
-            ..Constructs::gfm()
-        },
-        ..ParseOptions::gfm()
-    };
-    // Without MDX, which isn't on, parsing can't fail, but an empty look is
-    // the safe answer if it ever does.
-    let Ok(root) = markdown::to_mdast(&source, &parse) else {
-        return Look::default();
+    // An empty look is the safe answer for a text the parser can't read.
+    let Some(root) = crate::parse::mdast(&source, &parse_options(options)) else {
+        return Read {
+            look: Look::default(),
+            calls: Vec::new(),
+            open: false,
+            held: false,
+        };
     };
     let nodes: Vec<&Node> = root
         .children()
@@ -88,33 +147,151 @@ pub fn look_with(text: &str, options: &Options, defined: &Definitions) -> Look {
     for node in &nodes {
         builder.walk(node, true, 0);
     }
+    let held = builder.ends_held(&nodes);
+    let mut open = builder.ends_open(&nodes);
     if options.html {
-        builder.html_blocks(&nodes);
+        open |= builder.html_blocks(&nodes);
     }
-    builder.directives(&nodes);
-    builder.finish()
+    open |= builder.directives(&nodes);
+    let calls = builder
+        .calls
+        .iter()
+        .map(|call| (call.id.clone(), call.in_definition))
+        .collect();
+    Read {
+        look: builder.finish(),
+        calls,
+        open,
+        held,
+    }
 }
 
-/// One line for each definition the other blocks hold, then a paragraph
-/// that ends any footnote they open, so a text that starts indented reads
-/// as it would on its own.
-fn definitions_prefix(defined: &Definitions) -> String {
-    let mut prefix = String::new();
-    let labels = defined
-        .links
-        .iter()
-        .map(|link| ("", &link.label))
-        .chain(defined.notes.iter().map(|note| ("^", &note.label)));
-    for (caret, label) in labels {
-        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !label.is_empty() {
-            prefix.push_str(&format!("[{caret}{label}]: x\n"));
+fn parse_options(options: &Options) -> ParseOptions {
+    ParseOptions {
+        constructs: Constructs {
+            math_flow: options.math,
+            math_text: options.math,
+            ..Constructs::gfm()
+        },
+        ..ParseOptions::gfm()
+    }
+}
+
+/// Whether the parser can't read `text` whole, so its look is empty.
+#[cfg(test)]
+pub(crate) fn unreadable(text: &str, options: &Options) -> bool {
+    let dollar = if options.math {
+        dollars::stand_in(&["", text])
+    } else {
+        None
+    };
+    crate::parse::mdast(&dollars::guard(text, dollar), &parse_options(options)).is_none()
+}
+
+/// The definitions of a longer text, written out to go before one of its
+/// blocks, so a reference in the block finds a definition elsewhere.
+///
+/// A block reads after only the definitions it could use, so a note with
+/// many of them doesn't parse them all again for every block, and one that
+/// comes or goes reads again only the blocks that could use it. A reference
+/// matches a definition when their labels match with white space collapsed
+/// and case folded, so each word of the label, folded, is somewhere in the
+/// folded text of any block that uses it. The longest word rules out the
+/// most blocks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Labels(Vec<Label>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Label {
+    /// The definition as a line of its own, as `[label]: x` or
+    /// `[^label]: x`, and a blank line, since a link's definition right
+    /// after a footnote's would go on the footnote's text.
+    line: String,
+    /// The label's longest word, folded.
+    word: String,
+}
+
+impl Labels {
+    pub fn new(defined: &Definitions) -> Self {
+        let labels = defined
+            .links
+            .iter()
+            .map(|link| ("", &link.label))
+            .chain(defined.notes.iter().map(|note| ("^", &note.label)));
+        let mut out = Vec::new();
+        for (caret, label) in labels {
+            let words: Vec<&str> = label.split_whitespace().collect();
+            let Some(longest) = words.iter().max_by_key(|word| word.len()) else {
+                continue;
+            };
+            out.push(Label {
+                line: format!("[{caret}{}]: x\n\n", words.join(" ")),
+                word: fold(longest),
+            });
         }
+        Self(out)
     }
-    if !prefix.is_empty() {
-        prefix.push_str("\nx\n\n");
+
+    /// The lines of the definitions `text` could use, then a paragraph that
+    /// ends any footnote they open, so a text that starts indented reads as
+    /// it would on its own. Empty when it could use none.
+    pub fn prefix(&self, text: &str) -> String {
+        let mut prefix = String::new();
+        if self.0.is_empty() || !text.contains('[') {
+            return prefix;
+        }
+        let folded = fold(text);
+        for label in self.0.iter().filter(|label| folded.contains(&label.word)) {
+            prefix.push_str(&label.line);
+        }
+        if !prefix.is_empty() {
+            prefix.push_str("x\n\n");
+        }
+        prefix
     }
-    prefix
+
+    /// The words of the labels in one of the two but not the other: a
+    /// block that holds none of them reads the same after either.
+    pub fn changed(&self, other: &Self) -> Vec<String> {
+        let lines = |labels: &Self| -> HashSet<String> {
+            labels.0.iter().map(|label| label.line.clone()).collect()
+        };
+        let (mine, theirs) = (lines(self), lines(other));
+        let mut words: Vec<String> = self
+            .0
+            .iter()
+            .filter(|label| !theirs.contains(&label.line))
+            .chain(other.0.iter().filter(|label| !mine.contains(&label.line)))
+            .map(|label| label.word.clone())
+            .collect();
+        words.sort_unstable();
+        words.dedup();
+        words
+    }
+}
+
+/// Whether `text` could use a definition whose label holds one of `words`,
+/// as [`Labels::changed`] gives them.
+pub(crate) fn could_use(text: &str, words: &[String]) -> bool {
+    if words.is_empty() || !text.contains('[') {
+        return false;
+    }
+    let folded = fold(text);
+    words.iter().any(|word| folded.contains(word.as_str()))
+}
+
+/// `text` with its case folded as the parser folds a label: lower case,
+/// then upper case, a character at a time, which gives what folding the
+/// whole does, so a folded word is in the folded text whenever the word,
+/// in any case, is in the text.
+fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_uppercase();
+    }
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .flat_map(char::to_uppercase)
+        .collect()
 }
 
 /// A footnote call, numbered once the whole text is read.

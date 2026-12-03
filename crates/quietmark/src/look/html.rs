@@ -127,7 +127,7 @@ fn whole_tag(html: &str) -> Option<(bool, String)> {
 }
 
 /// The drawn, paired tag some HTML on lines of its own opens with.
-fn opening_tag(html: &str) -> Option<String> {
+pub(crate) fn opening_tag(html: &str) -> Option<String> {
     let spaces = html
         .bytes()
         .take(4)
@@ -146,7 +146,7 @@ fn opening_tag(html: &str) -> Option<String> {
 
 /// How many more `name` tags some HTML opens than it closes, leaving out
 /// comments and tags that close themselves.
-fn depth_of(html: &str, name: &str) -> isize {
+pub(crate) fn depth_of(html: &str, name: &str) -> isize {
     let html = without_comments(html);
     // Which states each byte was scanned in by a tag that never closed. A
     // later tag that gets there in the same state can't close either, so
@@ -303,8 +303,10 @@ impl Builder<'_> {
     /// Raw HTML on lines of its own, such as `<details>`, draws as a reply
     /// shows it, from its opening tag through its closing one. Markdown
     /// after a blank line inside it reads as blocks of their own, so the
-    /// closing tag can be several nodes on.
-    pub(super) fn html_blocks(&mut self, nodes: &[&Node]) {
+    /// closing tag can be several nodes on. Says whether a block opens
+    /// that nothing in `nodes` closes, which a later node might.
+    pub(super) fn html_blocks(&mut self, nodes: &[&Node]) -> bool {
+        let mut unclosed = false;
         let mut closes: HashMap<String, Vec<Option<usize>>> = HashMap::new();
         let mut index = 0;
         while index < nodes.len() {
@@ -325,6 +327,7 @@ impl Builder<'_> {
                 .flatten();
             let end = close.and_then(|close| Some((close, self.range_of(nodes[close])?)));
             let Some((close, end)) = end else {
+                unclosed = true;
                 index += 1;
                 continue;
             };
@@ -335,6 +338,7 @@ impl Builder<'_> {
             self.block(true, BlockKind::Html, source, (first, last), caret);
             index = close + 1;
         }
+        unclosed
     }
 }
 

@@ -5,12 +5,18 @@
 //! the repository. `corpus/README.md` says how a case is written. Set
 //! `QUIETMARK_CASE` to part of a case's name to run only the cases that
 //! match.
+//!
+//! Each case runs twice over: through the functions that read the whole
+//! text, which the case's steps check, and through a [`Document`] that
+//! follows the same edits, which must read and press keys just as they do.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use quietmark::{BlockRule, Edit, Key, Options, Range, key, look, toggle_task, view};
+use quietmark::{
+    BlockRule, Document, Edit, Key, Look, Options, Range, key, look, toggle_task, view,
+};
 
 const CARET: char = '‸';
 
@@ -139,31 +145,65 @@ fn parse(source: &str) -> Result<Vec<Case>, Failure> {
     Ok(cases)
 }
 
+/// The text, its selection, and a document that follows both.
+struct State {
+    text: String,
+    selection: Range,
+    document: Document,
+}
+
 fn run(case: &Case) -> Result<(), Failure> {
     let mut options = Options::note();
-    let mut state: Option<(String, Range)> = None;
+    let mut state: Option<State> = None;
     let mut checks = 0;
     let first = case.steps.first().map_or(0, |step| step.line);
     for step in &case.steps {
         let fail = |message: String| (step.line, message);
         match step.kind.as_str() {
-            "options" => options = read_options(&step.body).map_err(fail)?,
-            "text" => state = Some(carets(&step.body).map_err(fail)?),
+            "options" => {
+                options = read_options(&step.body).map_err(fail)?;
+                if let Some(state) = state.as_mut() {
+                    state.document.set_options(options.clone());
+                }
+            }
+            "text" => {
+                let (text, selection) = carets(&step.body).map_err(fail)?;
+                let document = Document::new(&text, options.clone());
+                state = Some(State {
+                    text,
+                    selection,
+                    document,
+                });
+            }
             kind => {
-                let Some((text, selection)) = state.as_mut() else {
+                let Some(State {
+                    text,
+                    selection,
+                    document,
+                }) = state.as_mut()
+                else {
                     return Err(fail(format!("a `{kind}` fence before the case's `text`")));
                 };
                 match kind {
                     "view" => {
                         checks += 1;
-                        let got = view(text, &look(text, &options), *selection);
+                        let whole = look(text, &options);
+                        let got = view(text, &whole, *selection);
                         if got != step.body {
                             return Err(fail(differs("view", &step.body, &got)));
+                        }
+                        same_look(document, &whole, *selection, "as edited").map_err(fail)?;
+                        let fresh = Document::new(text, options.clone());
+                        same_look(&fresh, &whole, *selection, "read at once").map_err(fail)?;
+                        for (from, how) in reached(text, &options) {
+                            same_look(&from, &whole, *selection, how).map_err(fail)?;
                         }
                     }
                     "keys" => {
                         for line in step.body.lines().filter(|line| !line.trim().is_empty()) {
-                            press(text, selection, line).map_err(fail)?;
+                            press(text, selection, document, line).map_err(fail)?;
+                            same_look(document, &look(text, &options), *selection, line)
+                                .map_err(fail)?;
                         }
                     }
                     "expect" => {
@@ -182,6 +222,52 @@ fn run(case: &Case) -> Result<(), Failure> {
         return Err((first, "a case with no `view` or `expect`".into()));
     }
     Ok(())
+}
+
+/// Checks that a document holds `whole`'s look, saying `how` it got there.
+fn same_look(document: &Document, whole: &Look, selection: Range, how: &str) -> Result<(), String> {
+    let got = document.look();
+    if got == *whole {
+        return Ok(());
+    }
+    let text = document.text();
+    let expected = view(text, whole, selection);
+    let shown = view(text, &got, selection);
+    let mut message = differs(&format!("view of a document {how}"), &expected, &shown);
+    if expected == shown {
+        let _ = write!(
+            message,
+            "  the views match, the looks don't:\n    whole: {whole:?}\n    document: {got:?}"
+        );
+    }
+    Err(message)
+}
+
+/// Documents brought to `text` by a change from another text: from an
+/// empty one, from the text without its middle third, and from the text
+/// under an opening fence, which takes all of it in until it goes.
+fn reached(text: &str, options: &Options) -> Vec<(Document, &'static str)> {
+    let mut out = Vec::new();
+    let mut empty = Document::new("", options.clone());
+    empty.replace(Range::caret(0), text);
+    out.push((empty, "typed into an empty one"));
+    let floor = |at: usize| {
+        (0..=at)
+            .rev()
+            .find(|&at| text.is_char_boundary(at))
+            .unwrap_or(0)
+    };
+    let (from, to) = (floor(text.len() / 3), floor(text.len() * 2 / 3));
+    let mut gap = String::with_capacity(text.len());
+    gap.push_str(&text[..from]);
+    gap.push_str(&text[to..]);
+    let mut middle = Document::new(&gap, options.clone());
+    middle.replace(Range::caret(from), &text[from..to]);
+    out.push((middle, "given back its middle"));
+    let mut fenced = Document::new(&format!("```\n{text}"), options.clone());
+    fenced.replace(Range::new(0, 4), "");
+    out.push((fenced, "freed of a fence"));
+    out
 }
 
 fn differs(what: &str, expected: &str, got: &str) -> String {
@@ -255,8 +341,14 @@ fn read_options(body: &str) -> Result<Options, String> {
     Ok(options)
 }
 
-/// One line of a `keys` fence.
-fn press(text: &mut String, selection: &mut Range, line: &str) -> Result<(), String> {
+/// One line of a `keys` fence, pressed in the text and in the document,
+/// which must agree on what each key does.
+fn press(
+    text: &mut String,
+    selection: &mut Range,
+    document: &mut Document,
+    line: &str,
+) -> Result<(), String> {
     let line = line.trim_end();
     if let Some(typed) = line.strip_prefix("type ") {
         let typed = typed
@@ -264,9 +356,11 @@ fn press(text: &mut String, selection: &mut Range, line: &str) -> Result<(), Str
             .and_then(|inner| inner.strip_suffix('"'))
             .unwrap_or(typed);
         for char in typed.chars() {
-            replace(text, selection, *selection, char.encode_utf8(&mut [0; 4]));
+            let range = *selection;
+            document.replace(range, char.encode_utf8(&mut [0; 4]));
+            replace(text, selection, range, char.encode_utf8(&mut [0; 4]));
         }
-        return Ok(());
+        return in_step(text, document);
     }
     let pressed = match line {
         "Enter" => Key::Enter,
@@ -274,29 +368,55 @@ fn press(text: &mut String, selection: &mut Range, line: &str) -> Result<(), Str
         "Shift-Tab" => Key::ShiftTab,
         "Backspace" => Key::Backspace,
         "Toggle" => {
-            if let Some(edit) = toggle_task(text, selection.from) {
-                apply(text, selection, &edit)?;
+            let edit = toggle_task(text, selection.from);
+            let ticked = document.toggle_task(selection.from);
+            if ticked != edit {
+                return Err(format!(
+                    "the document toggles {ticked:?} where the whole text toggles {edit:?}"
+                ));
             }
-            return Ok(());
+            if let Some(edit) = edit {
+                apply(text, selection, &edit)?;
+                document.apply(&edit);
+            }
+            return in_step(text, document);
         }
         _ => return Err(format!("a key it doesn't know: {line}")),
     };
-    if let Some(edit) = key(text, *selection, pressed) {
-        return apply(text, selection, &edit);
+    let edit = key(text, *selection, pressed);
+    let pressed_in = document.key(*selection, pressed);
+    if pressed_in != edit {
+        return Err(format!(
+            "the document's {line} gives {pressed_in:?} where the whole text's gives {edit:?}"
+        ));
+    }
+    if let Some(edit) = edit {
+        apply(text, selection, &edit)?;
+        document.apply(&edit);
+        return in_step(text, document);
     }
     // What a plain text view does with the key.
-    match pressed {
-        Key::Enter => replace(text, selection, *selection, "\n"),
-        Key::Tab => replace(text, selection, *selection, "\t"),
-        Key::ShiftTab => {}
-        Key::Backspace if !selection.is_empty() => replace(text, selection, *selection, ""),
-        Key::Backspace => {
-            if let Some((before, _)) = text[..selection.from].char_indices().next_back() {
-                replace(text, selection, Range::new(before, selection.from), "");
-            }
-        }
+    let (range, insert) = match pressed {
+        Key::Enter => (*selection, "\n"),
+        Key::Tab => (*selection, "\t"),
+        Key::ShiftTab => return Ok(()),
+        Key::Backspace if !selection.is_empty() => (*selection, ""),
+        Key::Backspace => match text[..selection.from].char_indices().next_back() {
+            Some((before, _)) => (Range::new(before, selection.from), ""),
+            None => return Ok(()),
+        },
+    };
+    document.replace(range, insert);
+    replace(text, selection, range, insert);
+    in_step(text, document)
+}
+
+/// Checks that the document's text kept up with the case's.
+fn in_step(text: &str, document: &Document) -> Result<(), String> {
+    if document.text() == text {
+        return Ok(());
     }
-    Ok(())
+    Err(differs("document text", text, document.text()))
 }
 
 fn replace(text: &mut String, selection: &mut Range, range: Range, insert: &str) {

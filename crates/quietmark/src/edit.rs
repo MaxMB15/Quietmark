@@ -84,5 +84,11 @@ pub fn toggle_task(text: &str, at: usize) -> Option<Edit> {
     toggle::toggle(&Doc::new(text)?, at)
 }
 
+/// Whether the parser can't read `text`, so no key does anything in it.
+#[cfg(test)]
+pub(crate) fn unreadable(text: &str) -> bool {
+    Doc::new(text).is_none()
+}
+
 #[cfg(test)]
 mod tests;
