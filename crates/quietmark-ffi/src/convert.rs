@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+//! Turns the core's looks and edits, counted in UTF-8 bytes, into records
+//! counted in UTF-16 code units, and back.
+
+use quietmark::Utf16Map;
+
+use crate::types::{
+    Align, BlockKind, BlockRule, Change, CodeLine, DrawnBlock, Edit, FenceCode, Glyph, LineStyle,
+    Link, LinkDefinition, LinkTarget, Look, Marker, NoteDefinition, Options, SpanStyle, StyleSpan,
+    Table, TableRow, TextRange,
+};
+
+/// A count as the bindings carry it. A text past 4 GiB doesn't fit an
+/// editor anyway, so the cap only keeps the conversion total.
+pub fn unit(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// Converts offsets in a slice of a text, `slice`, which starts `base`
+/// bytes into the text. The units it gives count from the slice's start
+/// too, so a block's look stays the same when text before it changes.
+pub struct Units<'a> {
+    map: &'a Utf16Map,
+    slice: &'a str,
+    base: usize,
+    base_unit: usize,
+    /// Where each of the slice's lines starts, in bytes from its start.
+    line_starts: Vec<usize>,
+}
+
+impl<'a> Units<'a> {
+    pub fn new(map: &'a Utf16Map, slice: &'a str, base: usize) -> Self {
+        let line_starts = std::iter::once(0)
+            .chain(slice.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        Self {
+            map,
+            slice,
+            base,
+            base_unit: map.to_utf16(base),
+            line_starts,
+        }
+    }
+
+    pub fn at(&self, byte: usize) -> u32 {
+        unit(self.map.to_utf16(self.base + byte) - self.base_unit)
+    }
+
+    pub fn range(&self, range: quietmark::Range) -> TextRange {
+        TextRange {
+            from: self.at(range.from),
+            to: self.at(range.to),
+        }
+    }
+
+    /// A line's text in bytes, without its line break. A line past the
+    /// slice's end is empty at its end.
+    fn line_bytes(&self, line: usize) -> quietmark::Range {
+        let Some(&start) = self.line_starts.get(line) else {
+            return quietmark::Range::caret(self.slice.len());
+        };
+        let end = self
+            .line_starts
+            .get(line + 1)
+            .map_or(self.slice.len(), |next| next - 1);
+        let end = if self.slice[start..end].ends_with('\r') {
+            end - 1
+        } else {
+            end
+        };
+        quietmark::Range::new(start, end)
+    }
+
+    pub fn look(&self, look: &quietmark::Look) -> Look {
+        Look {
+            spans: look
+                .spans
+                .iter()
+                .map(|span| StyleSpan {
+                    range: self.range(span.range),
+                    style: span_style(&span.style),
+                })
+                .collect(),
+            lines: look.lines.iter().map(|line| self.line(line)).collect(),
+            markers: look
+                .markers
+                .iter()
+                .map(|marker| self.marker(marker))
+                .collect(),
+            fences: look
+                .fences
+                .iter()
+                .map(|fence| {
+                    let first = self.line_bytes(fence.first);
+                    let last = self.line_bytes(fence.last);
+                    self.range(quietmark::Range::new(first.from, last.to))
+                })
+                .collect(),
+            code: look
+                .code
+                .iter()
+                .map(|code| FenceCode {
+                    lang: code.lang.clone(),
+                    range: self.range(code.range),
+                })
+                .collect(),
+            tables: look.tables.iter().map(|table| self.table(table)).collect(),
+            links: look
+                .links
+                .iter()
+                .map(|link| Link {
+                    range: self.range(link.range),
+                    target: match &link.target {
+                        quietmark::LinkTarget::Url(url) => LinkTarget::Url { url: url.clone() },
+                        quietmark::LinkTarget::Ref(id) => LinkTarget::Ref { id: id.clone() },
+                    },
+                })
+                .collect(),
+            link_definitions: look
+                .defines
+                .links
+                .iter()
+                .map(|link| LinkDefinition {
+                    id: link.id.clone(),
+                    label: link.label.clone(),
+                    url: link.url.clone(),
+                })
+                .collect(),
+            note_definitions: look
+                .defines
+                .notes
+                .iter()
+                .map(|note| NoteDefinition {
+                    id: note.id.clone(),
+                    label: note.label.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    fn line(&self, line: &quietmark::LineLook) -> LineStyle {
+        LineStyle {
+            line: unit(line.line),
+            range: self.range(self.line_bytes(line.line)),
+            heading: line.heading,
+            quote: line.quote,
+            code: line.code.map(|code| CodeLine {
+                first: code.first,
+                last: code.last,
+                fence: code.fence,
+            }),
+            rule: line.rule,
+            task_done: line.task_done,
+            callout: line.callout.clone(),
+            table: line.table,
+        }
+    }
+
+    fn marker(&self, marker: &quietmark::Marker) -> Marker {
+        Marker {
+            range: self.range(marker.range),
+            reveal: marker.reveal.map(|reveal| self.range(reveal)),
+            glyph: marker.glyph.as_ref().map(|glyph| self.glyph(glyph)),
+            fold: marker.fold.is_some(),
+        }
+    }
+
+    fn glyph(&self, glyph: &quietmark::Glyph) -> Glyph {
+        match glyph {
+            quietmark::Glyph::Bullet => Glyph::Bullet,
+            quietmark::Glyph::TaskBox { checked } => Glyph::TaskBox { checked: *checked },
+            quietmark::Glyph::Rule => Glyph::Rule,
+            quietmark::Glyph::CellBorder => Glyph::CellBorder,
+            quietmark::Glyph::LineBreak => Glyph::LineBreak,
+            quietmark::Glyph::Footnote { id, number } => Glyph::Footnote {
+                id: id.clone(),
+                number: *number,
+            },
+            quietmark::Glyph::Formula { source } => Glyph::Formula {
+                source: source.clone(),
+            },
+            quietmark::Glyph::Block(block) => {
+                let first = self.line_bytes(block.first);
+                let last = self.line_bytes(block.last);
+                Glyph::Block {
+                    block: DrawnBlock {
+                        kind: block_kind(&block.kind),
+                        source: block.source.clone(),
+                        range: self.range(quietmark::Range::new(first.from, last.to)),
+                        first_line: unit(block.first),
+                        last_line: unit(block.last),
+                        caret: self.at(block.caret),
+                    },
+                }
+            }
+        }
+    }
+
+    fn table(&self, table: &quietmark::Table) -> Table {
+        Table {
+            range: self.range(table.range),
+            align: table
+                .align
+                .iter()
+                .map(|align| match align {
+                    quietmark::Align::None => Align::None,
+                    quietmark::Align::Left => Align::Left,
+                    quietmark::Align::Center => Align::Center,
+                    quietmark::Align::Right => Align::Right,
+                })
+                .collect(),
+            delimiter: self.range(table.delimiter),
+            rows: table
+                .rows
+                .iter()
+                .map(|row| TableRow {
+                    range: self.range(row.range),
+                    cells: row.cells.iter().map(|cell| self.range(*cell)).collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
+fn span_style(style: &quietmark::SpanStyle) -> SpanStyle {
+    match style {
+        quietmark::SpanStyle::Strong => SpanStyle::Strong,
+        quietmark::SpanStyle::Emphasis => SpanStyle::Emphasis,
+        quietmark::SpanStyle::Strike => SpanStyle::Strike,
+        quietmark::SpanStyle::Code => SpanStyle::Code,
+        quietmark::SpanStyle::Link => SpanStyle::Link,
+        quietmark::SpanStyle::Done => SpanStyle::Done,
+        quietmark::SpanStyle::Comment => SpanStyle::Comment,
+        quietmark::SpanStyle::Tag { name } => SpanStyle::Tag { name: name.clone() },
+    }
+}
+
+fn block_kind(kind: &quietmark::BlockKind) -> BlockKind {
+    match kind {
+        quietmark::BlockKind::Math => BlockKind::Math,
+        quietmark::BlockKind::Image { url, alt } => BlockKind::Image {
+            url: url.clone(),
+            alt: alt.clone(),
+        },
+        quietmark::BlockKind::Callout { kind } => BlockKind::Callout { kind: kind.clone() },
+        quietmark::BlockKind::Html => BlockKind::Html,
+        quietmark::BlockKind::Fence { info } => BlockKind::Fence { info: info.clone() },
+        quietmark::BlockKind::Directive { name, attributes } => BlockKind::Directive {
+            name: name.clone(),
+            attributes: attributes.clone(),
+        },
+    }
+}
+
+/// A UTF-16 range in a text as bytes, or `None` when it runs backwards or
+/// past the text's end. An end between a surrogate pair's halves counts as
+/// the character's start, as [`Utf16Map::to_byte`] does.
+pub fn bytes(map: &Utf16Map, units: usize, range: TextRange) -> Option<quietmark::Range> {
+    let (from, to) = (range.from as usize, range.to as usize);
+    (from <= to && to <= units).then(|| quietmark::Range::new(map.to_byte(from), map.to_byte(to)))
+}
+
+/// An edit from the core in UTF-16: its changes counted in the text before
+/// it, and its selection in the text after it.
+pub fn edit_to_units(edit: &quietmark::Edit, before: &Utf16Map, text: &str) -> Edit {
+    let after_text = edit.apply(text);
+    let after = Utf16Map::new(&after_text);
+    let at = |map: &Utf16Map, byte: usize| unit(map.to_utf16(byte));
+    Edit {
+        changes: edit
+            .changes
+            .iter()
+            .map(|change| Change {
+                range: TextRange {
+                    from: at(before, change.range.from),
+                    to: at(before, change.range.to),
+                },
+                insert: change.insert.clone(),
+            })
+            .collect(),
+        selection: TextRange {
+            from: at(&after, edit.selection.from),
+            to: at(&after, edit.selection.to),
+        },
+    }
+}
+
+/// An edit in UTF-16 as the core's, or `None` when a change runs off the
+/// text, backwards, or into the change before it.
+pub fn edit_to_bytes(edit: &Edit, map: &Utf16Map, units: usize) -> Option<quietmark::Edit> {
+    let mut changes = Vec::with_capacity(edit.changes.len());
+    let mut end = 0;
+    for change in &edit.changes {
+        let range = bytes(map, units, change.range)?;
+        if range.from < end {
+            return None;
+        }
+        end = range.to;
+        changes.push(quietmark::Change {
+            range,
+            insert: change.insert.clone(),
+        });
+    }
+    // The selection counts in the text after the edit, which only the core
+    // reads again, so it passes through as given.
+    Some(quietmark::Edit {
+        changes,
+        selection: quietmark::Range::new(edit.selection.from as usize, edit.selection.to as usize),
+    })
+}
+
+pub fn options_from(options: &Options) -> quietmark::Options {
+    quietmark::Options {
+        fold_lines: options.fold_lines,
+        bullets: options.bullets,
+        tasks: options.tasks,
+        math: options.math,
+        images: options.images,
+        html: options.html,
+        blocks: options
+            .blocks
+            .iter()
+            .map(|rule| match rule {
+                BlockRule::Fence { info } => quietmark::BlockRule::fence(info),
+                BlockRule::Directive { name } => quietmark::BlockRule::directive(name),
+            })
+            .collect(),
+    }
+}
+
+pub fn options_to(options: &quietmark::Options) -> Options {
+    Options {
+        fold_lines: options.fold_lines,
+        bullets: options.bullets,
+        tasks: options.tasks,
+        math: options.math,
+        images: options.images,
+        html: options.html,
+        blocks: options
+            .blocks
+            .iter()
+            .map(|rule| match rule {
+                quietmark::BlockRule::Fence { info } => BlockRule::Fence { info: info.clone() },
+                quietmark::BlockRule::Directive { name } => {
+                    BlockRule::Directive { name: name.clone() }
+                }
+            })
+            .collect(),
+    }
+}

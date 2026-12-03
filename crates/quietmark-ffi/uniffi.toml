@@ -1,0 +1,6 @@
+[bindings.swift]
+# The C module the generated Swift imports, which the framework the Apple
+# build script makes declares in its module map.
+ffi_module_name = "QuietmarkFFI"
+ffi_module_filename = "QuietmarkFFI"
+generate_module_map = false

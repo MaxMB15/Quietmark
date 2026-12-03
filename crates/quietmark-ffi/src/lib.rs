@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+//! Quietmark's [`Document`](quietmark::Document) for Swift and the other
+//! languages UniFFI binds, with every offset in UTF-16 code units.
+//!
+//! UIKit, like a web page, counts a text in UTF-16, and the core counts in
+//! UTF-8 bytes, so the conversion happens here, once, at the edge. A view
+//! reads the block list with [`Document::blocks`], which is cheap, and the
+//! look of only the blocks a change named with [`Document::block_look`].
+//! A block's look counts from the block's start, so it stays right while
+//! text before the block changes.
+
+mod convert;
+mod types;
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use quietmark::Utf16Map;
+
+pub use types::{
+    Align, BlockInfo, BlockKind, BlockRule, Change, Changed, CodeLine, DrawnBlock, Edit, FenceCode,
+    Glyph, Key, LineStyle, Link, LinkDefinition, LinkTarget, Look, Marker, NoteDefinition, Options,
+    SpanStyle, StyleSpan, Table, TableRow, TextRange,
+};
+
+use convert::{Units, bytes, edit_to_bytes, edit_to_units, options_from, options_to, unit};
+
+uniffi::setup_scaffolding!();
+
+/// Everything on, as a note editor wants it.
+#[uniffi::export]
+pub fn note_options() -> Options {
+    options_to(&quietmark::Options::note())
+}
+
+/// A message box: every line stays put and markers only hide.
+#[uniffi::export]
+pub fn message_options() -> Options {
+    options_to(&quietmark::Options::message())
+}
+
+/// A text being edited. A view gives it every change and draws from its
+/// blocks. It sits behind a mutex, so a big text can be read on another
+/// thread and handed to the view once it's ready.
+#[derive(uniffi::Object)]
+pub struct Document {
+    state: Mutex<State>,
+}
+
+struct State {
+    document: quietmark::Document,
+    map: Utf16Map,
+    /// The text's length in UTF-16 code units.
+    units: usize,
+}
+
+impl State {
+    fn new(document: quietmark::Document) -> Self {
+        let mut state = Self {
+            document,
+            map: Utf16Map::default(),
+            units: 0,
+        };
+        state.remap();
+        state
+    }
+
+    fn remap(&mut self) {
+        let text = self.document.text();
+        self.map = Utf16Map::new(text);
+        self.units = text.encode_utf16().count();
+    }
+
+    fn changed(&mut self, changed: &quietmark::Changed) -> Changed {
+        self.remap();
+        Changed {
+            at: unit(changed.at),
+            removed: unit(changed.removed),
+            added: unit(changed.added),
+            reread: changed.reread.iter().map(|&index| unit(index)).collect(),
+        }
+    }
+}
+
+#[uniffi::export]
+impl Document {
+    #[uniffi::constructor]
+    pub fn new(text: String, options: Options) -> Arc<Self> {
+        let document = quietmark::Document::new(&text, options_from(&options));
+        Arc::new(Self {
+            state: Mutex::new(State::new(document)),
+        })
+    }
+
+    pub fn text(&self) -> String {
+        self.lock().document.text().to_owned()
+    }
+
+    /// The text's length in UTF-16 code units.
+    pub fn utf16_len(&self) -> u32 {
+        unit(self.lock().units)
+    }
+
+    pub fn options(&self) -> Options {
+        options_to(self.lock().document.options())
+    }
+
+    /// Replaces the whole text and reads it all again.
+    pub fn set_text(&self, text: String) -> Changed {
+        let mut state = self.lock();
+        let changed = state.document.set_text(&text);
+        state.changed(&changed)
+    }
+
+    /// Reads the whole text again with other options.
+    pub fn set_options(&self, options: Options) -> Changed {
+        let mut state = self.lock();
+        let changed = state.document.set_options(options_from(&options));
+        state.changed(&changed)
+    }
+
+    /// Replaces `range` with `insert`. A range that runs backwards or past
+    /// the text's end changes nothing and returns an empty change.
+    pub fn replace(&self, range: TextRange, insert: String) -> Changed {
+        let mut state = self.lock();
+        let Some(range) = bytes(&state.map, state.units, range) else {
+            return Changed::default();
+        };
+        let changed = state.document.replace(range, &insert);
+        state.changed(&changed)
+    }
+
+    /// Applies an edit from [`Document::key`] or [`Document::toggle_task`],
+    /// for a view that keeps no text of its own. One whose changes run off
+    /// the text or overlap changes nothing.
+    pub fn apply(&self, edit: Edit) -> Changed {
+        let mut state = self.lock();
+        let Some(edit) = edit_to_bytes(&edit, &state.map, state.units) else {
+            return Changed::default();
+        };
+        let changed = state.document.apply(&edit);
+        state.changed(&changed)
+    }
+
+    /// Where each block is, in text order.
+    pub fn blocks(&self) -> Vec<BlockInfo> {
+        let state = self.lock();
+        state
+            .document
+            .blocks()
+            .iter()
+            .map(|block| BlockInfo {
+                range: TextRange {
+                    from: unit(state.map.to_utf16(block.range.from)),
+                    to: unit(state.map.to_utf16(block.range.to)),
+                },
+                line: unit(block.line),
+            })
+            .collect()
+    }
+
+    /// One block's look, with offsets counted from the block's start and
+    /// lines from its first line.
+    pub fn block_look(&self, index: u32) -> Option<Look> {
+        let state = self.lock();
+        let block = state.document.blocks().get(index as usize)?;
+        let slice = state
+            .document
+            .text()
+            .get(block.range.from..block.range.to)?;
+        Some(Units::new(&state.map, slice, block.range.from).look(&block.look))
+    }
+
+    /// The whole text's look, with offsets and lines from the text's start.
+    pub fn look(&self) -> Look {
+        let state = self.lock();
+        let look = state.document.look();
+        Units::new(&state.map, state.document.text(), 0).look(&look)
+    }
+
+    /// What `key` does at `selection`, or `None` where the Markdown gives
+    /// it no meaning and the view does what a plain text view does.
+    pub fn key(&self, selection: TextRange, key: Key) -> Option<Edit> {
+        let state = self.lock();
+        let selection = bytes(&state.map, state.units, selection)?;
+        let key = match key {
+            Key::Enter => quietmark::Key::Enter,
+            Key::Tab => quietmark::Key::Tab,
+            Key::ShiftTab => quietmark::Key::ShiftTab,
+            Key::Backspace => quietmark::Key::Backspace,
+        };
+        let edit = state.document.key(selection, key)?;
+        Some(edit_to_units(&edit, &state.map, state.document.text()))
+    }
+
+    /// Ticks or clears the task box on the line holding `at`.
+    pub fn toggle_task(&self, at: u32) -> Option<Edit> {
+        let state = self.lock();
+        let at = bytes(&state.map, state.units, TextRange { from: at, to: at })?.from;
+        let edit = state.document.toggle_task(at)?;
+        Some(edit_to_units(&edit, &state.map, state.document.text()))
+    }
+
+    /// The address a reference link's definition gives, wherever in the
+    /// text the definition is.
+    pub fn link_url(&self, id: String) -> Option<String> {
+        let state = self.lock();
+        state
+            .document
+            .blocks()
+            .iter()
+            .flat_map(|block| &block.look.defines.links)
+            .find(|definition| definition.id == id)
+            .map(|definition| definition.url.clone())
+    }
+}
+
+impl Document {
+    // A panic while the lock was held leaves a text that is still whole,
+    // since every change replaces it in one step, so the lock is taken
+    // again rather than failing every later call.
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests;
