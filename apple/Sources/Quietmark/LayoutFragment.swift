@@ -3,7 +3,11 @@
 
 #if canImport(UIKit)
 import CoreText
+// A separate module in the Swift package; the same module when a pod
+// compiles the core and the view together.
+#if canImport(QuietmarkCore)
 import QuietmarkCore
+#endif
 import UIKit
 
 /// Lays out one paragraph, one line of the Markdown, and draws what the

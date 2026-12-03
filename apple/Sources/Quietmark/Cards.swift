@@ -2,7 +2,11 @@
 // Copyright (c) 2026 Max Boksem
 
 #if canImport(UIKit)
+// A separate module in the Swift package; the same module when a pod
+// compiles the core and the view together.
+#if canImport(QuietmarkCore)
 import QuietmarkCore
+#endif
 import UIKit
 
 /// How a block drawn whole looks while the caret is off it: a card that

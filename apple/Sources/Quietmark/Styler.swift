@@ -3,7 +3,11 @@
 
 #if canImport(UIKit)
 import CoreText
+// A separate module in the Swift package; the same module when a pod
+// compiles the core and the view together.
+#if canImport(QuietmarkCore)
 import QuietmarkCore
+#endif
 import UIKit
 
 /// Turns the looks of the blocks in a run of whole lines into attributes.
