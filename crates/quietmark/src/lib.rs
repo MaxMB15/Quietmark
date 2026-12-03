@@ -120,7 +120,7 @@ pub enum BlockRule {
     /// A fence whose info string starts with these words, such as `mermaid`
     /// or `html visual`.
     Fence { info: String },
-    /// A `:::name` container, as remark-directive reads one.
+    /// A `:::name` container, as the generic directives proposal writes one.
     Directive { name: String },
 }
 
