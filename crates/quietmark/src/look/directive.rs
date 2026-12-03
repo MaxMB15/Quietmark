@@ -89,8 +89,9 @@ pub(crate) fn closer(line: &str) -> Option<usize> {
 }
 
 impl Builder<'_> {
-    /// Each top-level container whose name the app registered draws whole.
-    /// A container inside it closes at its own closing line first. One that
+    /// Each top-level container whose name the app registered draws whole,
+    /// if it has a body or attributes to draw from. A container inside it
+    /// closes at its own closing line first. One that
     /// never closes holds the rest of the text, so nothing after it draws.
     /// Says whether a container is still open at the text's end, which a
     /// later line might close.
@@ -145,15 +146,26 @@ impl Builder<'_> {
             let Some((first, name, attributes)) = outer.take() else {
                 continue;
             };
-            if !registered.contains(&name.as_str()) || line <= first + 1 {
+            if !registered.contains(&name.as_str()) {
                 continue;
             }
-            let inner = Range::new(self.lines.start(first + 1), self.lines.end(line - 1));
-            let source = self.slice(inner).to_owned();
-            if source.trim().is_empty() {
+            // A container with no body draws from its attributes alone, and
+            // its caret goes to the end of its opening line.
+            let source = if line > first + 1 {
+                let inner = Range::new(self.lines.start(first + 1), self.lines.end(line - 1));
+                self.slice(inner).to_owned()
+            } else {
+                String::new()
+            };
+            let empty = source.trim().is_empty();
+            if empty && attributes.is_empty() {
                 continue;
             }
-            let caret = self.lines.start(first + 1);
+            let caret = if empty {
+                self.lines.content_end(first)
+            } else {
+                self.lines.start(first + 1)
+            };
             self.block(
                 true,
                 BlockKind::Directive { name, attributes },

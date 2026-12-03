@@ -292,6 +292,61 @@ after‸
 after‸
 ```
 
+## A directive with attributes and no body draws
+
+```options
+directive cloze
+```
+
+```text
+:::cloze{sentence="I ___ tea." blank="like"}
+:::
+
+after‸
+```
+
+```view
+⟦:::cloze⟧
+
+after‸
+```
+
+## A directive with no body shows its source with the caret in it
+
+```options
+directive cloze
+```
+
+```text
+:::cloze{sentence="I ___ tea." blank="like"}‸
+:::
+```
+
+```view
+:::cloze{sentence="I ___ tea." blank="like"}‸
+:::
+```
+
+## A directive with neither a body nor attributes stays text
+
+```options
+directive cloze
+```
+
+```text
+:::cloze
+:::
+
+after‸
+```
+
+```view
+:::cloze
+:::
+
+after‸
+```
+
 ## A directive closes at its own closing line, past a nested one
 
 ```options
