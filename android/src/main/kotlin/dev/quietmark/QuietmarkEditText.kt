@@ -29,12 +29,14 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
+import android.widget.Scroller
 import dev.quietmark.ffi.Edit
 import dev.quietmark.core.EditorModel
 import dev.quietmark.core.Utf16Range
@@ -221,6 +223,14 @@ open class QuietmarkEditText @JvmOverloads constructor(
         selectionMoved()
     }
 
+    // A text view scrolls while the finger drags but stops when it lifts.
+    // These carry a quick drag on, as a scroll view would.
+    private val flinger = Scroller(context)
+    private var velocity: VelocityTracker? = null
+    private var downScrollY = 0
+    private val minFling = ViewConfiguration.get(context).scaledMinimumFlingVelocity
+    private val maxFling = ViewConfiguration.get(context).scaledMaximumFlingVelocity
+
     init {
         styleContext = makeContext()
         gravity = Gravity.TOP or Gravity.START
@@ -232,6 +242,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         setHorizontallyScrolling(false)
+        setScroller(flinger)
         filters = filters + readOnly
         imageLoader.onLoad = ::imageLoaded
         addTextChangedListener(watcher)
@@ -568,17 +579,22 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        if (!ready) return
-        val width = layoutWidth().toFloat()
-        if (width != styleContext.width) {
-            styleContext.width = width
-            restyleWidthBound()
-        }
+        if (ready) checkWidth()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
-        if (ready) checkContentHeight()
+        if (!ready) return
+        // New padding narrows the text without resizing the view.
+        checkWidth()
+        checkContentHeight()
+    }
+
+    private fun checkWidth() {
+        val width = layoutWidth().toFloat()
+        if (width == styleContext.width) return
+        styleContext.width = width
+        restyleWidthBound()
     }
 
     /** The laid-out text's height with the padding, or -1 before layout. */
@@ -843,6 +859,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!ready) return super.onTouchEvent(event)
+        track(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pressed = target(event.x, event.y)
@@ -871,7 +888,44 @@ open class QuietmarkEditText @JvmOverloads constructor(
             }
             MotionEvent.ACTION_CANCEL -> pressed = null
         }
-        return super.onTouchEvent(event)
+        val handled = super.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP) fling()
+        return handled
+    }
+
+    private fun track(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                flinger.forceFinished(true)
+                velocity?.recycle()
+                velocity = VelocityTracker.obtain()
+                downScrollY = scrollY
+                // Inside a scroll view, a drag on text that scrolls moves
+                // the text, and a drag on text that fits moves the scroll
+                // view.
+                parent?.requestDisallowInterceptTouchEvent(canScrollVertically(1) || canScrollVertically(-1))
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                velocity?.recycle()
+                velocity = null
+                return
+            }
+        }
+        velocity?.addMovement(event)
+    }
+
+    /** Carries on a drag that scrolled the text, once the finger lifts. */
+    private fun fling() {
+        val tracker = velocity ?: return
+        velocity = null
+        tracker.computeCurrentVelocity(1000, maxFling.toFloat())
+        val speed = -tracker.yVelocity.roundToInt()
+        tracker.recycle()
+        val layout = layout ?: return
+        val range = layout.height - (height - totalPaddingTop - totalPaddingBottom)
+        if (scrollY == downScrollY || range <= 0 || abs(speed) < minFling) return
+        flinger.fling(scrollX, scrollY, 0, speed, scrollX, scrollX, 0, range)
+        postInvalidateOnAnimation()
     }
 
     private fun press(target: Target) {
@@ -892,10 +946,33 @@ open class QuietmarkEditText @JvmOverloads constructor(
         }
     }
 
-    private fun showKeyboard() {
-        val manager = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-        manager?.showSoftInput(this, 0)
+    /** Focuses the editor and shows the keyboard, as a tap in it would. */
+    fun beginEditing() {
+        if (requestFocus() && isEditable) showKeyboard()
     }
+
+    /** Hides the keyboard and gives up focus. */
+    fun endEditing() {
+        inputMethods()?.hideSoftInputFromWindow(windowToken, 0)
+        val root = rootView as? android.view.ViewGroup
+        if (root == null || android.os.Build.VERSION.SDK_INT > android.os.Build.VERSION_CODES.O || !isInTouchMode) {
+            clearFocus()
+            return
+        }
+        // Older versions hand focus to the window's first field, which may
+        // be this one again.
+        val focusability = root.descendantFocusability
+        root.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        clearFocus()
+        root.descendantFocusability = focusability
+    }
+
+    private fun showKeyboard() {
+        inputMethods()?.showSoftInput(this, 0)
+    }
+
+    private fun inputMethods() =
+        context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
 
     // MARK: Drawing
 

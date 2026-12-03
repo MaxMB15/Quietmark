@@ -476,6 +476,73 @@ class QuietmarkEditTextTest {
     }
 
     @Test
+    fun beginAndEndEditingMoveFocus() {
+        val changes = ArrayList<Boolean>()
+        val view = editor("text", focus = false) {
+            it.listener = object : QuietmarkEditText.Listener {
+                override fun onEditingChanged(view: QuietmarkEditText, editing: Boolean) {
+                    changes.add(editing)
+                }
+            }
+        }
+        assertFalse(view.isFocused)
+        view.beginEditing()
+        assertTrue(view.isFocused)
+        view.endEditing()
+        assertFalse(view.isFocused)
+        assertEquals(listOf(true, false), changes)
+    }
+
+    @Test
+    fun newPaddingRestylesWhatTheWidthBounds() {
+        val text = "Sum: $" + "a_1 + ".repeat(60) + "z$ end"
+        val view = editor(text, focus = false)
+        // The same size with new padding: only the text's width changes.
+        val height = view.height
+        view.layoutParams = LinearLayout.LayoutParams(WIDTH, height)
+        settle(view)
+        view.setPadding(120, 16, 120, 16)
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, WIDTH, height)
+        idle()
+        val fresh = editor(text, focus = false) { it.setPadding(120, 16, 120, 16) }
+        fun formula(of: QuietmarkEditText) = spans(of, GlyphSpan::class.java).single { it.glyph is Glyph.Formula }.width
+        assertEquals(formula(fresh), formula(view), 0f)
+    }
+
+    @Test
+    fun aQuickDragFlingsTheText() {
+        val view = editor("line\n".repeat(200), focus = false)
+        // A view shorter than its text, so it scrolls inside itself.
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, WIDTH, 400)
+        idle()
+        val time = SystemClock.uptimeMillis()
+        val events = listOf(
+            MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, 100f, 350f, 0),
+            MotionEvent.obtain(time, time + 10, MotionEvent.ACTION_MOVE, 100f, 300f, 0),
+            MotionEvent.obtain(time, time + 20, MotionEvent.ACTION_MOVE, 100f, 200f, 0),
+            MotionEvent.obtain(time, time + 30, MotionEvent.ACTION_MOVE, 100f, 100f, 0),
+            MotionEvent.obtain(time, time + 31, MotionEvent.ACTION_UP, 100f, 100f, 0),
+        )
+        events.forEach {
+            view.dispatchTouchEvent(it)
+            it.recycle()
+        }
+        val lifted = view.scrollY
+        assertTrue("the drag scrolls", lifted > 0)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        repeat(60) { view.computeScroll() }
+        assertTrue("the text keeps going after the finger lifts", view.scrollY > lifted)
+    }
+
+    @Test
     fun darkModeUsesTheDarkPalette() {
         val night = Configuration(activity.resources.configuration)
         night.uiMode = (night.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
