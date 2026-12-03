@@ -51,7 +51,7 @@ pub fn look_with(text: &str, options: &Options, defined: &Definitions) -> Look {
     } else {
         None
     };
-    parse(text, options, &prefix, dollar).look
+    parse(text, options, &prefix, dollar, "").look
 }
 
 /// What one block of a longer text reads as.
@@ -70,26 +70,29 @@ pub(crate) struct Read {
 
 /// Reads one block of a longer text. `prefix` is [`Labels::prefix`] of the
 /// definitions the text holds, `dollar` is the stand-in the whole text
-/// takes, and `after_held` says whether the block before ends as
-/// [`Read::held`] says, so the block parses as it does in the whole.
+/// takes, `after_held` says whether the block before ends as [`Read::held`]
+/// says, and `after` is what the whole text goes on with right after the
+/// block, which it parses before, as there: its line break, and the blank
+/// lines after that when indented code could take them in.
 pub(crate) fn read(
     text: &str,
     options: &Options,
     prefix: &str,
     dollar: Option<u8>,
     after_held: bool,
+    after: &str,
 ) -> Read {
     let prefix = if text.contains('[') { prefix } else { "" };
     let dollar = if options.math { dollar } else { None };
     if !after_held {
-        return parse(text, options, prefix, dollar);
+        return parse(text, options, prefix, dollar, after);
     }
     let lead = held_lead(text);
     let mut before = String::with_capacity(prefix.len() + lead.len() + 2);
     before.push_str(prefix);
     before.push_str(lead);
     before.push('\n');
-    parse(text, options, &before, dollar)
+    parse(text, options, &before, dollar, after)
 }
 
 /// A list item for a text to follow after a blank line, so the text's first
@@ -110,16 +113,23 @@ pub(crate) fn stand_in_of(counts: &[usize; 128]) -> Option<u8> {
     dollars::stand_in_of(counts)
 }
 
-/// Parses `text` after `prefix`, with each `$` that isn't math swapped for
-/// `dollar`, and walks what it holds.
-fn parse(text: &str, options: &Options, prefix: &str, dollar: Option<u8>) -> Read {
+/// Parses `text` after `prefix` and before `after`, with each `$` that
+/// isn't math swapped for `dollar`, and walks what it holds.
+fn parse(text: &str, options: &Options, prefix: &str, dollar: Option<u8>, after: &str) -> Read {
     // The other blocks' definitions go before the text, so a reference in
     // it finds them, and the nodes they make are left out by where they
     // start. Ahead of the text they can't change how it reads, as they
     // could after it if it ended in an open block.
-    let mut source = String::with_capacity(prefix.len() + text.len());
+    let mut source = String::with_capacity(prefix.len() + text.len() + after.len());
     source.push_str(&dollars::guard(prefix, dollar));
     source.push_str(&dollars::guard(text, dollar));
+    // The parser reads a last line at the very end of what it parses
+    // differently from one a line break ends: a lazy line that could start
+    // a fence or raw HTML, such as a lone backtick under a quote, stays out
+    // of the quote. So a block the whole text goes on past ends in its
+    // line break, as it does there. `after` holds only white space and line
+    // breaks, which have no `$` to guard.
+    source.push_str(after);
 
     // An empty look is the safe answer for a text the parser can't read.
     let Some(root) = crate::parse::mdast(&source, &parse_options(options)) else {
@@ -148,7 +158,19 @@ fn parse(text: &str, options: &Options, prefix: &str, dollar: Option<u8>) -> Rea
         builder.walk(node, true, 0);
     }
     let held = builder.ends_held(&nodes);
-    let mut open = builder.ends_open(&nodes);
+    // A node that reaches past the text into what comes after takes in the
+    // lines there, as a fence in a quote whose last line is only a `>`
+    // does with the blank line after it, or indented code with an indented
+    // blank line: the whole text counts those lines in the code, blank as
+    // they are. Read together with what follows, the block reads as it does
+    // there, so it counts as open.
+    let end = prefix.len() + text.len();
+    let reaches = root
+        .children()
+        .and_then(|children| children.last())
+        .and_then(Node::position)
+        .is_some_and(|position| position.end.offset > end);
+    let mut open = reaches || builder.ends_open(&nodes);
     if options.html {
         open |= builder.html_blocks(&nodes);
     }

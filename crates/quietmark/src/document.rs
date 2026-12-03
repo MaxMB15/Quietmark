@@ -383,7 +383,40 @@ impl Document {
     fn read(&self, from: usize, to: usize, after_held: bool) -> Read {
         let text = &self.text[from..to];
         let prefix = self.labels.prefix(text);
-        reading::read(text, &self.options, &prefix, self.dollar, after_held)
+        reading::read(
+            text,
+            &self.options,
+            &prefix,
+            self.dollar,
+            after_held,
+            self.after(to),
+        )
+    }
+
+    /// What the text goes on with after a block that ends at `to`, at the
+    /// end of a line: its line break, or nothing at the text's end. Indented
+    /// code goes on over a blank line indented as far as code, and over the
+    /// blank lines before that one, so when the blank lines after the block
+    /// hold such a line, they all come along. Only then, since a list takes
+    /// in any blank lines after it, and would read as reaching past its
+    /// block every time.
+    fn after(&self, to: usize) -> &str {
+        let rest = self.text.get(to..).unwrap_or("");
+        if !rest.starts_with('\n') {
+            return "";
+        }
+        let mut end = 1;
+        let mut deep = false;
+        for line in rest[1..].split_inclusive('\n') {
+            let content = line.strip_suffix('\n').unwrap_or(line);
+            if !split::blank(content) {
+                break;
+            }
+            let spaces = content.bytes().filter(|&byte| byte == b' ').count();
+            deep |= spaces >= 4 || content.contains('\t');
+            end += line.len();
+        }
+        if deep { &rest[..end] } else { &rest[..1] }
     }
 
     /// Reads a block again where it is, after the definitions or the

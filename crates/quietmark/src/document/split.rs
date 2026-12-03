@@ -142,7 +142,7 @@ impl Iterator for Split<'_> {
 
 /// Whether a line is blank, both to Markdown and to the look's check for a
 /// `$` that closes math, which looks only so far along a line.
-fn blank(line: &str) -> bool {
+pub(super) fn blank(line: &str) -> bool {
     line.len() < 255
         && line
             .bytes()
