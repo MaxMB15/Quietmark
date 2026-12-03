@@ -241,7 +241,11 @@
   font-weight: 600;
 }
 .qm-editor p.qm-table-delimiter { color: var(--qm-subtle); }
+/* The folded delimiter row takes no room, so the grid's lines run on
+   unbroken from the head to the first row. The caret unfolds it. */
 .qm-editor p.qm-table-delimiter.qm-folded {
+  height: 0;
+  overflow: hidden;
   padding: 0;
   border: 0;
 }
