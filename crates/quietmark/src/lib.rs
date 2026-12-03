@@ -14,12 +14,17 @@
 //! Offsets are UTF-8 byte offsets into the text, and lines count from 0. A
 //! view that counts in UTF-16, as a web page or UIKit does, converts at its
 //! edge with [`Utf16Map`].
+//!
+//! An editor keeps a [`Document`], which reads the text block by block so a
+//! keystroke reads again only what it touched.
 
+mod document;
 mod edit;
 mod look;
 mod utf16;
 mod view;
 
+pub use document::{BlockLook, Changed, Document};
 pub use edit::{Change, Edit, Key, key, toggle_task};
 pub use look::{look, look_with};
 pub use utf16::Utf16Map;
