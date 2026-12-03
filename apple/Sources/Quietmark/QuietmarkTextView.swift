@@ -180,10 +180,15 @@ open class QuietmarkTextView: UITextView {
         restyleAll()
     }
 
+    /// What typed text takes until it's styled, which is also what the
+    /// empty line at the text's end is measured with. It carries the rise
+    /// a line of text gets, so an empty view or a last empty line is as
+    /// tall as one with text in it.
     private var baseAttributes: [NSAttributedString.Key: Any] {
         [
             .font: styleContext.body,
             .foregroundColor: theme.text,
+            .baselineOffset: styleContext.rise(of: styleContext.body, in: styleContext.lineHeight),
             .paragraphStyle: {
                 let style = NSMutableParagraphStyle()
                 style.minimumLineHeight = styleContext.lineHeight

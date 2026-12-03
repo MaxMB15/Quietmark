@@ -251,3 +251,47 @@ fn a_glyph_block_carries_its_lines() {
     assert_eq!(block.last_line, 4);
     assert_eq!(block.range, range(4, document.utf16_len()));
 }
+
+#[test]
+fn replacements_keep_the_offsets_a_fresh_read_gives() {
+    // Wide characters before, inside and after each change, so the map
+    // that follows the changes has something to shift.
+    let document = Document::new(
+        "é 😀\n\n- [ ] ü **b**\n\n> 😀 x\n\nplain".into(),
+        note_options(),
+    );
+    let inserts = ["x", "é", "😀\n", "\n\n", "", "**ü**"];
+    let mut seed = 7_u32;
+    for round in 0..300 {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let units: Vec<u16> = document.text().encode_utf16().collect();
+        let mut from = (seed >> 8) as usize % (units.len() + 1);
+        let mut to = (from + (seed >> 20) as usize % 4).min(units.len());
+        // A view never splits a surrogate pair.
+        for at in [&mut from, &mut to] {
+            if *at > 0 && *at < units.len() && (0xDC00..0xE000).contains(&units[*at]) {
+                *at -= 1;
+            }
+        }
+        let insert = inserts[round % inserts.len()];
+        document.replace(range(unit(from), unit(to)), insert.into());
+        let fresh = Document::new(document.text(), note_options());
+        assert_eq!(document.utf16_len(), fresh.utf16_len(), "round {round}");
+        assert_eq!(document.blocks(), fresh.blocks(), "round {round}");
+        let count = unit(fresh.blocks().len());
+        assert_eq!(
+            document.blocks_in(1, count),
+            fresh.blocks()[1.min(fresh.blocks().len())..]
+        );
+    }
+}
+
+#[test]
+fn a_run_of_blocks_is_cut_to_the_blocks_there_are() {
+    let document = Document::new("a\n\nb\n\nc".into(), note_options());
+    let all = document.blocks();
+    assert_eq!(all.len(), 3);
+    assert_eq!(document.blocks_in(1, 9), all[1..]);
+    assert_eq!(document.blocks_in(5, 9), Vec::new());
+    assert_eq!(document.blocks_in(2, 1), Vec::new());
+}

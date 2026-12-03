@@ -10,7 +10,7 @@ pub struct Utf16Map {
     wide: Vec<Wide>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Wide {
     byte: usize,
     unit: usize,
@@ -21,20 +21,47 @@ struct Wide {
 impl Utf16Map {
     pub fn new(text: &str) -> Self {
         let mut wide = Vec::new();
+        Self::read(text, 0, 0, &mut wide);
+        Self { wide }
+    }
+
+    /// Follows the text's bytes `from..to` being replaced with `insert`,
+    /// both on character boundaries. Only the characters wider than one
+    /// byte after `from` are touched, so a keystroke in a long ASCII text
+    /// costs nothing like reading the text again.
+    pub fn replace(&mut self, from: usize, to: usize, insert: &str) {
+        let start = self.to_utf16(from);
+        let removed = self.to_utf16(to) - start;
+        let mut fresh = Vec::new();
+        let added = Self::read(insert, from, start, &mut fresh);
+        let low = self.wide.partition_point(|each| each.byte < from);
+        let high = self.wide.partition_point(|each| each.byte < to);
+        // What follows the replaced bytes starts at `to` or later, so the
+        // shifts can't run below zero.
+        for each in &mut self.wide[high..] {
+            each.byte = each.byte - to + from + insert.len();
+            each.unit = each.unit - removed + added;
+        }
+        self.wide.splice(low..high, fresh);
+    }
+
+    /// Adds the wide characters of `text`, which starts at `byte` and
+    /// `unit`, and returns how many units it takes.
+    fn read(text: &str, byte: usize, unit: usize, wide: &mut Vec<Wide>) -> usize {
         let mut units = 0;
-        for (byte, char) in text.char_indices() {
+        for (at, char) in text.char_indices() {
             let bytes = char.len_utf8();
             if bytes > 1 {
                 wide.push(Wide {
-                    byte,
-                    unit: units,
+                    byte: byte + at,
+                    unit: unit + units,
                     bytes,
                     units: char.len_utf16(),
                 });
             }
             units += char.len_utf16();
         }
-        Self { wide }
+        units
     }
 
     /// The UTF-16 offset of a byte offset. One inside a character counts as
@@ -75,6 +102,33 @@ mod tests {
         }
         assert_eq!(map.to_utf16(text.len()), text.encode_utf16().count());
         assert_eq!(map.to_byte(text.encode_utf16().count()), text.len());
+    }
+
+    #[test]
+    fn follows_a_replacement() {
+        let texts = ["", "plain", "a é 😀 b", "😀😀", "éé\nüü"];
+        let inserts = ["", "x", "é", "😀 é", "\n\n"];
+        for text in texts {
+            let bounds: Vec<usize> = text
+                .char_indices()
+                .map(|(at, _)| at)
+                .chain([text.len()])
+                .collect();
+            for (index, &from) in bounds.iter().enumerate() {
+                for &to in &bounds[index..] {
+                    for insert in inserts {
+                        let mut map = Utf16Map::new(text);
+                        map.replace(from, to, insert);
+                        let after = [&text[..from], insert, &text[to..]].concat();
+                        assert_eq!(
+                            map.wide,
+                            Utf16Map::new(&after).wide,
+                            "{text:?} {from}..{to} {insert:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

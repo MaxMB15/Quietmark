@@ -84,18 +84,16 @@ public final class EditorModel {
     }
 
     private func absorb(_ changed: Changed, edited: NSRange?) -> [NSRange] {
-        let fresh = document.blocks()
+        let before = length
         length = Int(document.utf16Len())
         let at = Int(changed.at), removed = Int(changed.removed), added = Int(changed.added)
-        if at + removed <= looks.count, looks.count - removed + added == fresh.count {
-            looks.replaceSubrange(at..<at + removed, with: repeatElement(nil, count: added))
-        } else {
-            looks = Array(repeating: nil, count: fresh.count)
+        if !follow(at: at, removed: removed, added: added, moved: length - before) {
+            blocks = document.blocks()
+            looks = Array(repeating: nil, count: blocks.count)
         }
         for index in changed.reread where Int(index) < looks.count {
             looks[Int(index)] = nil
         }
-        blocks = fresh
         guard edited != nil else {
             return [NSRange(location: 0, length: length)]
         }
@@ -112,18 +110,43 @@ public final class EditorModel {
         return dirty
     }
 
+    /// Splices the blocks a change added into the list, and moves the ones
+    /// after them by what the text moved, rather than reading every block
+    /// across the boundary on each keystroke. Returns false where the
+    /// change doesn't fit the list, which is then read whole.
+    private func follow(at: Int, removed: Int, added: Int, moved: Int) -> Bool {
+        guard at + removed <= blocks.count else { return false }
+        let count = blocks.count - removed + added
+        // One more than the change added: the block after them says how
+        // far the rest moved, in units and in lines.
+        let fresh = document.blocksIn(from: UInt32(at), to: UInt32(at + added + 1))
+        guard fresh.count == min(added + 1, count - at) else { return false }
+        if fresh.count > added {
+            let old = blocks[at + removed], new = fresh[added]
+            guard Int(new.range.from) - Int(old.range.from) == moved else { return false }
+            let lines = Int64(new.line) - Int64(old.line)
+            for index in at + removed..<blocks.count {
+                blocks[index].range.from = UInt32(Int(blocks[index].range.from) + moved)
+                blocks[index].range.to = UInt32(Int(blocks[index].range.to) + moved)
+                blocks[index].line = UInt32(Int64(blocks[index].line) + lines)
+            }
+        }
+        blocks.replaceSubrange(at..<at + removed, with: fresh.prefix(added))
+        looks.replaceSubrange(at..<at + removed, with: repeatElement(nil, count: added))
+        return true
+    }
+
     /// The markers that show for one selection and hide for the other, or
     /// the other way round, as the ranges a view styles again. A `nil`
     /// selection is a view that isn't being edited.
     public func flips(from old: NSRange?, to new: NSRange?) -> [Flip] {
+        // A marker shows only while a selection touches what reveals it,
+        // which lies in its block, so only the blocks either selection
+        // touches can flip, going in or out of editing too.
         var indexes = IndexSet()
         for selection in [old, new].compactMap({ $0 }) {
             let touching = blocks(touching: selection)
             indexes.insert(integersIn: touching)
-        }
-        if old == nil || new == nil {
-            // Going in or out of editing shows or hides every marker.
-            indexes = IndexSet(integersIn: 0..<blocks.count)
         }
         var flips: [Flip] = []
         for index in indexes {

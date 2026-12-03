@@ -534,10 +534,14 @@ final class Styler {
         target.addAttribute(.paragraphStyle, value: style, range: t(paragraph))
 
         // A line taller than its font puts the extra space above the text,
-        // so the text is raised by half of it to sit in the middle.
-        let rise = ((lineHeight - font.lineHeight) / 2).rounded()
-        if rise > 0, content.length > 0 {
-            target.enumerateAttribute(.baselineOffset, in: t(content)) { value, sub, _ in
+        // so the text is raised by half of it to sit in the middle. The
+        // line break is raised too: the text system measures a line by what
+        // it holds, so an empty line, or the one after the text's last
+        // line break, would otherwise be taller than a line with text, and
+        // typing its first letter would move every line below it.
+        let rise = context.rise(of: font, in: lineHeight)
+        if rise > 0 {
+            target.enumerateAttribute(.baselineOffset, in: t(paragraph)) { value, sub, _ in
                 let current = (value as? CGFloat) ?? 0
                 target.addAttribute(.baselineOffset, value: current + rise, range: sub)
             }

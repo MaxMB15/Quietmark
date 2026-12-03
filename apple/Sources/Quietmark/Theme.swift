@@ -88,6 +88,12 @@ final class StyleContext {
         max(lineHeight, (font.lineHeight * theme.lineHeightMultiple).rounded())
     }
 
+    /// How far text is raised in a line taller than its font: half the
+    /// extra space, so the text sits in the middle.
+    func rise(of font: UIFont, in lineHeight: CGFloat) -> CGFloat {
+        ((lineHeight - font.lineHeight) / 2).rounded()
+    }
+
     func resolve(_ color: UIColor) -> UIColor {
         color.resolvedColor(with: traits)
     }
