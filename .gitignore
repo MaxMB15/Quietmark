@@ -20,3 +20,9 @@ CLAUDE.local.md
 .claude/
 .mcp.json
 AGENTS.md
+
+# Generated WebAssembly glue and the example's screenshots
+pkg/
+packages/quietmark/src/wasm/
+examples/web/shots/
+test-results/
