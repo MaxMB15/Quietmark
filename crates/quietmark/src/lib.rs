@@ -60,7 +60,7 @@ impl Range {
 /// What the look draws. A note turns on more of it than a message box.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
-    /// A fence's own lines, a heading's underline, a rule and a table's
+    /// A fence's own lines, a heading's underline and a table's
     /// delimiter row fold away while the selection is off their block. A
     /// message box, where every line should stay put, turns it off.
     pub fold_lines: bool,
