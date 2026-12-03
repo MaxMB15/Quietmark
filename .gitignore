@@ -1,0 +1,22 @@
+# Build output
+target/
+node_modules/
+dist/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.*
+
+# AI tools stay on the machine that made them.
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.mcp.json
+AGENTS.md

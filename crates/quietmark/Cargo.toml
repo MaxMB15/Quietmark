@@ -1,0 +1,11 @@
+[package]
+name = "quietmark"
+description = "Live-preview Markdown editing: which markers hide, what draws, and edits that change only the bytes typed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+markdown = "1.0.0"
