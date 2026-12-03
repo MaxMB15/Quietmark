@@ -1,6 +1,6 @@
 {
   "name": "quietmark",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Live-preview Markdown editing that never rewrites your text: the core, compiled to WebAssembly",
   "license": "MIT",
   "author": "Max Boksem",
