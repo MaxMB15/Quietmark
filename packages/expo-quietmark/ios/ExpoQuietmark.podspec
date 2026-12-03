@@ -23,7 +23,8 @@ Pod::Spec.new do |s|
   s.homepage       = package['homepage']
   s.platforms      = { :ios => '16.4' }
   s.swift_version  = '5.9'
-  s.source         = { git: package['repository']['url'] }
+  # npm's form of the address starts with git+, which git doesn't take.
+  s.source         = { git: package['repository']['url'].delete_prefix('git+') }
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'

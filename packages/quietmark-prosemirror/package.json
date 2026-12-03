@@ -3,9 +3,14 @@
   "version": "0.1.0",
   "description": "Live-preview Markdown editing in ProseMirror and TipTap that never rewrites your text",
   "license": "MIT",
+  "author": "Max Boksem",
+  "homepage": "https://github.com/MaxMB15/Quietmark/tree/main/packages/quietmark-prosemirror#readme",
+  "bugs": {
+    "url": "https://github.com/MaxMB15/Quietmark/issues"
+  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/MaxMB15/Quietmark",
+    "url": "git+https://github.com/MaxMB15/Quietmark.git",
     "directory": "packages/quietmark-prosemirror"
   },
   "keywords": [
@@ -35,6 +40,9 @@
   "files": [
     "dist"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-css.mjs",
     "test": "vitest run",
