@@ -1,0 +1,206 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 Max Boksem */
+
+/* The example page around the editor. The editor's own look comes from
+   quietmark-prosemirror/style.css, which follows data-theme on <html>. */
+
+:root {
+  --page-bg: #ffffff;
+  --page-panel: #f6f8fa;
+  --page-text: #1f2328;
+  --page-muted: #59636e;
+  --page-border: #d1d9e0;
+  --page-accent: #0969da;
+  --tok-keyword: #cf222e;
+  --tok-string: #0a3069;
+  --tok-number: #0550ae;
+  --tok-comment: #6e7781;
+  --flow-step: #ddf4ff;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page-bg: #0d1117;
+    --page-panel: #151b23;
+    --page-text: #e6edf3;
+    --page-muted: #9198a1;
+    --page-border: #3d444d;
+    --page-accent: #4493f8;
+    --tok-keyword: #ff7b72;
+    --tok-string: #a5d6ff;
+    --tok-number: #79c0ff;
+    --tok-comment: #8b949e;
+    --flow-step: #12263f;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --page-bg: #0d1117;
+  --page-panel: #151b23;
+  --page-text: #e6edf3;
+  --page-muted: #9198a1;
+  --page-border: #3d444d;
+  --page-accent: #4493f8;
+  --tok-keyword: #ff7b72;
+  --tok-string: #a5d6ff;
+  --tok-number: #79c0ff;
+  --tok-comment: #8b949e;
+  --flow-step: #12263f;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--page-bg);
+  color: var(--page-text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--page-border);
+}
+
+.bar h1 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--page-muted);
+  font-size: 14px;
+}
+
+.controls {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.controls button {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border: 1px solid var(--page-border);
+  border-radius: 6px;
+  background: var(--page-panel);
+  color: var(--page-text);
+  cursor: pointer;
+}
+
+.controls button[aria-pressed="true"] {
+  border-color: var(--page-accent);
+  color: var(--page-accent);
+}
+
+.panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: 16px;
+  padding: 16px;
+}
+
+.no-source .panes {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.no-source .source {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.pane {
+  min-width: 0;
+}
+
+#editor .qm-editor {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 8px 4px 48px;
+  font-size: 16px;
+}
+
+.source {
+  border: 1px solid var(--page-border);
+  border-radius: 8px;
+  background: var(--page-panel);
+  overflow: hidden;
+  align-self: start;
+  position: sticky;
+  top: 16px;
+}
+
+.source-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--page-border);
+  color: var(--page-muted);
+  font-size: 13px;
+}
+
+#markdown {
+  margin: 0;
+  padding: 12px;
+  max-height: calc(100vh - 140px);
+  overflow: auto;
+  font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.status {
+  position: fixed;
+  bottom: 12px;
+  left: 16px;
+  margin: 0;
+  color: var(--page-muted);
+  font-size: 13px;
+}
+
+/* Code colours from the page's highlighter. */
+.qm-editor .tok-keyword { color: var(--tok-keyword); }
+.qm-editor .tok-string { color: var(--tok-string); }
+.qm-editor .tok-number { color: var(--tok-number); }
+.qm-editor .tok-comment { color: var(--tok-comment); font-style: italic; }
+
+/* The `flow` fence the page draws. */
+.flow {
+  margin: 0;
+  padding: 10px 0;
+}
+
+.flow-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.flow-step {
+  padding: 4px 12px;
+  border: 1px solid var(--page-accent);
+  border-radius: 999px;
+  background: var(--flow-step);
+  font-size: 14px;
+}
+
+.flow-arrow {
+  color: var(--page-muted);
+}
