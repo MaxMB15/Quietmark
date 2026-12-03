@@ -13,6 +13,7 @@
 //! from [`Document::blocks`], and after a change they draw again only the
 //! blocks [`Changed`] names.
 
+mod keys;
 mod split;
 #[cfg(test)]
 mod tests;
@@ -22,7 +23,7 @@ use std::ops::Range as Indexes;
 
 use crate::look::{self as reading, Labels, Read, could_use};
 use crate::{
-    Definitions, Edit, Fence, FenceCode, Glyph, Key, LineLook, Link, LinkDefinition, Look, Marker,
+    Definitions, Edit, Fence, FenceCode, Glyph, LineLook, Link, LinkDefinition, Look, Marker,
     NoteDefinition, Options, Range, Row, Span, Table,
 };
 use split::{Piece, Split};
@@ -265,18 +266,6 @@ impl Document {
             at = change.range.to;
         }
         self.replace(Range::new(first.range.from, last.range.to), &insert)
-    }
-
-    /// What a key does at `selection`, as [`crate::key`] says for the whole
-    /// text.
-    pub fn key(&self, selection: Range, key: Key) -> Option<Edit> {
-        crate::key(&self.text, selection, key)
-    }
-
-    /// Ticks or clears the task box on the line holding `at`, as
-    /// [`crate::toggle_task`] says for the whole text.
-    pub fn toggle_task(&self, at: usize) -> Option<Edit> {
-        crate::toggle_task(&self.text, at)
     }
 
     fn valid(&self, range: Range) -> bool {
