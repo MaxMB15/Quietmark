@@ -670,6 +670,20 @@ fn reads_a_list_after_an_item_a_fence_ends() {
     }
 }
 
+/// A table head in a quote that a lazy line ends. Stock markdown 1.0.0
+/// keeps the head's last `|` in mind past it, and the next table whose head
+/// starts with `|` then reads as text; the copy in `vendor/markdown` forgets
+/// it.
+#[test]
+fn reads_a_table_after_a_head_a_lazy_line_ends() {
+    let text = "> b\n| a |\n| - |\n\n| a |\n| - |";
+    let look = look(text, &Options::note());
+    let [table] = look.tables.as_slice() else {
+        panic!("one table in {:?}", look.tables);
+    };
+    assert_eq!(table.range.from, at(text, "\n\n") + 2);
+}
+
 /// Text built at random from bits of syntax, to find the panics no list
 /// of cases thought of.
 #[test]

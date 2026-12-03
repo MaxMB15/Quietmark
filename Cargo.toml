@@ -11,7 +11,7 @@ license = "MIT"
 repository = "https://github.com/MaxMB15/Quietmark"
 rust-version = "1.90"
 
-# markdown 1.0.0 with one fix in how list items join into lists. See
+# markdown 1.0.0 with two fixes, in lists and in tables. See
 # vendor/README.md.
 [patch.crates-io]
 markdown = { path = "vendor/markdown" }
