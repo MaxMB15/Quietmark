@@ -100,6 +100,15 @@ still stage, and nobody can publish with a token.
 
 ## Each release after that
 
+`scripts/release.sh 0.2.0` runs every step below from a clean `dev`: it
+sets the version, waits for CI, merges into `main`, tags, waits for the
+release workflow and then approves the staged versions in order. npm asks
+for 2FA on each approval through a link to open in a browser. If an
+approval fails or its link expires, `scripts/release.sh --approve 0.2.0`
+tries again.
+
+By hand, the steps are:
+
 1. Write the new version into every file, and commit:
 
    ```sh
