@@ -17,6 +17,17 @@ packages/expo-quietmark/example/ios/
 packages/expo-quietmark/example/android/
 packages/expo-quietmark/example/.expo/
 
+# Android builds: libraries and bindings are made by android/build.sh and
+# the Expo module's vendor script.
+android/generated/
+android/build/
+android/.gradle/
+android/.kotlin/
+local.properties
+packages/expo-quietmark/android/Vendor/
+packages/expo-quietmark/android/build/
+packages/expo-quietmark/android/.gradle/
+
 # Editors and OS
 .vscode/
 .idea/

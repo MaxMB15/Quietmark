@@ -1,6 +1,6 @@
 [package]
 name = "quietmark-ffi"
-description = "Bindings for Quietmark's Document, counted in UTF-16, for Swift and other UniFFI languages"
+description = "Bindings for Quietmark's Document, counted in UTF-16, for Swift, Kotlin and other UniFFI languages"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,7 +10,8 @@ publish = false
 
 [lib]
 name = "quietmark_ffi"
-# `lib` for the tests, `cdylib` for the dynamic framework an app embeds.
+# `lib` for the tests, `cdylib` for the dynamic framework an Apple app
+# embeds and the shared library an Android app loads.
 crate-type = ["lib", "cdylib"]
 
 [[bin]]
@@ -19,7 +20,8 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["cli"]
 
 [features]
-# Builds the binding generator, which only the Apple build script runs.
+# Builds the binding generator, which only the Apple and Android build
+# scripts run.
 cli = ["uniffi/cli"]
 
 [dependencies]

@@ -4,3 +4,9 @@
 ffi_module_name = "QuietmarkFFI"
 ffi_module_filename = "QuietmarkFFI"
 generate_module_map = false
+
+[bindings.kotlin]
+# The Android library and its JVM tests load the same library by this name:
+# libquietmark_ffi.so from the AAR's jniLibs, or a host build through JNA.
+package_name = "dev.quietmark.ffi"
+cdylib_name = "quietmark_ffi"

@@ -71,7 +71,7 @@ function nativeOptions(options: QuietmarkOptions | undefined): NativeOptions | u
 /**
  * A Markdown editor that shows the text as it will read while keeping it
  * exactly as typed: syntax hides while the caret is away from it and
- * shows as the caret reaches it. iOS only.
+ * shows as the caret reaches it. iOS and Android.
  */
 export function QuietmarkEditor({
   ref,

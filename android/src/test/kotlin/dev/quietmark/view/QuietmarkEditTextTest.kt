@@ -1,0 +1,656 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+package dev.quietmark.view
+
+import android.app.Activity
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.os.SystemClock
+import android.text.Spanned
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import dev.quietmark.ColorSpan
+import dev.quietmark.FontSpan
+import dev.quietmark.GlyphSpan
+import dev.quietmark.HiddenSpan
+import dev.quietmark.HighlightSpan
+import dev.quietmark.InlineSpan
+import dev.quietmark.LineMark
+import dev.quietmark.LineSpan
+import dev.quietmark.LinkSpan
+import dev.quietmark.QuietmarkEditText
+import dev.quietmark.QuietmarkPalette
+import dev.quietmark.QuietmarkSpan
+import dev.quietmark.ShiftSpan
+import dev.quietmark.core.Utf16Range
+import dev.quietmark.core.applyTo
+import dev.quietmark.ffi.BlockKind
+import dev.quietmark.ffi.Document
+import dev.quietmark.ffi.DrawnBlock
+import dev.quietmark.ffi.Glyph
+import dev.quietmark.ffi.Key
+import dev.quietmark.ffi.messageOptions
+import dev.quietmark.ffi.noteOptions
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * The view in a window: what a restyle leaves after each edit has to be
+ * what styling the same text afresh gives, the text has to stay the
+ * Markdown byte for byte, and keys and taps take the core's edits.
+ */
+@RunWith(QuietmarkTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w400dp-h800dp-xhdpi")
+class QuietmarkEditTextTest {
+    private lateinit var activity: Activity
+    private lateinit var container: LinearLayout
+    private val views = ArrayList<QuietmarkEditText>()
+
+    @Before
+    fun setUp() {
+        activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            // Focus a view gives up lands here, not on the next editor.
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        // A scroll view gives every editor its whole height, which a
+        // focused view needs to keep focus through a layout.
+        activity.setContentView(ScrollView(activity).apply { addView(container) })
+    }
+
+    @After
+    fun tearDown() {
+        views.forEach { it.model.close() }
+    }
+
+    private fun editor(text: String, focus: Boolean = true, setUp: (QuietmarkEditText) -> Unit = {}): QuietmarkEditText {
+        val view = QuietmarkEditText(activity)
+        views.add(view)
+        setUp(view)
+        container.addView(view, ViewGroup.LayoutParams(WIDTH, ViewGroup.LayoutParams.WRAP_CONTENT))
+        view.markdown = text
+        if (focus) {
+            assertTrue(view.requestFocus())
+            view.setSelection(text.length)
+        }
+        settle(view)
+        return view
+    }
+
+    private fun settle(view: View) {
+        idle()
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        view.layout(0, 0, WIDTH, view.measuredHeight)
+        idle()
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun connection(view: QuietmarkEditText): InputConnection = view.onCreateInputConnection(EditorInfo())!!
+
+    // MARK: Restyling
+
+    /**
+     * After each step, the spans and the layout have to be what a fresh
+     * view gives for the same text and selection.
+     */
+    @Test
+    fun editsLeaveWhatAFreshViewDraws() {
+        val view = editor(SAMPLE)
+        check(view, "set")
+
+        fun at(needle: String, offset: Int = needle.length): Int {
+            val index = view.markdown.indexOf(needle)
+            assertTrue("no '$needle'", index >= 0)
+            return index + offset
+        }
+
+        fun type(at: Int, text: String) {
+            view.setSelection(at)
+            val ic = connection(view)
+            for (char in text) ic.commitText(char.toString(), 1)
+        }
+
+        type(at("# Quietmark"), " notes")
+        check(view, "heading")
+        type(at("**exactly", 4), "x")
+        check(view, "inside strong")
+        view.setSelection(at("- Bullets"))
+        assertTrue(connection(view).commitText("\n", 1))
+        check(view, "enter in a list")
+        type(at("| Apples", 8), "s")
+        check(view, "table cell")
+        type(at("console.log(greeting);"), " // hi")
+        check(view, "fence")
+        view.setSelection(at("\\int_0", 2))
+        check(view, "caret in math")
+        view.setSelection(at("Raw HTML"))
+        check(view, "caret in html")
+        view.setSelection(at("Fruit", 2))
+        check(view, "caret in table")
+        view.setSelection(at("> [!TIP]", 3), at("Done"))
+        check(view, "selection across blocks")
+        connection(view).commitText("", 1)
+        check(view, "deleted across blocks")
+        type(view.markdown.length, "\n- [ ] ")
+        check(view, "typed a task")
+        connection(view).deleteSurroundingText(1, 0)
+        check(view, "backspace")
+        val ic = connection(view)
+        view.setSelection(at("A quote"))
+        ic.setComposingText("Th", 1)
+        check(view, "composing")
+        ic.setComposingText("The", 1)
+        ic.finishComposingText()
+        check(view, "composed")
+        view.setSelection(at("$$\n"), at("$$\n") + 1)
+        check(view, "selected a math fence")
+        view.clearFocus()
+        check(view, "blurred")
+    }
+
+    @Test
+    fun aLineThatSplitsOrJoinsRestylesBothHalves() {
+        val view = editor("- [ ] one two\n\n```\ncode\n```\n\nend")
+        view.setSelection(9)
+        connection(view).commitText("\n", 1)
+        check(view, "split a task")
+        view.setSelection(view.markdown.indexOf("code"))
+        connection(view).deleteSurroundingText(1, 0)
+        check(view, "joined into a fence")
+    }
+
+    @Test
+    fun optionsAndThemeRestyleEverything() {
+        val view = editor("```js\nlet a = 1\n```\n\nafter")
+        view.options = messageOptions()
+        check(view, "message options")
+        assertEquals(0, spans(view, LineSpan::class.java).count { it.mark.folded })
+        view.options = noteOptions()
+        view.theme = view.theme.copy(baseFontSize = 20f)
+        check(view, "bigger theme")
+    }
+
+    private fun check(view: QuietmarkEditText, step: String) {
+        settle(view)
+        val text = view.markdown
+        assertEquals(step, text, view.model.document.text())
+        assertEquals(step, text.toByteArray().size, view.model.document.text().toByteArray().size)
+        val focused = view.isFocused
+        val start = view.selectionStart
+        val end = view.selectionEnd
+        val expected = snapshot(view)
+        val fresh = editor(text, focus = focused) {
+            it.options = view.options
+            it.theme = view.theme
+        }
+        if (focused) fresh.setSelection(start, end)
+        settle(fresh)
+        assertEquals(step, focused, fresh.isFocused)
+        assertEquals("after: $step", snapshot(fresh), expected)
+        container.removeView(fresh)
+        if (focused) {
+            view.requestFocus()
+            view.setSelection(start, end)
+        }
+        settle(view)
+    }
+
+    private fun snapshot(view: QuietmarkEditText): String {
+        val text = view.text as Spanned
+        val out = StringBuilder()
+        text.getSpans(0, text.length, QuietmarkSpan::class.java)
+            .map { span ->
+                val detail = when (span) {
+                    is FontSpan -> span.font.toString()
+                    is ColorSpan -> Integer.toHexString(span.color)
+                    is HighlightSpan -> Integer.toHexString(span.color)
+                    is ShiftSpan -> span.pixels.toString()
+                    is LinkSpan -> "${span.target} ${span.tappable}"
+                    is InlineSpan -> span.key.toString()
+                    is GlyphSpan -> "${span.glyph} ${span.font} ${span.width} ${span.lead} ${span.trail}"
+                    is LineSpan -> describe(span.mark)
+                    else -> ""
+                }
+                "${text.getSpanStart(span)}..${text.getSpanEnd(span)} ${span.javaClass.simpleName} $detail"
+            }
+            .sorted()
+            .forEach { out.append(it).append('\n') }
+        val layout = view.layout
+        for (line in 0 until layout.lineCount) {
+            out.append("line ${layout.getLineStart(line)}..${layout.getLineEnd(line)} ")
+                .append("${layout.getLineTop(line)}..${layout.getLineBottom(line)}\n")
+        }
+        return out.toString()
+    }
+
+    private fun describe(mark: LineMark): String = listOf(
+        mark.height, mark.above, mark.spacingBefore, mark.firstIndent, mark.restIndent, mark.quote, mark.callout,
+        mark.indent, mark.code, mark.roundTop, mark.roundBottom, mark.table, mark.card?.block, mark.card?.height,
+        mark.folded,
+    ).joinToString(" ")
+
+    private fun <T> spans(view: QuietmarkEditText, kind: Class<T>): List<T> {
+        val text = view.text as Spanned
+        return text.getSpans(0, text.length, kind).toList()
+    }
+
+    // MARK: Keys
+
+    @Test
+    fun enterContinuesAndEndsAList() {
+        val view = editor("- one")
+        assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        assertEquals("- one\n- ", view.markdown)
+        assertEquals(view.markdown.length, view.selectionStart)
+        // A soft keyboard sends it as text.
+        assertTrue(connection(view).commitText("\n", 1))
+        assertFalse(view.markdown.endsWith("- "))
+        assertEquals(view.markdown, view.model.document.text())
+    }
+
+    @Test
+    fun backspaceOnATaskTakesTheCoresEdit() {
+        val start = "- [ ] buy\n- [ ] "
+        val expected = StringBuilder(start)
+        Document(start, noteOptions()).use { document ->
+            document.key(Utf16Range.caret(start.length).toTextRange(), Key.BACKSPACE)?.applyTo(expected)
+                ?: expected.deleteCharAt(expected.length - 1)
+        }
+        val view = editor(start)
+        assertTrue(connection(view).deleteSurroundingText(1, 0))
+        assertEquals(expected.toString(), view.markdown)
+        val hardware = editor(start)
+        hardware.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+        assertEquals(expected.toString(), hardware.markdown)
+    }
+
+    @Test
+    fun tabIndentsAListAndShiftTabOutdents() {
+        val view = editor("- one\n- two")
+        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))
+        val indented = view.markdown
+        assertTrue(indented != "- one\n- two")
+        view.dispatchKeyEvent(
+            KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_SHIFT_ON),
+        )
+        assertEquals("- one\n- two", view.markdown)
+        val plain = editor("plain")
+        plain.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))
+        assertEquals("plain\t", plain.markdown)
+    }
+
+    @Test
+    fun typingATaskDrawsItsBox() {
+        val view = editor("")
+        val ic = connection(view)
+        for (char in "- [ ] milk") ic.commitText(char.toString(), 1)
+        assertEquals("- [ ] milk", view.markdown)
+        view.clearFocus()
+        settle(view)
+        val box = spans(view, GlyphSpan::class.java).single()
+        assertEquals(Glyph.TaskBox(false), box.glyph)
+    }
+
+    // MARK: Taps
+
+    private fun tap(view: QuietmarkEditText, x: Float, y: Float) {
+        val time = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = MotionEvent.obtain(time, time + 50, MotionEvent.ACTION_UP, x, y, 0)
+        view.dispatchTouchEvent(down)
+        view.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+        idle()
+    }
+
+    /** The middle of a span's first line, in the view's coordinates. */
+    private fun middle(view: QuietmarkEditText, span: Any, x: Float? = null): Pair<Float, Float> {
+        val text = view.text as Spanned
+        val layout = view.layout
+        val start = text.getSpanStart(span)
+        val end = text.getSpanEnd(span)
+        val line = layout.getLineForOffset(start)
+        val left = layout.getPrimaryHorizontal(start)
+        val right = if (layout.getLineForOffset(end) == line) layout.getPrimaryHorizontal(end) else layout.getLineRight(line)
+        val y = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
+        return (view.totalPaddingLeft + (x ?: ((left + right) / 2))) to (view.totalPaddingTop + y)
+    }
+
+    @Test
+    fun tappingATaskTicksItAndLeavesTheCaret() {
+        val view = editor("- [ ] buy milk\n\nother")
+        val caret = view.selectionStart
+        val box = spans(view, GlyphSpan::class.java).single { it.glyph is Glyph.TaskBox }
+        val (x, y) = middle(view, box, x = (view.layout.getPrimaryHorizontal((view.text as Spanned).getSpanStart(box)) + box.lead + box.width / 2))
+        tap(view, x, y)
+        assertEquals("- [x] buy milk\n\nother", view.markdown)
+        assertEquals(caret, view.selectionStart)
+        assertEquals(view.markdown, view.model.document.text())
+    }
+
+    @Test
+    fun tappingALinkReportsItsAddress() {
+        val pressed = ArrayList<String>()
+        val view = editor("Read [the docs](https://example.com/docs) now\n\nother") {
+            it.listener = object : QuietmarkEditText.Listener {
+                override fun onLinkPressed(view: QuietmarkEditText, url: String) {
+                    pressed.add(url)
+                }
+            }
+        }
+        val caret = view.selectionStart
+        val link = spans(view, LinkSpan::class.java).single { it.tappable }
+        val (x, y) = middle(view, link)
+        tap(view, x, y)
+        assertEquals(listOf("https://example.com/docs"), pressed)
+        assertEquals(caret, view.selectionStart)
+    }
+
+    @Test
+    fun tappingACardReportsTheBlockAndEditsIt() {
+        val pressed = ArrayList<DrawnBlock>()
+        var edit = false
+        val view = editor("$$\nx^2\n$$\n\nafter") {
+            it.listener = object : QuietmarkEditText.Listener {
+                override fun onBlockPressed(view: QuietmarkEditText, block: DrawnBlock): Boolean {
+                    pressed.add(block)
+                    return edit
+                }
+            }
+        }
+        val caret = view.selectionStart
+        val card = spans(view, LineSpan::class.java).single { it.mark.card != null }
+        val (x, y) = middle(view, card, x = WIDTH / 2f)
+        tap(view, x, y)
+        assertEquals(1, pressed.size)
+        assertTrue(pressed[0].kind is BlockKind.Math)
+        assertEquals(caret, view.selectionStart)
+        edit = true
+        tap(view, x, y)
+        assertEquals(pressed[1].caret.toInt(), view.selectionStart)
+    }
+
+    // MARK: Text
+
+    @Test
+    fun readOnlyKeepsTheText() {
+        val view = editor("- one")
+        view.isEditable = false
+        connection(view).commitText("x", 1)
+        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        assertEquals("- one", view.markdown)
+        assertEquals("- one", view.model.document.text())
+        view.markdown = "# set"
+        assertEquals("# set", view.markdown)
+    }
+
+    @Test
+    fun insertMarkdownReplacesTheSelection() {
+        val view = editor("hello world")
+        view.setSelection(6, 11)
+        view.insertMarkdown("**there**")
+        assertEquals("hello **there**", view.markdown)
+        assertEquals(view.markdown.length, view.selectionStart)
+        assertEquals(view.markdown, view.model.document.text())
+    }
+
+    @Test
+    fun untypedTextStaysByteExact() {
+        val text = "Ｔａｂｌｅ 😀\r\n|a|b|\n|-|-|\n|1|2|\n\n\t- odd  spacing  \n"
+        val view = editor(text)
+        assertEquals(text, view.markdown)
+        view.setSelection(text.indexOf("|1|") + 2)
+        connection(view).commitText("0", 1)
+        assertEquals(text.replace("|1|2|", "|10|2|"), view.markdown)
+    }
+
+    @Test
+    fun aLongTextLoadsOffTheMainThread() {
+        val threshold = QuietmarkEditText.backgroundReadThreshold
+        QuietmarkEditText.backgroundReadThreshold = 10
+        try {
+            val view = editor("")
+            val long = "# Long\n\n" + "A line of **text**.\n".repeat(200)
+            view.markdown = long
+            assertEquals(long, view.markdown)
+            repeat(200) {
+                idle()
+                if (view.text.toString() == long) return@repeat
+                Thread.sleep(10)
+            }
+            assertEquals(long, view.text.toString())
+            assertEquals(long, view.model.document.text())
+        } finally {
+            QuietmarkEditText.backgroundReadThreshold = threshold
+        }
+    }
+
+    @Test
+    fun placeholderAndContentHeight() {
+        val heights = ArrayList<Int>()
+        val view = editor("") {
+            it.placeholder = "Write something"
+            it.listener = object : QuietmarkEditText.Listener {
+                override fun onContentHeightChanged(view: QuietmarkEditText, height: Int) {
+                    heights.add(height)
+                }
+            }
+        }
+        assertEquals("Write something", view.hint.toString())
+        val before = view.contentHeight
+        val ic = connection(view)
+        ic.commitText("one", 1)
+        ic.commitText("\n", 1)
+        ic.commitText("two", 1)
+        settle(view)
+        assertTrue(view.contentHeight > before)
+        assertEquals(view.contentHeight, heights.last())
+    }
+
+    @Test
+    fun beginAndEndEditingMoveFocus() {
+        val changes = ArrayList<Boolean>()
+        val view = editor("text", focus = false) {
+            it.listener = object : QuietmarkEditText.Listener {
+                override fun onEditingChanged(view: QuietmarkEditText, editing: Boolean) {
+                    changes.add(editing)
+                }
+            }
+        }
+        assertFalse(view.isFocused)
+        view.beginEditing()
+        assertTrue(view.isFocused)
+        view.endEditing()
+        assertFalse(view.isFocused)
+        assertEquals(listOf(true, false), changes)
+    }
+
+    @Test
+    fun newPaddingRestylesWhatTheWidthBounds() {
+        val text = "Sum: $" + "a_1 + ".repeat(60) + "z$ end"
+        val view = editor(text, focus = false)
+        // The same size with new padding: only the text's width changes.
+        val height = view.height
+        view.layoutParams = LinearLayout.LayoutParams(WIDTH, height)
+        settle(view)
+        view.setPadding(120, 16, 120, 16)
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, WIDTH, height)
+        idle()
+        val fresh = editor(text, focus = false) { it.setPadding(120, 16, 120, 16) }
+        fun formula(of: QuietmarkEditText) = spans(of, GlyphSpan::class.java).single { it.glyph is Glyph.Formula }.width
+        assertEquals(formula(fresh), formula(view), 0f)
+    }
+
+    @Test
+    fun aQuickDragFlingsTheText() {
+        val view = editor("line\n".repeat(200), focus = false)
+        // A view shorter than its text, so it scrolls inside itself.
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, WIDTH, 400)
+        idle()
+        val time = SystemClock.uptimeMillis()
+        val events = listOf(
+            MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, 100f, 350f, 0),
+            MotionEvent.obtain(time, time + 10, MotionEvent.ACTION_MOVE, 100f, 300f, 0),
+            MotionEvent.obtain(time, time + 20, MotionEvent.ACTION_MOVE, 100f, 200f, 0),
+            MotionEvent.obtain(time, time + 30, MotionEvent.ACTION_MOVE, 100f, 100f, 0),
+            MotionEvent.obtain(time, time + 31, MotionEvent.ACTION_UP, 100f, 100f, 0),
+        )
+        events.forEach {
+            view.dispatchTouchEvent(it)
+            it.recycle()
+        }
+        val lifted = view.scrollY
+        assertTrue("the drag scrolls", lifted > 0)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        repeat(60) { view.computeScroll() }
+        assertTrue("the text keeps going after the finger lifts", view.scrollY > lifted)
+    }
+
+    @Test
+    fun darkModeUsesTheDarkPalette() {
+        val night = Configuration(activity.resources.configuration)
+        night.uiMode = (night.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+        val view = QuietmarkEditText(activity.createConfigurationContext(night))
+        views.add(view)
+        assertEquals(QuietmarkPalette.DARK.text, view.currentTextColor)
+        val day = editor("text")
+        assertEquals(QuietmarkPalette.LIGHT.text, day.currentTextColor)
+    }
+
+    // MARK: Drawing
+
+    /**
+     * Draws the sample, caret in and out, light and dark, into
+     * build/quietmark-shots to look at.
+     */
+    @Test
+    fun drawsEveryBlockKind() {
+        val out = File("build/quietmark-shots").apply { mkdirs() }
+        val view = editor(SAMPLE)
+        draw(view, File(out, "sample-caret-at-end.png"))
+        view.setSelection(SAMPLE.indexOf("| Pears") + 3)
+        settle(view)
+        draw(view, File(out, "sample-caret-in-table.png"))
+        view.clearFocus()
+        settle(view)
+        draw(view, File(out, "sample-unfocused.png"))
+        assertTrue(spans(view, HiddenSpan::class.java).isNotEmpty())
+        assertTrue(spans(view, LineSpan::class.java).any { it.mark.card != null })
+
+        val night = Configuration(activity.resources.configuration)
+        night.uiMode = (night.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+        val dark = QuietmarkEditText(activity.createConfigurationContext(night))
+        views.add(dark)
+        container.addView(dark, ViewGroup.LayoutParams(WIDTH, ViewGroup.LayoutParams.WRAP_CONTENT))
+        dark.markdown = SAMPLE
+        settle(dark)
+        draw(dark, File(out, "sample-dark.png"), background = 0xFF000000.toInt())
+    }
+
+    private fun draw(view: View, file: File, background: Int = 0xFFFFFFFF.toInt()) {
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(background)
+        view.draw(canvas)
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertNotNull(bitmap)
+    }
+
+    companion object {
+        private const val WIDTH = 720
+
+        val SAMPLE = """
+            # Quietmark
+
+            The text stays **exactly** as typed. Syntax hides while the caret is away and shows as it arrives: *emphasis*, ~~strike~~, `inline code`, <kbd>Cmd</kbd> <kbd>K</kbd>, <mark>marked</mark>, H<sub>2</sub>O, x<sup>2</sup> and a [link](https://example.com).
+
+            ## Lists
+
+            - Bullets
+              - and nested ones
+            1. Numbered
+            2. lists
+
+            - [x] Tap a box to tick it
+            - [ ] or to open it again
+
+            > A quote that runs long enough to wrap onto a second line.
+
+            > [!TIP]
+            > Callouts take their tint from their kind.
+
+            ---
+
+            | Fruit | Count | Colour |
+            | :--- | ---: | :---: |
+            | Apples | 3 | red |
+            | Pears | 12 | green |
+
+            ```ts
+            const greeting = "hello";
+            console.log(greeting);
+            ```
+
+            ```mermaid
+            graph LR
+              Draft --> Review --> Done
+            ```
+
+            $$
+            \int_0^1 x^2 \, dx = \frac{1}{3}
+            $$
+
+            Inline math too: ${'$'}e^{i\pi} + 1 = 0${'$'}, and a footnote[^1].
+
+            ![A picture that hasn't loaded](https://example.com/picture.png)
+
+            <details>
+            <summary>Raw HTML</summary>
+            Drawn as a card.
+            </details>
+
+            :::cloze
+            The app draws this block itself.
+            :::
+
+            [^1]: Footnotes stay as text.
+
+        """.trimIndent()
+    }
+}

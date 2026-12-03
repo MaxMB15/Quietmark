@@ -78,10 +78,13 @@ export interface ContentInset {
 /**
  * Colors and sizes. Anything left out keeps its default, which follows
  * light and dark mode. A plain color stays the same in both; use
- * `DynamicColorIOS` or `PlatformColor` for one that changes.
+ * `DynamicColorIOS` or `PlatformColor` for one that changes. Android has
+ * no `DynamicColorIOS`: a `PlatformColor` naming a resource or theme
+ * attribute that differs at night follows the mode there, or pass a
+ * different theme when `useColorScheme` changes.
  */
 export interface QuietmarkTheme {
-  /** Body text size before Dynamic Type scales it. 17 by default. */
+  /** Body text size before the system's text size scales it. 17 by default. */
   baseFontSize?: number;
   /** How much taller than the font a line is. 1.3 by default. */
   lineHeightMultiple?: number;

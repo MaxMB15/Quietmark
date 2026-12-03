@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+// The module builds the editor from Vendor/, which `pnpm vendor` fills
+// from android/ at the repository's root: QuietmarkEditText's sources, the
+// generated Kotlin bindings, and libquietmark_ffi.so for each ABI.
+
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.quietmark'
+version = '0.1.0'
+
+def vendor = file('Vendor')
+if (!new File(vendor, 'kotlin').isDirectory()) {
+  throw new GradleException("expo-quietmark: ${vendor} is empty. Run `pnpm vendor` in packages/expo-quietmark first.")
+}
+
+android {
+  namespace 'dev.quietmark.expo'
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+    consumerProguardFiles 'Vendor/consumer-rules.pro'
+  }
+  sourceSets {
+    main {
+      java.srcDirs += 'Vendor/kotlin'
+      jniLibs.srcDirs += 'Vendor/jniLibs'
+    }
+  }
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  // The bindings reach the core through JNA. The AAR carries its library
+  // for each ABI.
+  implementation 'net.java.dev.jna:jna:5.19.1@aar'
+  implementation 'androidx.annotation:annotation:1.9.1'
+}

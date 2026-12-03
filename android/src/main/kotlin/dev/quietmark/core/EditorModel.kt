@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+package dev.quietmark.core
+
+import dev.quietmark.ffi.BlockInfo
+import dev.quietmark.ffi.Changed
+import dev.quietmark.ffi.Document
+import dev.quietmark.ffi.Edit
+import dev.quietmark.ffi.Glyph
+import dev.quietmark.ffi.LinkTarget
+import dev.quietmark.ffi.Look
+import dev.quietmark.ffi.Marker
+import dev.quietmark.ffi.Options
+
+/**
+ * A view's side of a [Document]: the block list, each block's look once a
+ * view asked for it, and what a change or a selection move redraws.
+ *
+ * Every offset is in UTF-16 code units. A block's look counts from the
+ * block's start, so a look stays right while text before it changes, and
+ * only the blocks a change names are read again.
+ */
+class EditorModel(val document: Document) : AutoCloseable {
+    var blocks: List<BlockInfo> = document.blocks()
+        private set
+    private var looks: MutableList<Look?> = MutableList(blocks.size) { null }
+    var length: Int = document.utf16Len().toInt()
+        private set
+
+    constructor(text: String, options: Options) : this(Document(text, options))
+
+    val options: Options get() = document.options()
+
+    /**
+     * Block [index]'s look, counted from the block's start. It's read from
+     * the document the first time and kept until a change names the block.
+     */
+    fun look(index: Int): Look {
+        looks[index]?.let { return it }
+        val look = document.blockLook(index.toUInt()) ?: EMPTY_LOOK
+        looks[index] = look
+        return look
+    }
+
+    /** Where block [index] starts in the text. */
+    fun base(index: Int): Int = blocks[index].range.from.toInt()
+
+    /** The blocks whose range meets [range], ends included. */
+    fun blocksTouching(range: Utf16Range): IntRange {
+        // Blocks are in text order and don't overlap, so two searches find
+        // the run.
+        var low = 0
+        var high = blocks.size
+        while (low < high) {
+            val mid = (low + high) / 2
+            if (blocks[mid].range.to.toInt() < range.start) low = mid + 1 else high = mid
+        }
+        var upper = low
+        while (upper < blocks.size && blocks[upper].range.from.toInt() <= range.end) upper++
+        return low until upper
+    }
+
+    /**
+     * Mirrors a replacement the view made in its own text. Returns the
+     * ranges of the text after it whose look may differ.
+     */
+    fun replace(range: Utf16Range, insert: String): List<Utf16Range> {
+        val changed = document.replace(range.toTextRange(), insert)
+        return absorb(changed, Utf16Range(range.start, range.start + insert.length))
+    }
+
+    /** Replaces the whole text. Everything draws again. */
+    fun setText(text: String): List<Utf16Range> = absorb(document.setText(text), null)
+
+    fun setOptions(options: Options): List<Utf16Range> = absorb(document.setOptions(options), null)
+
+    /**
+     * Applies an edit to the document alone, for a view that keeps no text
+     * of its own.
+     */
+    fun apply(edit: Edit): List<Utf16Range> = absorb(document.apply(edit), null)
+
+    private fun absorb(changed: Changed, edited: Utf16Range?): List<Utf16Range> {
+        val fresh = document.blocks()
+        length = document.utf16Len().toInt()
+        val at = changed.at.toInt()
+        val removed = changed.removed.toInt()
+        val added = changed.added.toInt()
+        if (at + removed <= looks.size && looks.size - removed + added == fresh.size) {
+            val window = looks.subList(at, at + removed)
+            window.clear()
+            window.addAll(List(added) { null })
+        } else {
+            looks = MutableList(fresh.size) { null }
+        }
+        for (index in changed.reread) {
+            if (index.toInt() < looks.size) looks[index.toInt()] = null
+        }
+        blocks = fresh
+        if (edited == null) return listOf(Utf16Range(0, length))
+        // What lies between the blocks either side of the new ones, which
+        // covers what the old blocks held and any blank lines that took
+        // their place.
+        val start = if (at > 0) blocks[at - 1].range.to.toInt() else 0
+        val stop = if (at + added < blocks.size) blocks[at + added].range.from.toInt() else length
+        val dirty = ArrayList<Utf16Range>()
+        dirty.add(Utf16Range(start, maxOf(stop, start)).covering(edited))
+        for (index in changed.reread) {
+            if (index.toInt() < blocks.size) dirty.add(blocks[index.toInt()].range.utf16)
+        }
+        return dirty
+    }
+
+    /**
+     * The markers that show for one selection and hide for the other, or the
+     * other way round, as the ranges a view styles again. A `null` selection
+     * is a view that isn't being edited.
+     */
+    fun flips(old: Utf16Range?, new: Utf16Range?): List<Flip> {
+        val indexes: Iterable<Int> = if (old == null || new == null) {
+            // Going in or out of editing shows or hides every marker.
+            blocks.indices
+        } else {
+            (blocksTouching(old) + blocksTouching(new)).toSortedSet()
+        }
+        val flips = ArrayList<Flip>()
+        for (index in indexes) {
+            val look = look(index)
+            val base = base(index)
+            for (marker in look.markers) {
+                if (marker.reveal == null) continue
+                if (marker.shows(base, old) == marker.shows(base, new)) continue
+                flips.add(Flip.of(marker, look, base))
+            }
+        }
+        return flips
+    }
+
+    /**
+     * The address a link points at, following a reference link to its
+     * definition.
+     */
+    fun url(target: LinkTarget): String? = when (target) {
+        is LinkTarget.Url -> target.url
+        is LinkTarget.Ref -> document.linkUrl(target.id)
+    }
+
+    override fun close() = document.close()
+}
+
+/**
+ * A marker that changed between shown and hidden, and how much of the text
+ * that redraws.
+ */
+data class Flip(
+    val range: Utf16Range,
+    /** The change moves lines, so whole lines redraw. */
+    val wholeLines: Boolean,
+) {
+    companion object {
+        fun of(marker: Marker, look: Look, base: Int): Flip {
+            val range = marker.range.absolute(base)
+            // A table's columns line up across its rows, so a row whose
+            // borders show or hide redraws the table.
+            val table = look.tables.firstOrNull { it.range.absolute(base).touches(range) }
+            if (table != null) return Flip(table.range.absolute(base), true)
+            val glyph = marker.glyph
+            if (glyph is Glyph.Block) return Flip(glyph.block.range.absolute(base).covering(range), true)
+            return Flip(range, marker.fold)
+        }
+    }
+}
