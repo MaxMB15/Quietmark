@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Max Boksem
 
+//! What a key does where the Markdown gives it a meaning. The parse says
+//! which list item, task or quote holds the caret, and the edit changes
+//! only the bytes it must: no renumbering, re-padding or reformatting.
+
+mod backspace;
+mod doc;
+mod enter;
+mod indent;
+mod prefix;
+mod toggle;
+
 use crate::Range;
+use doc::Doc;
 
 /// A key that means something in Markdown. Typing a character is never one:
 /// it inserts what was typed, and the look does the rest.
@@ -44,39 +56,33 @@ impl Edit {
 }
 
 /// What `key` does with the selection at `selection`, or `None` where the
-/// Markdown gives it no meaning and the view does what it always does.
+/// Markdown gives it no meaning and the view does what it always does. A
+/// selection that runs backwards or splits a character gets `None` too.
 pub fn key(text: &str, selection: Range, key: Key) -> Option<Edit> {
-    let _ = (text, selection, key);
-    None
+    let valid = selection.from <= selection.to
+        && text.is_char_boundary(selection.from)
+        && text.is_char_boundary(selection.to);
+    // Backspace with a selection deletes it, as it does in any text box.
+    if !valid || (key == Key::Backspace && !selection.is_empty()) {
+        return None;
+    }
+    let doc = Doc::new(text)?;
+    match key {
+        Key::Enter => enter::enter(&doc, selection),
+        Key::Tab => indent::indent(&doc, selection, false),
+        Key::ShiftTab => indent::indent(&doc, selection, true),
+        Key::Backspace => backspace::backspace(&doc, selection.from),
+    }
 }
 
 /// Ticks or unticks the task on the line holding `at`, changing only the
 /// character in its box.
 pub fn toggle_task(text: &str, at: usize) -> Option<Edit> {
-    let _ = (text, at);
-    None
+    if !text.is_char_boundary(at) {
+        return None;
+    }
+    toggle::toggle(&Doc::new(text)?, at)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Change, Edit};
-    use crate::Range;
-
-    #[test]
-    fn applies_changes_in_order() {
-        let edit = Edit {
-            changes: vec![
-                Change {
-                    range: Range::new(0, 0),
-                    insert: "  ".into(),
-                },
-                Change {
-                    range: Range::new(7, 8),
-                    insert: "x".into(),
-                },
-            ],
-            selection: Range::caret(0),
-        };
-        assert_eq!(edit.apply("- milk\n- eggs"), "  - milk\nx eggs");
-    }
-}
+mod tests;
