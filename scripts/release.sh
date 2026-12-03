@@ -56,15 +56,33 @@ npm_stage() {
   fi
 }
 
-# The id of a package's staged version, or nothing. npm stage list prints
-# one block per staged version, with id, version and status lines.
-staged_id() {
+# The id and status of a package's staged version, or nothing. npm stage
+# list prints one block per staged version, with id, version and status
+# lines.
+stage_entry() {
   npm_stage list "$1" 2>/dev/null | sed $'s/\x1b\\[[0-9;]*m//g' |
     awk -v want="$version" '
       /^id: / { id = $2 }
       /^version: / { v = $2 }
-      /^status: / { if (v == want && $2 == "staged") print id }' |
+      /^status: / { if (v == want) print id, $2 }' |
     head -n 1
+}
+
+# The id of a package's staged version once npm can approve it, or nothing.
+# npm validates a version for a few minutes after the workflow stages it.
+staged_id() {
+  local entry
+  for _ in $(seq 1 60); do
+    entry="$(stage_entry "$1")"
+    case "${entry#* }" in
+      staged)
+        echo "${entry%% *}"
+        return
+        ;;
+      validating) sleep 10 ;;
+      *) return ;;
+    esac
+  done
 }
 
 # The run a workflow started for a commit, once GitHub lists it.
