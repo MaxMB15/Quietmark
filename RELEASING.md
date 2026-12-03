@@ -141,8 +141,9 @@ The Swift package in `apple/` and the Android library in `android/` are
 used from a checkout of this repository, as their READMEs describe.
 `expo-quietmark` carries its own built copy of both cores.
 
-The Rust crates aren't on crates.io. The workspace swaps in a patched
-markdown 1.0.0 from `vendor/` through `[patch.crates-io]`, and Cargo
-applies that patch only inside this workspace. A published `quietmark`
-crate would build against the unpatched markdown and lose the three fixes
-that `vendor/README.md` describes.
+The Rust crates aren't on crates.io, and each sets `publish = false`, so
+`cargo publish` refuses them. The workspace swaps in a patched markdown
+1.0.0 from `vendor/` through `[patch.crates-io]`, and Cargo applies that
+patch only inside this workspace. A published `quietmark` crate would
+build against the unpatched markdown and lose the three fixes that
+`vendor/README.md` describes.
