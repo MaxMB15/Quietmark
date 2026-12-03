@@ -56,6 +56,21 @@ echo "Building ${abis[*]} ($profile)"
 cargo "$toolchain" ndk "${ndk_targets[@]}" -P "$platform" -o "$generated/jniLibs" \
   build -p quietmark-ffi --lib ${cargo_profile[@]+"${cargo_profile[@]}"}
 
+if [[ "$profile" == release ]]; then
+  # cargo-ndk's link keeps the standard library's debug info, which is
+  # three quarters of each library. The NDK's own strip drops it.
+  ndk="${ANDROID_NDK_HOME:-}"
+  if [[ -z "$ndk" && -n "${ANDROID_HOME:-}" ]]; then
+    ndk="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
+  fi
+  strip_tool="$(find "$ndk/toolchains/llvm/prebuilt" -path '*/bin/llvm-strip' 2>/dev/null | head -n 1)"
+  if [[ -n "$strip_tool" ]]; then
+    for abi in "${abis[@]}"; do "$strip_tool" --strip-debug "$generated/jniLibs/$abi/libquietmark_ffi.so"; done
+  else
+    echo "No llvm-strip in the NDK; the libraries keep their debug info" >&2
+  fi
+fi
+
 echo "Building for this machine ($profile)"
 cargo "$toolchain" build -p quietmark-ffi --lib ${cargo_profile[@]+"${cargo_profile[@]}"}
 cp "target/$profile/$host_lib" "$generated/host/$host_lib"

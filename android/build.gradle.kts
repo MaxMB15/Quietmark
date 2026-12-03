@@ -31,8 +31,8 @@ android {
 
     sourceSets {
         getByName("main") {
-            kotlin.srcDir(generated.resolve("kotlin"))
-            jniLibs.srcDir(generated.resolve("jniLibs"))
+            kotlin.directories.add(generated.resolve("kotlin").path)
+            jniLibs.directories.add(generated.resolve("jniLibs").path)
         }
     }
 
@@ -42,6 +42,7 @@ android {
             all { test ->
                 // JNA loads the build for this machine.
                 test.systemProperty("jna.library.path", generated.resolve("host").path)
+                test.inputs.dir(generated.resolve("host"))
                 test.systemProperty("quietmark.corpus", rootDir.resolve("../corpus").path)
                 test.maxHeapSize = "1g"
             }
@@ -52,6 +53,7 @@ android {
 dependencies {
     // The AAR carries JNA's own library for each ABI.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+    implementation("androidx.annotation:annotation:1.9.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.18.1")

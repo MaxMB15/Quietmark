@@ -1,0 +1,1064 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+package dev.quietmark
+
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.Layout
+import android.text.SpanWatcher
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextWatcher
+import android.util.AttributeSet
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.inputmethod.BaseInputConnection
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
+import android.widget.EditText
+import dev.quietmark.ffi.Edit
+import dev.quietmark.core.EditorModel
+import dev.quietmark.core.Utf16Range
+import dev.quietmark.core.applyBackToFront
+import dev.quietmark.core.selectedRange
+import dev.quietmark.core.utf16
+import dev.quietmark.ffi.BlockKind
+import dev.quietmark.ffi.DrawnBlock
+import dev.quietmark.ffi.Glyph
+import dev.quietmark.ffi.Key
+import dev.quietmark.ffi.Options
+import dev.quietmark.ffi.noteOptions
+import java.net.URI
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * An editor that edits Markdown in place. The text is always the Markdown,
+ * byte for byte: syntax hides while the caret is away from it and shows as
+ * the caret reaches it, and blocks draw as they will read.
+ *
+ * Set [listener] to hear about changes, links and blocks. Read and write
+ * the text through [markdown]; `getText()` is the same Markdown.
+ */
+open class QuietmarkEditText @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = android.R.attr.editTextStyle,
+) : EditText(context, attrs, defStyleAttr) {
+
+    /** What the view tells its app. Every method has a default. */
+    interface Listener {
+        fun onMarkdownChanged(view: QuietmarkEditText) {}
+
+        fun onSelectionChanged(view: QuietmarkEditText) {}
+
+        fun onEditingChanged(view: QuietmarkEditText, editing: Boolean) {}
+
+        /**
+         * A tap on a link whose syntax is hidden. The default opens it when
+         * it's a web or mail address.
+         */
+        fun onLinkPressed(view: QuietmarkEditText, url: String) {
+            openLink(view.context, url)
+        }
+
+        /**
+         * A tap on a block drawn whole. Return true to put the caret in it
+         * and edit its source, which is the default.
+         */
+        fun onBlockPressed(view: QuietmarkEditText, block: DrawnBlock): Boolean = true
+
+        /**
+         * Whether an image card may read a picture from this file. Only
+         * https pictures load otherwise; the default allows none.
+         */
+        fun allowsFileUrl(view: QuietmarkEditText, url: String): Boolean = false
+
+        /** The laid-out text's height changed, padding included, in pixels. */
+        fun onContentHeightChanged(view: QuietmarkEditText, height: Int) {}
+    }
+
+    var listener: Listener? = null
+
+    // The platform's constructor calls overridden methods before this
+    // class's fields exist; they wait for this.
+    private var ready = false
+
+    /** The document the view edits. It changes when [markdown] is set. */
+    var model: EditorModel = EditorModel("", noteOptions())
+        private set
+
+    private var styleContext: StyleContext
+    private val imageLoader = ImageLoader()
+    private val main = Handler(Looper.getMainLooper())
+
+    /** The selection the text was last styled for. */
+    private var styledSelection: Utf16Range? = null
+
+    /** While the view sets its own text, the model already holds it. */
+    private var installing = false
+
+    /** While an edit applies, its pieces restyle once at the end. */
+    private var applying = false
+
+    /** Between a change's start and its span watchers, which a restyle mustn't run inside. */
+    private var changing = false
+    private var editEnd = 0
+
+    /** What changed and waits to restyle: where it starts and how far from the end it stops. */
+    private var pendingStart = -1
+    private var pendingTail = 0
+    private var pendingText: String? = null
+    private var generation = 0
+    private var placeholderText: CharSequence? = null
+    private var lastContentHeight = -1
+    private var reflowWatcher: SpanWatcher? = null
+
+    /**
+     * The Markdown. Setting it replaces the text and clears undo. A long
+     * text is read off the main thread, and the view shows it once it's
+     * ready; this returns it meanwhile.
+     */
+    var markdown: String
+        get() = pendingText ?: text?.toString().orEmpty()
+        set(value) = load(value)
+
+    var options: Options
+        get() = model.options
+        set(value) {
+            model.setOptions(value)
+            restyleAll()
+        }
+
+    var theme: QuietmarkTheme = QuietmarkTheme()
+        set(value) {
+            field = value
+            refreshContext()
+        }
+
+    /** Text shown while the editor is empty. */
+    var placeholder: CharSequence?
+        get() = placeholderText
+        set(value) {
+            placeholderText = value
+            updatePlaceholder()
+        }
+
+    /** Where relative image addresses resolve from. */
+    var baseUrl: String? = null
+        set(value) {
+            field = value
+            imageLoader.forgetFailures()
+            restyleCards { it.kind is BlockKind.Image }
+        }
+
+    /**
+     * Whether the person can change the text. A read-only editor still
+     * selects and copies, and taps on links and blocks still report.
+     */
+    var isEditable: Boolean = true
+        set(value) {
+            field = value
+            showSoftInputOnFocus = value
+            isCursorVisible = value
+        }
+
+    private val readOnly = InputFilter { _, _, _, dest, dstart, dend ->
+        // Plain text, so the kept text's spans aren't set a second time.
+        if (!isEditable && !installing && !applying) dest.subSequence(dstart, dend).toString() else null
+    }
+
+    private val watcher = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
+            if (!ready || installing) return
+            changing = true
+        }
+
+        override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+            if (!ready || installing) return
+            val inserted = s.subSequence(start, start + count).toString()
+            remember(model.replace(Utf16Range(start, start + before), inserted))
+            editEnd = start + count
+        }
+
+        override fun afterTextChanged(s: Editable) {
+            if (!ready || installing) return
+            // The span watchers run after this, and a selection that moved
+            // with the change restyles once they're done.
+            main.post(settle)
+            if (applying) return
+            flush(if (isFocused) Utf16Range.caret(editEnd) else null)
+            updatePlaceholder()
+            listener?.onMarkdownChanged(this@QuietmarkEditText)
+        }
+    }
+
+    private val settle = Runnable {
+        changing = false
+        selectionMoved()
+    }
+
+    init {
+        styleContext = makeContext()
+        gravity = Gravity.TOP or Gravity.START
+        includeFontPadding = false
+        background = null
+        val horizontal = styleContext.dp(5f).roundToInt()
+        val vertical = styleContext.dp(8f).roundToInt()
+        setPadding(horizontal, vertical, horizontal, vertical)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        setHorizontallyScrolling(false)
+        filters = filters + readOnly
+        imageLoader.onLoad = ::imageLoaded
+        addTextChangedListener(watcher)
+        applyContext()
+        ready = true
+        val initial = text?.toString().orEmpty()
+        if (initial.isNotEmpty()) load(initial) else install(model, "")
+    }
+
+    // MARK: Text
+
+    private fun load(text: String) {
+        generation += 1
+        val options = model.options
+        if (text.length < backgroundReadThreshold) {
+            pendingText = null
+            install(EditorModel(text, options), text)
+            return
+        }
+        pendingText = text
+        updatePlaceholder()
+        val current = generation
+        reader.execute {
+            val model = EditorModel(text, options)
+            for (index in model.blocks.indices) model.look(index)
+            main.post {
+                if (generation != current) {
+                    model.close()
+                    return@post
+                }
+                pendingText = null
+                install(model, text)
+            }
+        }
+    }
+
+    /** Inserts Markdown at the selection, as typing it would. */
+    fun insertMarkdown(text: String) {
+        val editable = this.text ?: return
+        val start = max(0, min(selectionStart, selectionEnd))
+        val end = max(0, max(selectionStart, selectionEnd))
+        applying = true
+        try {
+            editable.replace(start, end, text)
+            setSelection(min(start + text.length, editable.length))
+        } finally {
+            applying = false
+        }
+        flush(currentSelection)
+        selectionMoved()
+        updatePlaceholder()
+        listener?.onMarkdownChanged(this)
+    }
+
+    private fun install(model: EditorModel, text: String) {
+        if (model !== this.model) {
+            val old = this.model
+            this.model = model
+            old.close()
+        }
+        val caret = min(max(selectionStart, 0), text.length)
+        val selection = if (isFocused) Utf16Range.caret(caret) else null
+        val styled = StyledText(text)
+        styleWhole(styled, text, selection)
+        installing = true
+        try {
+            setText(styled)
+            setSelection(caret)
+        } finally {
+            installing = false
+        }
+        pendingStart = -1
+        styledSelection = selection
+        updatePlaceholder()
+        checkContentHeight()
+    }
+
+    /**
+     * Styles all of [text] into [target], a piece at a time. A piece ends
+     * where no block crosses, so what one line shows of the next never
+     * spans two pieces.
+     */
+    private fun styleWhole(target: Spanned, text: String, selection: Utf16Range?) {
+        val styled = target as StyledText
+        val lines = HashMap<Int, LineMark>()
+        var start = 0
+        while (start < text.length) {
+            var end = Paragraphs.end(text, min(start + CHUNK, text.length) - 1)
+            while (end < text.length) {
+                val crossing = model.blocksTouching(Utf16Range.caret(end))
+                    .map { model.blocks[it].range.utf16 }
+                    .filter { it.start < end && it.end > end }
+                    .maxOfOrNull { it.end } ?: break
+                end = Paragraphs.end(text, crossing - 1)
+            }
+            Styler(
+                styleContext, model, text, Utf16Range(start, end), selection, card = ::cardMark,
+                lineAt = { lines[Paragraphs.start(text, it)] },
+            ).style { span, from, to ->
+                styled.setSpan(span, from, to, StyledText.FLAGS)
+                if (span is LineSpan) lines[from] = span.mark
+            }
+            start = end
+        }
+    }
+
+    /**
+     * Styles the whole text again. It's set anew, which clears undo and
+     * restarts the keyboard, as a change of theme or options does.
+     */
+    fun restyleAll() {
+        if (!ready) return
+        install(model, text?.toString().orEmpty())
+    }
+
+    // MARK: Restyling
+
+    private val currentSelection: Utf16Range?
+        get() {
+            if (!isFocused) return null
+            val start = selectionStart
+            val end = selectionEnd
+            if (start < 0 || end < 0) return null
+            return Utf16Range(min(start, end), max(start, end))
+        }
+
+    private fun remember(ranges: List<Utf16Range>) {
+        val length = text?.length ?: 0
+        for (range in ranges) {
+            val tail = length - min(range.end, length)
+            if (pendingStart < 0) {
+                pendingStart = range.start
+                pendingTail = tail
+            } else {
+                pendingStart = min(pendingStart, range.start)
+                pendingTail = min(pendingTail, tail)
+            }
+        }
+    }
+
+    /** Restyles what changed while restyling waited. */
+    private fun flush(selection: Utf16Range?) {
+        if (pendingStart < 0) return
+        val length = text?.length ?: 0
+        val start = min(pendingStart, length)
+        val range = Utf16Range(start, max(length - pendingTail, start))
+        pendingStart = -1
+        restyle(listOf(range), selection)
+    }
+
+    private fun restyle(ranges: List<Utf16Range>, selection: Utf16Range?, wholeLines: Boolean = false) {
+        val editable = text ?: return
+        for (range in paragraphs(ranges, editable, wholeLines)) {
+            val whole = coverSpans(editable, range)
+            for (span in editable.getSpans(whole.start, whole.end, QuietmarkSpan::class.java)) {
+                if (editable.getSpanStart(span) >= whole.start && editable.getSpanEnd(span) <= whole.end) {
+                    editable.removeSpan(span)
+                }
+            }
+            Styler(
+                styleContext, model, editable, whole, selection, card = ::cardMark, lineAt = ::lineAt,
+            ).style { span, from, to -> editable.setSpan(span, from, to, StyledText.FLAGS) }
+            reflow(editable, whole)
+        }
+        styledSelection = selection
+        invalidate()
+        checkContentHeight()
+    }
+
+    /** A range grown until none of the view's spans crosses its ends. */
+    private fun coverSpans(text: Spanned, range: Utf16Range): Utf16Range {
+        var start = range.start
+        var end = range.end
+        while (true) {
+            var grown = false
+            for (span in text.getSpans(start, start, QuietmarkSpan::class.java)) {
+                val from = text.getSpanStart(span)
+                if (from in 0 until start) {
+                    start = Paragraphs.start(text, from)
+                    grown = true
+                }
+            }
+            for (span in text.getSpans(end, end, QuietmarkSpan::class.java)) {
+                val to = text.getSpanEnd(span)
+                if (to > end) {
+                    end = Paragraphs.end(text, to - 1)
+                    grown = true
+                }
+            }
+            if (!grown) return Utf16Range(start, end)
+        }
+    }
+
+    /** The line styled for the paragraph holding [index]. */
+    private fun lineAt(index: Int): LineMark? {
+        val editable = text ?: return null
+        if (index !in 0 until editable.length) return null
+        return editable.getSpans(index, index + 1, LineSpan::class.java).firstOrNull()?.mark
+    }
+
+    /**
+     * Lays out a styled range again. The view's spans don't ask the layout
+     * to by themselves, so a restyle that sets many spans reflows once.
+     */
+    private fun reflow(editable: Editable, range: Utf16Range) {
+        val layout = layout ?: return
+        val height = layout.height
+        val watcher = reflowWatcher?.takeIf { editable.getSpanStart(it) >= 0 }
+            ?: editable.getSpans(0, editable.length, SpanWatcher::class.java)
+                .firstOrNull { it.javaClass.name == "android.text.DynamicLayout\$ChangeWatcher" }
+                .also { reflowWatcher = it }
+        if (watcher != null) {
+            watcher.onSpanAdded(editable, ReflowMark, range.start, range.end)
+        } else {
+            // A layout this view doesn't know: setting a span it watches
+            // does the same, with a second pass as the span goes.
+            editable.setSpan(ReflowMark, range.start, range.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            editable.removeSpan(ReflowMark)
+        }
+        if (layout.height != height) requestLayout()
+    }
+
+    /**
+     * The ranges grown to whole paragraphs and merged, and with
+     * [neighbours] one paragraph more on each side, whose look can follow
+     * from a line that folds or unfolds.
+     */
+    private fun paragraphs(ranges: List<Utf16Range>, text: CharSequence, neighbours: Boolean): List<Utf16Range> {
+        val length = text.length
+        val grown = ranges.map { range ->
+            var whole = Paragraphs.covering(text, range)
+            if (neighbours) {
+                if (whole.start > 0) whole = whole.covering(Paragraphs.at(text, whole.start - 1))
+                if (whole.end < length) whole = whole.covering(Paragraphs.at(text, whole.end))
+            }
+            whole
+        }.sortedBy { it.start }
+        val merged = ArrayList<Utf16Range>()
+        for (range in grown) {
+            val last = merged.lastOrNull()
+            if (last != null && range.start <= last.end) merged[merged.size - 1] = last.covering(range) else merged.add(range)
+        }
+        return merged.filter { !it.isEmpty }
+    }
+
+    /** Restyles the markers that show or hide as the selection moves. */
+    private fun selectionMoved() {
+        if (!ready || applying || installing || changing) return
+        val selection = currentSelection
+        if (selection == styledSelection) return
+        if (pendingStart >= 0) flush(selection)
+        val flips = model.flips(styledSelection, selection)
+        val spans = flips.filter { !it.wholeLines }.map { it.range }
+        val lines = flips.filter { it.wholeLines }.map { it.range }
+        if (spans.isNotEmpty()) restyle(spans, selection)
+        if (lines.isNotEmpty()) restyle(lines, selection, wholeLines = true)
+        styledSelection = selection
+    }
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        if (!ready || installing) return
+        selectionMoved()
+        if (!applying) listener?.onSelectionChanged(this)
+    }
+
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
+        super.onFocusChanged(focused, direction, previouslyFocusedRect)
+        if (!ready) return
+        selectionMoved()
+        listener?.onEditingChanged(this, focused)
+    }
+
+    // MARK: Appearance
+
+    private fun makeContext(): StyleContext {
+        val metrics = resources.displayMetrics
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        // Sizes in sp, as the system's font scale makes them.
+        val base = theme.baseFontSize
+        val scaled = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, base, metrics) / base
+        return StyleContext(theme, metrics.density, scaled, night).also {
+            it.width = layoutWidth().toFloat()
+        }
+    }
+
+    private fun applyContext() {
+        val context = styleContext
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, context.bodySize)
+        typeface = context.typeface(Face())
+        setTextColor(context.palette.text)
+        setHintTextColor(context.palette.placeholder)
+        highlightColor = StyleContext.withAlpha(context.palette.accent, 0.25f)
+        updatePlaceholder()
+    }
+
+    private fun refreshContext() {
+        if (!ready) return
+        styleContext = makeContext()
+        applyContext()
+        restyleAll()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!ready) return
+        val fresh = makeContext()
+        if (fresh.bodySize != styleContext.bodySize || fresh.night != styleContext.night ||
+            fresh.density != styleContext.density
+        ) {
+            refreshContext()
+        }
+    }
+
+    private fun updatePlaceholder() {
+        if (!ready) return
+        val shown = placeholderText?.takeIf { pendingText.isNullOrEmpty() }
+        if (shown == null) {
+            hint = null
+            return
+        }
+        // The placeholder sits where the first line's text will.
+        val context = styleContext
+        val line = context.lineHeight.roundToInt()
+        val styled = SpannableString(shown)
+        styled.setSpan(
+            LineSpan(LineMark(height = line, above = context.above(context.body, line))), 0, styled.length,
+            Spanned.SPAN_INCLUSIVE_INCLUSIVE,
+        )
+        hint = styled
+    }
+
+    private fun layoutWidth(): Int = max(width - totalPaddingLeft - totalPaddingRight, 0)
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (!ready) return
+        val width = layoutWidth().toFloat()
+        if (width != styleContext.width) {
+            styleContext.width = width
+            restyleWidthBound()
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (ready) checkContentHeight()
+    }
+
+    /** The laid-out text's height with the padding, or -1 before layout. */
+    val contentHeight: Int
+        get() = layout?.let { it.height + totalPaddingTop + totalPaddingBottom } ?: -1
+
+    private fun checkContentHeight() {
+        val height = contentHeight
+        if (height < 0 || height == lastContentHeight) return
+        lastContentHeight = height
+        listener?.onContentHeightChanged(this, height)
+    }
+
+    // MARK: Cards
+
+    private fun cardMark(block: DrawnBlock): CardMark {
+        val kind = block.kind
+        val image = if (kind is BlockKind.Image) resolveImage(kind.url)?.let(imageLoader::image) else null
+        val height = Cards.height(block, styleContext.width, styleContext, image)
+        return CardMark(block, height, image)
+    }
+
+    /**
+     * An image's address as one it may load from: https, or a file the
+     * listener allows. A relative address resolves against [baseUrl].
+     */
+    fun resolveImage(address: String): String? {
+        val trimmed = address.trim()
+        if (trimmed.isEmpty()) return null
+        val parsed = parse(trimmed) ?: return null
+        val url = if (parsed.scheme == null) {
+            val base = baseUrl?.let(::parse) ?: return null
+            try {
+                base.resolve(parsed)
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+        } else {
+            parsed
+        }
+        return when (url.scheme?.lowercase()) {
+            "https" -> url.toString()
+            "file" -> url.toString().takeIf { listener?.allowsFileUrl(this, it) == true }
+            else -> null
+        }
+    }
+
+    private fun parse(address: String): URI? = try {
+        URI(address)
+    } catch (_: Exception) {
+        try {
+            // Spaces and the like, encoded as a browser would.
+            val encoded = buildString {
+                for (char in address) {
+                    if (char.code <= 0x20 || char in "\"<>\\^`{|}" || char.code >= 0x7F) {
+                        append(URLEncoder.encode(char.toString(), "UTF-8").replace("+", "%20"))
+                    } else {
+                        append(char)
+                    }
+                }
+            }
+            URI(encoded)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun imageLoaded(url: String) {
+        restyleCards { block ->
+            val kind = block.kind
+            kind is BlockKind.Image && resolveImage(kind.url) == url
+        }
+    }
+
+    /** Restyles the blocks drawn as cards that [matching] picks. */
+    private fun restyleCards(matching: (DrawnBlock) -> Boolean) {
+        val editable = text ?: return
+        val ranges = editable.getSpans(0, editable.length, LineSpan::class.java)
+            .mapNotNull { it.mark.card?.block }
+            .filter(matching)
+            .map { it.range.utf16 }
+        if (ranges.isNotEmpty()) restyle(ranges, currentSelection, wholeLines = true)
+    }
+
+    /**
+     * Restyles the lines whose look follows from the text's width: cards
+     * are as wide as the text and pictures as tall as that makes them, and
+     * a long formula's pill is cut to the width.
+     */
+    private fun restyleWidthBound() {
+        val editable = text ?: return
+        val ranges = ArrayList<Utf16Range>()
+        for (span in editable.getSpans(0, editable.length, LineSpan::class.java)) {
+            span.mark.card?.let { ranges.add(it.block.range.utf16) }
+        }
+        for (span in editable.getSpans(0, editable.length, GlyphSpan::class.java)) {
+            if (span.glyph is Glyph.Formula) ranges.add(Utf16Range(editable.getSpanStart(span), editable.getSpanEnd(span)))
+        }
+        if (ranges.isNotEmpty()) restyle(ranges, currentSelection, wholeLines = true)
+    }
+
+    // MARK: Keys
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val base = super.onCreateInputConnection(outAttrs) ?: return null
+        // Enter breaks the line rather than acting.
+        outAttrs.imeOptions = outAttrs.imeOptions or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        return KeyConnection(base)
+    }
+
+    /**
+     * Soft keyboards send Enter and Backspace as text or deletions, not
+     * keys; these take the core's edits as hardware keys do.
+     */
+    private inner class KeyConnection(target: InputConnection) : InputConnectionWrapper(target, true) {
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            val key = when (text?.toString()) {
+                "\n" -> Key.ENTER
+                "\t" -> Key.TAB
+                else -> null
+            }
+            if (key != null && key(key)) return true
+            return super.commitText(text, newCursorPosition)
+        }
+
+        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            if (beforeLength == 1 && afterLength == 0 && caretOnly() && key(Key.BACKSPACE)) return true
+            return super.deleteSurroundingText(beforeLength, afterLength)
+        }
+
+        override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+            if (beforeLength == 1 && afterLength == 0 && caretOnly() && key(Key.BACKSPACE)) return true
+            return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
+        }
+    }
+
+    private fun caretOnly(): Boolean = selectionStart == selectionEnd
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (ready && isEditable) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
+                    if (event.hasNoModifiers() && key(Key.ENTER)) return true
+
+                KeyEvent.KEYCODE_DEL -> if (event.hasNoModifiers() && key(Key.BACKSPACE)) return true
+
+                KeyEvent.KEYCODE_TAB -> when {
+                    event.hasNoModifiers() -> {
+                        if (!key(Key.TAB)) insertTab()
+                        return true
+                    }
+                    event.hasModifiers(KeyEvent.META_SHIFT_ON) -> {
+                        key(Key.SHIFT_TAB)
+                        return true
+                    }
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun insertTab() {
+        val editable = text ?: return
+        val start = selectionStart
+        val end = selectionEnd
+        if (start < 0 || end < 0) return
+        editable.replace(min(start, end), max(start, end), "\t")
+    }
+
+    /**
+     * Takes the core's edit for a key, if it has one. Without one the key
+     * does what it does in any text field.
+     */
+    private fun key(key: Key): Boolean {
+        if (!ready || !isEditable || applying) return false
+        val editable = text ?: return false
+        if (BaseInputConnection.getComposingSpanStart(editable) >= 0) return false
+        val selection = currentSelection ?: Utf16Range.caret(max(selectionStart, 0))
+        val edit = model.document.key(selection.toTextRange(), key) ?: return false
+        apply(edit)
+        return true
+    }
+
+    /**
+     * Applies an edit from the core as one step: each change goes into the
+     * text back to front, and the text restyles once at the end.
+     */
+    fun apply(edit: Edit, keepingSelection: Boolean = false) {
+        val editable = text ?: return
+        val before = Utf16Range(max(selectionStart, 0), max(selectionEnd, 0))
+        applying = true
+        beginBatchEdit()
+        try {
+            edit.applyBackToFront { range, insert -> editable.replace(range.start, range.end, insert) }
+            val selection = (if (keepingSelection) before else edit.selectedRange).clamped(editable.length)
+            setSelection(selection.start, selection.end)
+        } finally {
+            endBatchEdit()
+            applying = false
+        }
+        flush(currentSelection)
+        selectionMoved()
+        updatePlaceholder()
+        listener?.onMarkdownChanged(this)
+    }
+
+    override fun onTextContextMenuItem(id: Int): Boolean {
+        if (!isEditable && id in EDITING_ITEMS) return true
+        // Markdown is plain text; styles from elsewhere don't come along.
+        if (id == android.R.id.paste) return super.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+        return super.onTextContextMenuItem(id)
+    }
+
+    // MARK: Taps
+
+    private sealed class Target {
+        class Task(val at: Int) : Target()
+        class Block(val block: DrawnBlock) : Target()
+        class Link(val target: dev.quietmark.ffi.LinkTarget) : Target()
+    }
+
+    private var pressed: Target? = null
+    private var downX = 0f
+    private var downY = 0f
+    private var downTime = 0L
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    private fun target(x: Float, y: Float): Target? {
+        val layout = layout ?: return null
+        val editable = text ?: return null
+        val lx = x - totalPaddingLeft + scrollX
+        val ly = y - totalPaddingTop + scrollY
+        if (ly < 0 || ly > layout.height) return null
+        val line = layout.getLineForVertical(ly.toInt())
+        val start = layout.getLineStart(line)
+        val end = layout.getLineEnd(line)
+        if (start >= end) return null
+        val mark = editable.getSpans(start, start + 1, LineSpan::class.java).firstOrNull()?.mark
+        // A card spans the line whatever its hidden text's width.
+        mark?.card?.let { return Target.Block(it.block) }
+        if (isEditable) {
+            val slack = styleContext.dp(8f)
+            for (span in editable.getSpans(start, end, GlyphSpan::class.java)) {
+                if (span.glyph !is Glyph.TaskBox) continue
+                val spanStart = editable.getSpanStart(span)
+                val left = layout.getPrimaryHorizontal(spanStart) + span.lead
+                if (lx >= left - slack && lx <= left + span.width + slack) {
+                    return Target.Task(editable.getSpanEnd(span) - 1)
+                }
+            }
+        }
+        if (lx > layout.getLineRight(line)) return null
+        val index = layout.getOffsetForHorizontal(line, lx)
+        for (candidate in intArrayOf(index, index - 1)) {
+            if (candidate < start || candidate >= end) continue
+            val link = editable.getSpans(candidate, candidate + 1, LinkSpan::class.java).firstOrNull()
+            if (link != null && link.tappable) return Target.Link(link.target)
+        }
+        return null
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!ready) return super.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pressed = target(event.x, event.y)
+                downX = event.x
+                downY = event.y
+                downTime = SystemClock.uptimeMillis()
+            }
+            MotionEvent.ACTION_MOVE -> if (pressed != null &&
+                (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop)
+            ) {
+                pressed = null
+            }
+            MotionEvent.ACTION_UP -> {
+                val target = pressed
+                pressed = null
+                if (target != null && SystemClock.uptimeMillis() - downTime < ViewConfiguration.getLongPressTimeout()) {
+                    // The tap is the view's, and doesn't also place the
+                    // caret: the text sees it cancelled.
+                    val cancel = MotionEvent.obtain(event)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    super.onTouchEvent(cancel)
+                    cancel.recycle()
+                    press(target)
+                    return true
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> pressed = null
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun press(target: Target) {
+        when (target) {
+            is Target.Task -> model.document.toggleTask(target.at.toUInt())?.let { apply(it, keepingSelection = true) }
+            is Target.Block -> {
+                val edit = listener?.onBlockPressed(this, target.block) ?: true
+                if (!edit || !isEditable) return
+                if (!isFocused) requestFocus()
+                setSelection(min(target.block.caret.toInt(), text?.length ?: 0))
+                showKeyboard()
+            }
+            is Target.Link -> {
+                val url = model.url(target.target) ?: return
+                val listener = listener
+                if (listener != null) listener.onLinkPressed(this, url) else openLink(context, url)
+            }
+        }
+    }
+
+    private fun showKeyboard() {
+        val manager = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+        manager?.showSoftInput(this, 0)
+    }
+
+    // MARK: Drawing
+
+    private val shape = Path()
+    private val box = RectF()
+    private val radii = FloatArray(8)
+
+    override fun onDraw(canvas: Canvas) {
+        val layout = layout
+        val editable = text
+        if (ready && layout != null && editable != null && editable.isNotEmpty()) {
+            canvas.save()
+            canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+            drawDecorations(canvas, layout, editable)
+            canvas.restore()
+        }
+        super.onDraw(canvas)
+    }
+
+    /** Block backgrounds, cards, table grids and code pills, under the text. */
+    private fun drawDecorations(canvas: Canvas, layout: Layout, text: Spanned) {
+        val top = max(scrollY - totalPaddingTop, 0)
+        val bottom = scrollY - totalPaddingTop + height
+        val first = layout.getLineForVertical(top)
+        val last = layout.getLineForVertical(max(bottom, top))
+        val from = layout.getLineStart(first)
+        val to = layout.getLineEnd(last)
+        val context = styleContext
+        val width = context.width
+        val paint = context.fill
+        for (span in text.getSpans(from, to, LineSpan::class.java)) {
+            val mark = span.mark
+            if (!mark.drawsSomething) continue
+            val start = text.getSpanStart(span)
+            val end = text.getSpanEnd(span)
+            if (start < 0 || end <= start) continue
+            val lineTop = layout.getLineTop(layout.getLineForOffset(start)).toFloat()
+            val lineBottom = layout.getLineBottom(layout.getLineForOffset(end - 1)).toFloat()
+            paint.reset()
+            paint.isAntiAlias = true
+            mark.card?.let { card ->
+                val margin = context.dp(Cards.MARGIN)
+                box.set(mark.indent, lineTop + margin, width, lineBottom - margin)
+                if (box.height() > 0) Cards.draw(canvas, card, box, context)
+                return@let
+            }
+            if (mark.card != null) continue
+            mark.callout?.let { kind ->
+                paint.color = StyleContext.withAlpha(context.palette.calloutTint(kind), 0.1f)
+                canvas.drawRect(0f, lineTop, width, lineBottom, paint)
+            }
+            for (depth in 0 until mark.quote) {
+                val tint = if (depth == 0) mark.callout?.let(context.palette::calloutTint) else null
+                paint.color = tint ?: context.palette.quoteBar
+                val x = depth * context.quoteStep + context.dp(2f)
+                canvas.drawRect(x, lineTop, x + context.dp(3f), lineBottom, paint)
+            }
+            if (mark.code) {
+                val radius = context.dp(6f)
+                val topRadius = if (mark.roundTop) radius else 0f
+                val bottomRadius = if (mark.roundBottom) radius else 0f
+                radii.fill(0f)
+                for (i in 0..3) radii[i] = topRadius
+                for (i in 4..7) radii[i] = bottomRadius
+                box.set(mark.indent, lineTop, width, lineBottom)
+                shape.rewind()
+                shape.addRoundRect(box, radii, Path.Direction.CW)
+                paint.color = context.palette.codeBackground
+                canvas.drawPath(shape, paint)
+            }
+            mark.table?.let { row ->
+                val line = context.hairline
+                val left = (mark.indent + row.start).roundToInt() - line / 2
+                val right = (mark.indent + row.end).roundToInt() + line / 2
+                if (row.header) {
+                    paint.color = context.palette.tableHeaderBackground
+                    canvas.drawRect(left, lineTop, right, lineBottom, paint)
+                }
+                paint.color = context.palette.tableGrid
+                if (row.first) canvas.drawRect(left, lineTop, right, lineTop + line, paint)
+                canvas.drawRect(left, lineBottom - line, right, lineBottom, paint)
+            }
+        }
+        drawInline(canvas, layout, text, from, to)
+    }
+
+    private fun drawInline(canvas: Canvas, layout: Layout, text: Spanned, from: Int, to: Int) {
+        val context = styleContext
+        val paint = context.fill
+        val pad = context.dp(3f)
+        val radius = context.dp(4f)
+        for (span in text.getSpans(from, to, InlineSpan::class.java)) {
+            val start = text.getSpanStart(span)
+            val end = text.getSpanEnd(span)
+            if (start < 0 || end <= start) continue
+            val mark = text.getSpans(start, start + 1, LineSpan::class.java).firstOrNull()?.mark ?: continue
+            if (mark.hidesLines) continue
+            val font = text.getSpans(start, start + 1, FontSpan::class.java).firstOrNull()?.font ?: context.mono
+            val height = min(context.lineHeightOf(font) + context.dp(2f), mark.height.toFloat())
+            for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {
+                val lineStart = layout.getLineStart(line)
+                val lineEnd = layout.getLineEnd(line)
+                val a = max(start, lineStart)
+                val b = min(end, lineEnd)
+                if (b <= a) continue
+                val x1 = layout.getPrimaryHorizontal(a)
+                val x2 = if (b < lineEnd) layout.getPrimaryHorizontal(b) else layout.getLineRight(line)
+                if (x2 <= x1) continue
+                val center = layout.getLineBaseline(line) - mark.above + mark.height / 2f
+                box.set(x1 - pad, center - height / 2, x2 + pad, center + height / 2)
+                paint.reset()
+                paint.isAntiAlias = true
+                paint.color = context.palette.inlineCodeBackground
+                canvas.drawRoundRect(box, radius, radius, paint)
+                if (span.key) {
+                    val inset = context.hairline / 2
+                    box.inset(inset, inset)
+                    paint.style = android.graphics.Paint.Style.STROKE
+                    paint.strokeWidth = context.hairline
+                    paint.color = context.palette.cardBorder
+                    canvas.drawRoundRect(box, radius, radius, paint)
+                }
+            }
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        main.removeCallbacks(settle)
+    }
+
+    companion object {
+        /**
+         * Texts this long or longer, in UTF-16 units, are read off the main
+         * thread when set.
+         */
+        @JvmStatic
+        var backgroundReadThreshold = 100_000
+
+        /** How much text one styling pass takes while the whole text is set. */
+        private const val CHUNK = 32_768
+
+        private val EDITING_ITEMS = setOf(
+            android.R.id.cut, android.R.id.paste, android.R.id.pasteAsPlainText, android.R.id.replaceText,
+            android.R.id.undo, android.R.id.redo,
+        )
+
+        private val reader = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "quietmark-reader").apply { isDaemon = true }
+        }
+
+        /** Opens a web or mail address in the app that handles it. */
+        @JvmStatic
+        fun openLink(context: Context, url: String) {
+            val uri = Uri.parse(url)
+            if (uri.scheme?.lowercase() !in setOf("http", "https", "mailto")) return
+            val intent = Intent(Intent.ACTION_VIEW, uri)
+            if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                // Nothing handles it.
+            }
+        }
+    }
+}
