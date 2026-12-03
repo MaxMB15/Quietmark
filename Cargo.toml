@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# A copy of a dependency with a fix of ours, not a crate of this workspace.
+exclude = ["vendor/markdown"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,3 +10,8 @@ edition = "2024"
 license = "MIT"
 repository = "https://github.com/MaxMB15/Quietmark"
 rust-version = "1.90"
+
+# markdown 1.0.0 with one fix in how list items join into lists. See
+# vendor/README.md.
+[patch.crates-io]
+markdown = { path = "vendor/markdown" }

@@ -621,11 +621,11 @@ fn never_panics_on_odd_text() {
     }
 }
 
-/// The parser panics on a list item that ends inside an open fence, raw
-/// HTML or formula when a list of the other kind follows. Such a text reads
-/// as nothing, and no key does anything in it.
+/// A list item that a fence, raw HTML or formula ends, followed by a list
+/// of the other kind. Stock markdown 1.0.0 panics on these, and the copy in
+/// `vendor/markdown` reads the second list as a list of its own.
 #[test]
-fn reads_a_text_the_parser_panics_on_as_nothing() {
+fn reads_a_list_after_an_item_a_fence_ends() {
     let mut math = Options::note();
     math.math = true;
     for text in [
@@ -636,16 +636,13 @@ fn reads_a_text_the_parser_panics_on_as_nothing() {
         "- a\n  ```\n\n\n1. one",
         "- $$\n\n\n1. one",
     ] {
-        assert_eq!(look(text, &math), Look::default(), "{text:?}");
+        assert!(!crate::look::unreadable(text, &math), "{text:?}");
+        assert_ne!(look(text, &math), Look::default(), "{text:?}");
         for at in 0..=text.len() {
             for pressed in [Key::Enter, Key::Tab, Key::ShiftTab, Key::Backspace] {
-                assert_eq!(
-                    key(text, Range::caret(at), pressed),
-                    None,
-                    "{text:?} at {at}"
-                );
+                key(text, Range::caret(at), pressed);
             }
-            assert_eq!(toggle_task(text, at), None, "{text:?} at {at}");
+            toggle_task(text, at);
         }
     }
 }

@@ -172,7 +172,8 @@ fn assert_reads_whole(document: &Document, context: &str) {
     let text = document.text();
     let options = document.options();
     // A text the parser can't read whole reads as nothing, while its blocks
-    // still read one by one, as `a_text_the_parser_cant_read` pins.
+    // still read one by one. The parser in vendor/markdown reads every text
+    // the tests make, so this only matters against the stock crate.
     if crate::look::unreadable(text, options) {
         return;
     }
@@ -342,19 +343,17 @@ fn a_block_after_a_list_reads_as_it_does_in_the_whole_text() {
 }
 
 #[test]
-fn a_text_the_parser_cant_read() {
-    // The parser panics on a list item that ends inside an open fence
-    // followed by a list item of the other kind. The whole text then reads
-    // as nothing, while a document reads the other blocks as they are.
+fn a_list_after_an_item_a_fence_ends() {
+    // Stock markdown 1.0.0 panics on this text; the copy in vendor/markdown
+    // reads it, block by block as well as whole.
     let text = "# Title\n\n- ```\n1. one";
     let options = Options::note();
-    assert!(crate::look::unreadable(text, &options));
-    assert_eq!(crate::look(text, &options), Look::default());
+    assert!(!crate::look::unreadable(text, &options));
     let mut document = Document::new(text, options.clone());
     assert_eq!(document.blocks().len(), 2);
     assert_eq!(document.blocks()[0].look, crate::look("# Title", &options));
-    assert_eq!(document.blocks()[1].look, Look::default());
-    assert_eq!(document.key(Range::caret(text.len()), Key::Enter), None);
+    assert_ne!(document.blocks()[1].look, Look::default());
+    assert_reads_whole(&document, "");
     document.replace(Range::new(10, 11), "*");
     assert_reads_whole(&document, "");
 }

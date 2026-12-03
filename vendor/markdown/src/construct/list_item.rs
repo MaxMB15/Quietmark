@@ -383,7 +383,26 @@ pub fn resolve(tokenizer: &mut Tokenizer) -> Option<Subresult> {
 
         if event.name == Name::ListItem {
             if event.kind == Kind::Enter {
-                let end = skip::opt(&tokenizer.events, index, &[Name::ListItem]) - 1;
+                // The exit of this item alone. `skip::opt` would also skip
+                // an item that follows with no event between, as happens
+                // when a fenced code block ends the item and takes its line
+                // ending; the two items then nest.
+                let mut end = index;
+                let mut depth = 0;
+                loop {
+                    let event = &tokenizer.events[end];
+                    if event.name == Name::ListItem {
+                        if event.kind == Kind::Enter {
+                            depth += 1;
+                        } else {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                    }
+                    end += 1;
+                }
                 let marker = skip::to(&tokenizer.events, index, &[Name::ListItemMarker]);
                 // Guaranteed to be a valid ASCII byte.
                 let marker = tokenizer.parse_state.bytes[tokenizer.events[marker].point.index];
