@@ -9,29 +9,260 @@ edit it. Every list, task and table is made and removed by typing, and an
 edit changes only the characters you typed: filling in a table cell never
 pads the rest of the table.
 
+One Rust core decides all of this, and editors on the web, iOS, Android
+and React Native draw what it says.
+
+## What it does
+
+While the selection is off them:
+
+- `**`, `*`, `~~`, `` ` `` and a link's brackets and address hide, and the
+  text inside draws bold, italic, struck, as code or as a link. An
+  escape's backslash hides. A heading's `#` hides, and a heading's
+  underline folds away.
+- A list's `-`, `*` or `+` draws as a bullet. An ordered list's numbers
+  always show.
+- `[ ]` and `[x]` draw as boxes you can tick, and a ticked task's words
+  dim.
+- A quote draws with a bar beside it, and `> [!NOTE]` and the other
+  callouts in their own colour.
+- A table draws as a grid. The row with the caret shows its pipes.
+- A fence's own lines fold away. On the web, the app can colour the code.
+- A footnote call draws as its number, counted in the order the calls
+  come.
+- `$x$` in a sentence and `$$` blocks draw as formulas, and a picture on a
+  line of its own draws.
+- `<kbd>`, `<mark>` and other paired HTML tags style what they hold, `<br>`
+  breaks the line, an HTML block such as `<details>` draws whole, and a
+  comment dims.
+- Mermaid fences, and any fences or `:::` containers the app registers,
+  draw whole. A view shows their source until the app draws them its own
+  way.
+
+Keys:
+
+- Enter continues a list, a task or a quote, keeping the bullet, the next
+  number and the indent. On an empty item it ends the list, or moves the
+  item out a level.
+- Tab nests an item under the one above, and Shift-Tab moves it out,
+  taking its own items along.
+- Backspace at the start of an item's text takes its box, then its bullet
+  or number, then a quote's `>`.
+
+A message box can turn the folding, bullets, boxes, pictures and HTML
+off, so every line stays where it is and only markers hide.
+
+## Packages
+
+| Package | What it is | Where it comes from |
+| --- | --- | --- |
+| [`quietmark`](packages/quietmark) | The core compiled to WebAssembly, with TypeScript types. | npm |
+| [`quietmark-prosemirror`](packages/quietmark-prosemirror) | An editor plugin for ProseMirror, and an extension for TipTap. | npm |
+| [`expo-quietmark`](packages/expo-quietmark) | A native editor for React Native, in an Expo app with a development build. | npm |
+| [`Quietmark` for iOS](apple) | `QuietmarkTextView`, a UIKit view, as a Swift package. | a checkout |
+| [Quietmark for Android](android) | `QuietmarkEditText`, an `EditText`, as a Gradle library. | a checkout |
+| [`quietmark` crate](crates/quietmark) | The Rust core. | a checkout |
+
+The Swift package and the Android library build the core from the
+checkout, then point at what they built. The crate isn't on crates.io:
+this repository builds it with three fixes to its Markdown parser, in
+`vendor/markdown`, and a copy from crates.io would build with the parser
+as published. See [vendor/README.md](vendor/README.md).
+
+## Quick start
+
+### ProseMirror
+
+```sh
+npm install quietmark-prosemirror prosemirror-model prosemirror-state prosemirror-transform prosemirror-view
+```
+
+```ts
+import { init } from "quietmark";
+import wasmUrl from "quietmark/quietmark_bg.wasm?url";
+import { docOf, quietmark, schema } from "quietmark-prosemirror";
+import "quietmark-prosemirror/style.css";
+import { EditorState } from "prosemirror-state";
+import { EditorView } from "prosemirror-view";
+
+await init(wasmUrl);
+
+const view = new EditorView(document.querySelector("#editor"), {
+  state: EditorState.create({ schema, doc: docOf("- [ ] milk\n"), plugins: [quietmark()] }),
+});
+```
+
+### TipTap
+
+```sh
+npm install quietmark-prosemirror @tiptap/core @tiptap/pm
+```
+
+```ts
+import { Editor } from "@tiptap/core";
+import { init } from "quietmark";
+import wasmUrl from "quietmark/quietmark_bg.wasm?url";
+import { markdownContent, Quietmark, QuietmarkKit } from "quietmark-prosemirror/tiptap";
+import "quietmark-prosemirror/style.css";
+
+await init(wasmUrl);
+
+const editor = new Editor({
+  element: document.querySelector("#editor"),
+  extensions: [...QuietmarkKit, Quietmark],
+  content: markdownContent("- [ ] milk\n"),
+});
+```
+
+Both samples load the core with Vite's `?url` import. The
+[`quietmark-prosemirror` README](packages/quietmark-prosemirror/README.md)
+covers undo, options, links, drawing blocks, read-only editors and
+styling, and the [`quietmark` README](packages/quietmark/README.md) the
+core's API.
+
+### Expo
+
+```sh
+npx expo install expo-quietmark
+npx expo run:ios        # or: npx expo run:android
+```
+
+```tsx
+import { QuietmarkEditor } from "expo-quietmark";
+
+export function Note({ initial, onChange }: { initial: string; onChange: (text: string) => void }) {
+  return <QuietmarkEditor style={{ flex: 1 }} defaultValue={initial} onChangeText={onChange} />;
+}
+```
+
+Expo Go can't load native code, so the app needs a development build. See
+the [`expo-quietmark` README](packages/expo-quietmark/README.md).
+
+### iOS and Android
+
+See [apple/README.md](apple/README.md) and
+[android/README.md](android/README.md).
+
 ## How it's built
 
 The rules live in one Rust core, so every platform behaves the same:
 
 - `crates/quietmark` reads the text with
-  [markdown-rs](https://github.com/wooorm/markdown-rs) and says how it looks:
-  which spans are styled, which markers hide while the selection is off
-  them, and what draws in their place. It also says what Enter, Tab and
-  Backspace do in lists, tasks and quotes. It counts in UTF-8 bytes, and
-  `Utf16Map` converts for views that count in UTF-16.
-- `corpus/` holds the behaviour as plain Markdown cases, which every
-  binding runs. See [corpus/README.md](corpus/README.md).
+  [markdown-rs](https://github.com/wooorm/markdown-rs) and says how it
+  looks: which spans are styled, which markers hide while the selection is
+  off them, and what draws in their place. It also says what Enter, Tab and
+  Backspace do in lists, tasks and quotes. Its `Document` reads the text
+  block by block, so a keystroke reads again only the blocks it touched.
+  It counts in UTF-8 bytes, and `Utf16Map` converts for views that count
+  in UTF-16.
+- `crates/quietmark-wasm` binds the core for the web with wasm-bindgen.
+  `packages/quietmark` ships what it builds, with TypeScript types.
+- `crates/quietmark-ffi` binds the core for Swift and Kotlin with UniFFI.
+  `apple/` and `android/` build it into a framework and into libraries
+  for each Android ABI.
+- Both bindings count offsets in UTF-16, as web pages, UIKit and Android
+  do, so no view converts.
+- The views draw the core's look: `packages/quietmark-prosemirror` with
+  ProseMirror decorations, `apple/` in a `UITextView`, and `android/` in
+  an `EditText`. `packages/expo-quietmark` wraps the iOS and Android views
+  for React Native.
+- `corpus/` holds the behaviour as plain Markdown cases: a text with a
+  caret, keys to press, and what the text and the view should be after.
+  The Rust tests, both web packages and the Android tests run every case.
+  See [corpus/README.md](corpus/README.md).
+- `vendor/markdown` is the Markdown parser with three fixes. See
+  [vendor/README.md](vendor/README.md).
 
-Views for the web, iOS and Android, built on the core, are on the way.
+## Building and testing
 
-## Building
+### Rust
 
 ```sh
-cargo test
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
 ```
 
 Set `QUIETMARK_CASE` to part of a case's name to run only the corpus cases
-that match it.
+that match it. The Android tests read it too.
+
+### Web
+
+The web packages need Node 20 or later, pnpm, the `wasm32-unknown-unknown`
+Rust target, and wasm-bindgen's command-line tool at the version the crate
+pins:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+```
+
+Then, from the repository root:
+
+```sh
+pnpm install
+pnpm build        # the WebAssembly core, then both packages
+pnpm test
+pnpm typecheck
+```
+
+`pnpm build:wasm` builds only the WebAssembly core. The example page in
+`examples/web` runs on what `pnpm build` made:
+
+```sh
+pnpm --filter quietmark-example-web dev
+```
+
+### iOS
+
+On a Mac with Xcode, after the Rust setup in
+[apple/README.md](apple/README.md#building-the-core):
+
+```sh
+apple/build.sh --debug
+cd apple
+swift test
+xcodebuild build -scheme Quietmark -destination 'generic/platform=iOS Simulator' -quiet
+```
+
+`swift test` runs on macOS, which leaves out the UIKit view, so the
+`xcodebuild` line builds the view for iOS.
+
+### Android
+
+With JDK 21, the Android SDK with an NDK, and the Rust setup in
+[android/README.md](android/README.md#building-the-core):
+
+```sh
+android/build.sh --debug
+cd android
+./gradlew testDebugUnitTest assembleRelease
+```
+
+### Expo
+
+With the Rust setup for iOS and Android above, `pnpm vendor` builds the
+cores it doesn't find and copies them into the package. Then run the
+example app:
+
+```sh
+cd packages/expo-quietmark/example
+pnpm install
+pnpm vendor
+pnpm ios          # or: pnpm android
+pnpm typecheck
+```
+
+## Changing the behaviour
+
+New behaviour starts as a corpus case. Write the case in `corpus/`, watch
+it fail in `cargo test`, then change the core until it passes. The web
+packages and the Android tests then run the same case against what they
+draw. The [corpus README](corpus/README.md) says how a case is written.
+
+## Releasing
+
+See [RELEASING.md](RELEASING.md).
 
 ## License
 
