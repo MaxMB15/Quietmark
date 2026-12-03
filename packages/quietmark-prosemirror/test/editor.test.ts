@@ -7,8 +7,10 @@
 
 import { afterEach, describe, expect, test } from "vitest";
 import { undo } from "prosemirror-history";
-import { DOMParser as ProseParser, DOMSerializer } from "prosemirror-model";
-import { quietmarkKey, setMarkdown } from "../src/index.js";
+import { DOMParser as ProseParser, DOMSerializer, type Node as ProseNode, Schema } from "prosemirror-model";
+import { EditorState } from "prosemirror-state";
+import { EditorView } from "prosemirror-view";
+import { quietmark, quietmarkKey, setMarkdown } from "../src/index.js";
 import { docOf, offsetAt, posAt, schema, textOf } from "../src/schema.js";
 import {
   checkEditor,
@@ -277,6 +279,38 @@ describe("the text stays the text", () => {
     view.someProp("handlePaste", (paste) => paste(view, event, view.state.doc.slice(0, 0)));
     checkEditor(editor!, "pasted");
     expect(textAndSelection(view)).toEqual({ text: "**a**\n- bx\ny", selection: { from: 12, to: 12 } });
+  });
+
+  test("an inline node with no text reads as one character", () => {
+    const nodes = schema.spec.nodes
+      .update("paragraph", { ...schema.spec.nodes.get("paragraph"), content: "inline*" })
+      .update("text", { group: "inline" })
+      .addToEnd("chip", {
+        inline: true,
+        group: "inline",
+        atom: true,
+        leafText: () => "@chip",
+        toDOM: () => ["span", { class: "chip" }, "\uFFFC"],
+      });
+    const chips = new Schema({ nodes, marks: {} });
+    const line = (...content: ProseNode[]) => chips.node("paragraph", null, content);
+    const doc = chips.node("doc", null, [
+      line(chips.text("**a** "), chips.node("chip"), chips.text(" b")),
+      line(chips.text("- c")),
+    ]);
+    const state = EditorState.create({ doc, plugins: [quietmark({})] });
+    const place = document.createElement("div");
+    document.body.append(place);
+    const view = new EditorView(place, { state });
+    view.dispatch(view.state.tr.setMeta(quietmarkKey, { focused: true }));
+    editor = { view, options: {}, destroy: () => (view.destroy(), place.remove()) };
+    expect(textOf(view.state.doc)).toBe("**a** \uFFFC b\n- c");
+    checkEditor(editor, "opened");
+    view.dispatch(view.state.tr.insertText("x", posAt(view.state.doc, 8)));
+    checkEditor(editor, "typed after it");
+    view.dispatch(view.state.tr.delete(posAt(view.state.doc, 5), posAt(view.state.doc, 7)));
+    checkEditor(editor, "deleted it");
+    expect(textOf(view.state.doc)).toBe("**a** xb\n- c");
   });
 
   test("HTML read into the schema keeps one line per paragraph", () => {

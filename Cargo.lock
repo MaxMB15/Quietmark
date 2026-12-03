@@ -372,14 +372,14 @@ dependencies = [
 
 [[package]]
 name = "quietmark"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "markdown",
 ]
 
 [[package]]
 name = "quietmark-ffi"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "quietmark",
  "uniffi",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "quietmark-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "quietmark",
  "serde",

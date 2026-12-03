@@ -356,6 +356,7 @@ class CorpusTest {
                 word == "math" && on != null -> options.copy(math = on)
                 word == "images" && on != null -> options.copy(images = on)
                 word == "html" && on != null -> options.copy(html = on)
+                word == "max_block" && rest.toULongOrNull() != null -> options.copy(maxBlock = rest.toULong())
                 else -> error("an option it doesn't know: $line")
             }
         }

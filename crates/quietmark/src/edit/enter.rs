@@ -4,7 +4,7 @@
 //! Enter: the next list item or quoted line, or the end of the list or
 //! quote on an empty one.
 
-use super::doc::{Container, Doc, Kind};
+use super::doc::{Container, Doc, Kind, Line};
 use super::indent;
 use super::prefix::{self, Marker, Part, PartKind, skip_space};
 use crate::{Change, Edit, Range};
@@ -71,7 +71,8 @@ fn at(doc: &Doc, at: usize, close: bool) -> Option<Edit> {
                 // An item with words in it, or with lines below it, goes on.
                 let empty = blank(marker.text()) && container.end <= line.next;
                 if empty && close {
-                    return Some(end_item(doc, &chain[..depth], marker, line.end, at));
+                    let holders = &read.parts[..depth - 1];
+                    return Some(end_item(doc, &chain[..depth], holders, marker, at));
                 }
                 let prefix = build(text, &read.parts[..depth], Some(depth - 1));
                 return Some(insert(at, ending, prefix));
@@ -107,8 +108,9 @@ fn at(doc: &Doc, at: usize, close: bool) -> Option<Edit> {
 }
 
 /// An empty item ends its list. Nested, it moves out a level instead, so
-/// Enter on an empty item climbs one level at a time.
-fn end_item(doc: &Doc, chain: &[Container], marker: &Marker, end: usize, at: usize) -> Edit {
+/// Enter on an empty item climbs one level at a time. `holders` are the
+/// line's parts for the containers around the list.
+fn end_item(doc: &Doc, chain: &[Container], holders: &[Part], marker: &Marker, at: usize) -> Edit {
     let nested = chain.len() >= 2 && chain[chain.len() - 2].is_item();
     if nested {
         let changes = indent::moves(doc, chain, true);
@@ -119,13 +121,37 @@ fn end_item(doc: &Doc, chain: &[Container], marker: &Marker, end: usize, at: usi
             };
         }
     }
+    let index = doc.line_at(at);
+    let line = doc.lines[index];
+    // What's typed next would read as part of the last item, so a blank
+    // line goes between, unless one is there already. It keeps the
+    // holders' prefix, without its trailing spaces.
+    if index > 0 && !blank(doc, doc.lines[index - 1], &chain[..chain.len() - 1]) {
+        let written = &doc.text[line.start..holders.last().map_or(line.start, |part| part.to)];
+        let from = line.start + written.trim_end().len();
+        let insert = format!("{}{}", doc.ending(index), build(doc.text, holders, None));
+        return Edit {
+            selection: Range::caret(from + insert.len()),
+            changes: vec![Change {
+                range: Range::new(from, line.end),
+                insert,
+            }],
+        };
+    }
     Edit {
         changes: vec![Change {
-            range: Range::new(marker.start, end),
+            range: Range::new(marker.start, line.end),
             insert: String::new(),
         }],
         selection: Range::caret(marker.start),
     }
+}
+
+/// Whether `line` has nothing in it past the prefixes of `chain`.
+fn blank(doc: &Doc, line: Line, chain: &[Container]) -> bool {
+    let read = prefix::read(doc.text, line, chain);
+    read.parts.len() == chain.len()
+        && skip_space(doc.text.as_bytes(), read.end, line.end) == line.end
 }
 
 /// The prefix of the first line of the last container in `chain`, made into

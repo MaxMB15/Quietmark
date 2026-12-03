@@ -149,12 +149,12 @@ fn text_of(rng: &mut Rng, most: usize) -> String {
     let mut text = String::new();
     for index in 0..1 + rng.below(most) {
         if index > 0 {
-            text.push_str(rng.pick(SEPARATORS));
+            text.push_str(rng.pick::<&str>(SEPARATORS));
         }
-        text.push_str(rng.pick(SNIPPETS));
+        text.push_str(rng.pick::<&str>(SNIPPETS));
     }
     if rng.chance(20) {
-        text.push_str(rng.pick(SEPARATORS));
+        text.push_str(rng.pick::<&str>(SEPARATORS));
     }
     text
 }

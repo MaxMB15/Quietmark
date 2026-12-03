@@ -75,5 +75,6 @@ A view shows no styles, so `**bold**` with the caret off it shows as
 
 One per line. A line can name a preset, `note` or `message`, turn a switch
 `on` or `off` (`fold_lines`, `bullets`, `tasks`, `math`, `images`, `html`),
-register a block the app draws (`fence mermaid`, `directive cloze`), or
-drop every registered block with `no-blocks`.
+register a block the app draws (`fence mermaid`, `directive cloze`), drop
+every registered block with `no-blocks`, or set the longest block that
+reads as Markdown (`max_block 30`).

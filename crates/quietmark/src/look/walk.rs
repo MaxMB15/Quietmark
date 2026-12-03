@@ -128,10 +128,8 @@ impl Builder<'_> {
                 return self.code_block(range, top, Code::Math { value: &math.value });
             }
             Node::InlineMath(math) => return self.formula(range, &math.value),
-            Node::Paragraph(paragraph) => {
-                if self.options.images && top {
-                    self.picture(paragraph, range);
-                }
+            Node::Paragraph(paragraph) if self.options.images && top => {
+                self.picture(paragraph, range);
             }
             Node::Table(table) => self.table(table, range, top),
             // A rule draws as a line while the selection is off it.
