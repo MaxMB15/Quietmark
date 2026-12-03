@@ -16,6 +16,9 @@ mod lines;
 mod table;
 mod walk;
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use markdown::mdast::Node;
