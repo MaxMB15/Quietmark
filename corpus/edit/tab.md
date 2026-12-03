@@ -182,3 +182,36 @@ Tab
 - x	‸
 ```
 ````
+
+## Tab nests an item in a quote
+
+```text
+> - milk
+> - eg‸gs
+```
+
+```keys
+Tab
+```
+
+```expect
+> - milk
+>   - eg‸gs
+```
+
+## Shift-Tab puts back an item Tab nested
+
+```text
+- milk
+- eg‸gs
+```
+
+```keys
+Tab
+Shift-Tab
+```
+
+```expect
+- milk
+- eg‸gs
+```

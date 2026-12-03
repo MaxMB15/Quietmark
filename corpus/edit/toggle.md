@@ -118,3 +118,19 @@ Toggle
 - [ ] x‸
 ```
 ````
+
+## Toggle ticks a nested task
+
+```text
+- [ ] milk
+  - [ ] oat‸
+```
+
+```keys
+Toggle
+```
+
+```expect
+- [ ] milk
+  - [x] oat‸
+```

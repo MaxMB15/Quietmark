@@ -332,3 +332,57 @@ Enter
 word
 ‸
 ```
+
+## Enter on an empty line of a nested quote leaves the inner quote
+
+```text
+> > deep
+> > ‸
+```
+
+```keys
+Enter
+```
+
+```expect
+> > deep
+> ‸
+```
+
+## Enter keeps numbering a list Tab nested
+
+```text
+1. one
+2. two‸
+```
+
+```keys
+Tab
+Enter
+type three
+```
+
+```expect
+1. one
+   2. two
+   3. three‸
+```
+
+## Enter on empty items climbs out one level at a time
+
+```text
+- milk
+  - oat‸
+```
+
+```keys
+Enter
+Enter
+Enter
+```
+
+```expect
+- milk
+  - oat
+‸
+```

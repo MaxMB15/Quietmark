@@ -180,3 +180,18 @@ Backspace
 -‸x
 ```
 ````
+
+## Backspace in a quoted item takes the bullet, then the mark
+
+```text
+> - ‸milk
+```
+
+```keys
+Backspace
+Backspace
+```
+
+```expect
+‸milk
+```
