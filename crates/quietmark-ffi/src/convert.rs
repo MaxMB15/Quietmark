@@ -327,6 +327,7 @@ pub fn options_from(options: &Options) -> quietmark::Options {
                 BlockRule::Directive { name } => quietmark::BlockRule::directive(name),
             })
             .collect(),
+        max_block: usize::try_from(options.max_block).unwrap_or(usize::MAX),
     }
 }
 
@@ -348,5 +349,6 @@ pub fn options_to(options: &quietmark::Options) -> Options {
                 }
             })
             .collect(),
+        max_block: u64::try_from(options.max_block).unwrap_or(u64::MAX),
     }
 }

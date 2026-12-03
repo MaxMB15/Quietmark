@@ -238,6 +238,7 @@ is dropped.
 | `images` | A picture on a line of its own draws. |
 | `html` | A paired tag such as `<kbd>` styles what it holds, `<br>` breaks the line, a block such as `<details>` draws whole, and a comment dims. |
 | `blocks` | Fences and `:::` containers that match a rule draw whole. `{ fence: "mermaid" }` matches a fence whose info string starts with those words, and `{ directive: "cloze" }` matches a `:::cloze` container. |
+| `maxBlock` | Nothing past it: a block longer than this many characters stays plain, all but a fence it starts with, which reads from its lines. A block reads again on every change in it, so this keeps typing quick in a very long one. Both presets set 50,000. |
 
 `noteOptions()` turns everything on. `messageOptions()` is for a message
 box, where every line stays where it is and markers only hide: folding,

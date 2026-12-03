@@ -553,6 +553,7 @@ pub struct OptionsJs {
     pub images: bool,
     pub html: bool,
     pub blocks: Vec<BlockRuleJs>,
+    pub max_block: usize,
 }
 
 /// A registered block, written `{ fence: "mermaid" }` or
@@ -587,6 +588,7 @@ impl From<&Options> for OptionsJs {
                     BlockRule::Directive { name } => BlockRuleJs::Directive(name.clone()),
                 })
                 .collect(),
+            max_block: options.max_block,
         }
     }
 }
@@ -608,6 +610,7 @@ impl From<&OptionsJs> for Options {
                     BlockRuleJs::Directive(name) => BlockRule::directive(name),
                 })
                 .collect(),
+            max_block: options.max_block,
         }
     }
 }

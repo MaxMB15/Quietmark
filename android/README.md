@@ -164,6 +164,7 @@ editor.options = options
 | `images` | A picture on a line of its own draws. |
 | `html` | `<kbd>` and other paired tags style what they hold, `<br>` breaks the line, a block such as `<details>` draws as a card, and a comment dims. |
 | `blocks` | Fences and `:::` containers that match a rule draw as cards. |
+| `maxBlock` | Nothing past it: a block longer than this many characters stays plain, all but a fence it starts with, which reads from its lines. A block reads again on every change in it, so this keeps typing quick in a very long one. Both presets set 50,000. |
 
 ### A message box
 
