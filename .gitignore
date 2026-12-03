@@ -2,6 +2,8 @@
 target/
 node_modules/
 dist/
+# Tarballs from scripts/publish.sh
+packs/
 
 # Apple builds: frameworks, bindings and SwiftPM state are made by
 # apple/build.sh and the Expo module's vendor script.
