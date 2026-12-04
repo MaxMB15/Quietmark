@@ -358,6 +358,15 @@ pub fn bytes(map: &Utf16Map, units: usize, range: TextRange) -> Option<quietmark
     (from <= to && to <= units).then(|| quietmark::Range::new(map.to_byte(from), map.to_byte(to)))
 }
 
+/// A range of the whole text in bytes as UTF-16. It reads nothing of the
+/// text, so it costs the same in a long text as in a short one.
+pub fn units(map: &Utf16Map, range: quietmark::Range) -> TextRange {
+    TextRange {
+        from: unit(map.to_utf16(range.from)),
+        to: unit(map.to_utf16(range.to)),
+    }
+}
+
 /// Marks in UTF-16 as the core counts them, in bytes, leaving out one off
 /// the text.
 pub fn marks_to_bytes(map: &Utf16Map, units: usize, marks: &[Mark]) -> Vec<quietmark::Mark> {

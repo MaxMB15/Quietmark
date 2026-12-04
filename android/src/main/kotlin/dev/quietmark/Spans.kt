@@ -80,6 +80,12 @@ internal class LinkSpan(val target: LinkTarget, val tappable: Boolean) : Quietma
 internal class InlineSpan(val key: Boolean) : QuietmarkSpan
 
 /**
+ * One mark's text, which the view fills behind in [style]'s background.
+ * Each mark has its own, so two side by side draw apart.
+ */
+internal class MarkSpan(val style: MarkStyle) : QuietmarkSpan
+
+/**
  * Syntax that takes no space. The caret steps over it whole; it shows as
  * soon as the caret reaches the text it belongs to.
  */

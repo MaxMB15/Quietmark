@@ -71,6 +71,7 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
             return
         }
         if let line { drawBackground(line, at: point) }
+        drawMarks(paragraph, at: point)
         drawInline(paragraph, at: point)
         super.draw(at: point, in: context)
         drawGlyphs(paragraph, at: point)
@@ -120,6 +121,33 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
             context.resolve(theme.tableGrid).setFill()
             if row.first { UIRectFill(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: 1)) }
             UIRectFill(CGRect(x: frame.minX, y: frame.maxY - 1, width: frame.width, height: 1))
+        }
+    }
+
+    // MARK: Marks
+
+    /// Each mark's background, a rounded rectangle a little wider than its
+    /// text on each line it lies on.
+    private func drawMarks(_ paragraph: NSAttributedString, at point: CGPoint) {
+        for line in textLineFragments {
+            let range = line.characterRange
+            guard range.length > 0 else { continue }
+            paragraph.enumerateAttribute(.quietmarkMark, in: range) { value, run, _ in
+                guard let look = value as? MarkLook else { return }
+                let start = line.locationForCharacter(at: run.location).x
+                let end = run.end < range.end
+                    ? line.locationForCharacter(at: run.end).x : line.typographicBounds.width
+                guard end > start else { return }
+                let bounds = line.typographicBounds
+                let font = (paragraph.attribute(.font, at: run.location, effectiveRange: nil) as? UIFont)
+                    ?? look.context.body
+                let height = min(font.lineHeight + 2, bounds.height)
+                let rect = CGRect(
+                    x: point.x + bounds.minX + start - 2, y: point.y + bounds.midY - height / 2,
+                    width: end - start + 4, height: height)
+                look.context.resolve(look.background).setFill()
+                UIBezierPath(roundedRect: rect, cornerRadius: look.cornerRadius).fill()
+            }
         }
     }
 

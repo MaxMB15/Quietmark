@@ -21,6 +21,22 @@ extension NSAttributedString.Key {
     static let quietmarkInline = NSAttributedString.Key("quietmark.inline")
     /// A link's text.
     static let quietmarkLink = NSAttributedString.Key("quietmark.link")
+    /// A mark's text, drawn on its kind's background.
+    static let quietmarkMark = NSAttributedString.Key("quietmark.mark")
+}
+
+/// The background one mark draws on. Each mark has its own, so marks side
+/// by side draw apart.
+final class MarkLook: NSObject {
+    let background: UIColor
+    let cornerRadius: CGFloat
+    let context: StyleContext
+
+    init(background: UIColor, cornerRadius: CGFloat, context: StyleContext) {
+        self.background = background
+        self.cornerRadius = cornerRadius
+        self.context = context
+    }
 }
 
 final class GlyphMark: NSObject {

@@ -27,6 +27,7 @@ pub use types::{
 
 use convert::{
     Units, bytes, edit_to_bytes, edit_to_units, marks_to_bytes, options_from, options_to, unit,
+    units,
 };
 
 uniffi::setup_scaffolding!();
@@ -271,14 +272,13 @@ impl Document {
     /// The marks, in text order.
     pub fn marks(&self) -> Vec<Mark> {
         let state = self.lock();
-        let units = Units::new(&state.map, state.document.text(), 0);
         state
             .document
             .marks()
             .iter()
             .map(|mark| Mark {
                 id: mark.id.clone(),
-                range: units.range(mark.range),
+                range: units(&state.map, mark.range),
                 kind: mark.kind.clone(),
             })
             .collect()
@@ -301,7 +301,7 @@ impl Document {
         let Some(range) = bytes(&state.map, state.units, selection) else {
             return selection;
         };
-        Units::new(&state.map, state.document.text(), 0).range(state.document.snap(range))
+        units(&state.map, state.document.snap(range))
     }
 
     /// The range an edit of `range` replaces, widened over each mark whose
@@ -311,7 +311,7 @@ impl Document {
         let Some(bytes) = bytes(&state.map, state.units, range) else {
             return range;
         };
-        Units::new(&state.map, state.document.text(), 0).range(state.document.widen(bytes))
+        units(&state.map, state.document.widen(bytes))
     }
 
     /// Replaces `selection` with `text` as a mark of `id` and `kind`, as a

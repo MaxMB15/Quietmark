@@ -3,6 +3,7 @@
 
 import Foundation
 import QuietmarkCore
+import QuietmarkCorpus
 import XCTest
 
 /// Runs every case in the corpus, the files under `corpus/` at the top of
@@ -13,29 +14,10 @@ import XCTest
 ///
 /// The bindings have no whole-text functions, so where the Rust test checks
 /// a document against them, this one checks it against a document read
-/// fresh from the same text. A case whose prose has a `Pending:` line
-/// naming `apple` is skipped, as is one with an `Only: views` line, which
-/// needs what only a view keeps. The model holds no marks yet, so every
-/// case with marks is skipped too.
+/// fresh from the same text and marks. A case whose prose has a `Pending:`
+/// line naming `apple` is skipped, as is one with an `Only: views` line,
+/// which needs what only a view keeps; the view's tests run those.
 final class CorpusTests: XCTestCase {
-    private struct Failure: Error {
-        let line: Int
-        let message: String
-    }
-
-    private struct Step {
-        let kind: String
-        let body: String
-        let line: Int
-    }
-
-    private struct Case {
-        let name: String
-        var steps: [Step] = []
-        var pending = false
-        var viewsOnly = false
-    }
-
     /// The text, its selection, and a model whose document follows both.
     private final class State {
         let text: NSMutableString
@@ -50,47 +32,16 @@ final class CorpusTests: XCTestCase {
 
         var string: String { text as String }
         var document: Document { model.document }
+
+        /// A document read fresh from the text and the marks.
+        func fresh(_ options: Options) -> Document {
+            Document.withMarks(text: string, options: options, marks: model.marks)
+        }
     }
 
-    private static let kinds: Set = ["options", "text", "view", "keys", "expect", "marks", "directives"]
-    private static let views: Set = ["web", "apple", "android"]
-    private static let forms: [String: Form] = ["container": .container, "leaf": .leaf, "text": .text]
-
     func testCorpus() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("corpus")
-        let files = (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects ?? [])
-            .compactMap { $0 as? URL }
-            .filter { $0.pathExtension == "md" && $0.lastPathComponent != "README.md" }
-            .sorted { $0.path < $1.path }
-        XCTAssertFalse(files.isEmpty, "no corpus files under \(root.path)")
-        let only = ProcessInfo.processInfo.environment["QUIETMARK_CASE"]
-        var count = 0
-        var failures: [String] = []
-        for file in files {
-            // Each case file is one folder down.
-            let shown = file.pathComponents.suffix(2).joined(separator: "/")
-            let cases: [Case]
-            do {
-                cases = try parse(String(contentsOf: file, encoding: .utf8))
-            } catch let failure as Failure {
-                failures.append("corpus/\(shown):\(failure.line): \(failure.message)")
-                continue
-            }
-            for item in cases {
-                if let only, !item.name.contains(only) { continue }
-                if item.pending || item.viewsOnly { continue }
-                count += 1
-                do {
-                    try run(item)
-                } catch let failure as Failure {
-                    failures.append("corpus/\(shown):\(failure.line) \"\(item.name)\"\n\(failure.message)")
-                }
-            }
+        let (count, failures) = Corpus.runCases(skip: { $0.pending || $0.viewsOnly }) { item in
+            try run(item)
         }
         XCTAssertGreaterThan(count, 0, "no corpus cases ran")
         XCTAssert(
@@ -99,116 +50,116 @@ final class CorpusTests: XCTestCase {
         )
     }
 
+    /// The model and the view run every case, so none waits on them.
+    func testNoCaseIsPendingForApple() throws {
+        var pending: [String] = []
+        for file in Corpus.files() {
+            for item in try Corpus.parse(String(contentsOf: file, encoding: .utf8)) where item.pending {
+                pending.append("\(file.lastPathComponent): \(item.name)")
+            }
+        }
+        XCTAssertEqual(pending, [])
+    }
+
     func testACaseOnlyViewsRunIsMarkedAndAnotherOnlyIsAMistake() throws {
-        let cases = try parse("## a\n\nOnly: views\n\n```text\nx\n```\n\n## b\n\n```text\ny\n```\n")
+        let cases = try Corpus.parse("## a\n\nOnly: views\n\n```text\nx\n```\n\n## b\n\n```text\ny\n```\n")
         XCTAssertEqual(cases.map(\.name), ["a", "b"])
         XCTAssertEqual(cases.map(\.viewsOnly), [true, false])
-        XCTAssertThrowsError(try parse("## a\n\nOnly: web\n")) { error in
-            XCTAssertEqual((error as? Failure)?.line, 3)
+        XCTAssertThrowsError(try Corpus.parse("## a\n\nOnly: web\n")) { error in
+            XCTAssertEqual((error as? CorpusFailure)?.line, 3)
         }
     }
 
-    /// Each `## name` starts a case, and the fences after it that name one
-    /// of the kinds are its steps. An `Only:` line other than `Only: views`
-    /// is a mistake. Any other fence, and all prose but a `Pending:` or
-    /// `Only:` line, is left alone.
-    private func parse(_ source: String) throws -> [Case] {
-        var cases: [Case] = []
-        let lines = source.components(separatedBy: "\n")
-        var index = 0
-        while index < lines.count {
-            let line = lines[index]
-            let opened = index
-            index += 1
-            if line.hasPrefix("## ") {
-                cases.append(Case(name: line.dropFirst(3).trimmingCharacters(in: .whitespaces)))
-                continue
-            }
-            if line.hasPrefix("Pending:") {
-                let named = line.dropFirst(8).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-                if let unknown = named.first(where: { !Self.views.contains($0) }) {
-                    throw Failure(line: opened + 1, message: "a view it doesn't know: \(unknown)")
-                }
-                if !cases.isEmpty, named.contains("apple") { cases[cases.count - 1].pending = true }
-                continue
-            }
-            if line.hasPrefix("Only:") {
-                let only = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                if only != "views" {
-                    throw Failure(line: opened + 1, message: "an `Only:` it doesn't know: \(only)")
-                }
-                if !cases.isEmpty { cases[cases.count - 1].viewsOnly = true }
-                continue
-            }
-            let ticks = line.prefix(while: { $0 == "`" }).count
-            if ticks < 3 { continue }
-            let kind = line.dropFirst(ticks).trimmingCharacters(in: .whitespaces)
-            var body: [String] = []
-            var closed = false
-            while index < lines.count {
-                let inner = lines[index]
-                index += 1
-                let innerTicks = inner.prefix(while: { $0 == "`" }).count
-                if innerTicks >= ticks, inner.dropFirst(innerTicks).allSatisfy(\.isWhitespace) {
-                    closed = true
-                    break
-                }
-                body.append(inner)
-            }
-            if !closed { throw Failure(line: opened + 1, message: "a fence never closes") }
-            if !Self.kinds.contains(kind) { continue }
-            guard !cases.isEmpty else {
-                throw Failure(line: opened + 1, message: "a `\(kind)` fence before any `## ` case")
-            }
-            cases[cases.count - 1].steps.append(Step(kind: kind, body: body.joined(separator: "\n"), line: opened + 1))
-        }
-        return cases
+    func testMarksReadAndShowInCharacters() throws {
+        let text = "👋 @main.rs"
+        let marks = try Corpus.readMarks(text, "file 2..10 file\n")
+        XCTAssertEqual(marks, [Mark(id: "file", range: TextRange(from: 3, to: 11), kind: "file")])
+        XCTAssertEqual(Corpus.showMarks(text, marks), "file 2..10 file")
+        XCTAssertThrowsError(try Corpus.readMarks(text, "file 2-10 file"))
     }
 
-    private func run(_ item: Case) throws {
+    func testAMarkKeyReadsItsIdKindAndText() throws {
+        let mark = try XCTUnwrap(Corpus.readMarkKey("mark f file \" @a \""))
+        XCTAssertEqual([mark.id, mark.kind, mark.text], ["f", "file", " @a "])
+        XCTAssertNil(try Corpus.readMarkKey("type mark"))
+        XCTAssertThrowsError(try Corpus.readMarkKey("mark f file"))
+    }
+
+    private func run(_ item: CorpusCase) throws {
         var options = noteOptions()
         var state: State?
         var checks = 0
+        // Whether a step since the text has done anything, after which a
+        // `marks` fence says what the marks are rather than setting them.
+        var stepped = false
         for step in item.steps {
             do {
                 switch step.kind {
                 case "options":
-                    options = try readOptions(step.body)
+                    options = try Corpus.readOptions(step.body)
                     state?.model.setOptions(options)
                 case "text":
-                    let (text, selection) = try carets(step.body)
+                    let (text, selection) = try Corpus.carets(step.body)
                     state = State(text: text, selection: selection, options: options)
+                    stepped = false
                 default:
-                    guard let now = state else { throw Problem("a `\(step.kind)` fence before the case's `text`") }
-                    switch step.kind {
-                    case "view":
-                        checks += 1
-                        let whole = Document(text: now.string, options: options)
-                        let got = textView(now.string, markers: whole.look().markers, selection: now.selection)
-                        if got != step.body { throw Problem(differs("view", step.body, got)) }
-                        try sameLook(now, whole, "as edited")
-                    case "keys":
-                        for line in step.body.components(separatedBy: "\n") where !line.allSatisfy(\.isWhitespace) {
-                            try press(now, line)
-                            try sameLook(now, Document(text: now.string, options: options), line)
-                        }
-                    case "expect":
-                        checks += 1
-                        let got = withCarets(now.string, now.selection)
-                        if got != step.body { throw Problem(differs("text", step.body, got)) }
-                    case "directives":
-                        checks += 1
-                        let got = showDirectives(now.string, now.document.look())
-                        if got != step.body { throw Problem(differs("directives", step.body, got)) }
-                    default:
-                        throw Problem("the model holds no marks yet; mark the case pending for apple")
+                    guard let now = state else {
+                        throw CorpusProblem("a `\(step.kind)` fence before the case's `text`")
                     }
+                    try check(step, now, options, stepped: stepped, checks: &checks)
+                    stepped = true
                 }
-            } catch let problem as Problem {
-                throw Failure(line: step.line, message: problem.message)
+            } catch let problem as CorpusProblem {
+                throw CorpusFailure(line: step.line, message: problem.message)
             }
         }
-        if checks == 0 { throw Failure(line: item.steps.first?.line ?? 0, message: "a case with no `view` or `expect`") }
+        if checks == 0 {
+            throw CorpusFailure(line: item.steps.first?.line ?? 0, message: "a case with no `view` or `expect`")
+        }
+    }
+
+    /// One step after the case's text.
+    private func check(_ step: CorpusStep, _ now: State, _ options: Options, stepped: Bool, checks: inout Int) throws {
+        switch step.kind {
+        case "marks" where stepped:
+            checks += 1
+            let got = Corpus.showMarks(now.string, now.model.marks)
+            if got != step.body { throw CorpusProblem(Corpus.differs("marks", step.body, got)) }
+        case "marks":
+            // As a view's `marks` does: the marks go in, and a caret inside
+            // one goes to its nearer edge.
+            now.model.setMarks(try Corpus.readMarks(now.string, step.body))
+            now.selection = now.model.snap(now.selection)
+            try sameLook(now, now.fresh(options), "with its marks set")
+        case "view":
+            checks += 1
+            let whole = now.fresh(options)
+            let got = Corpus.textView(now.string, markers: whole.look().markers, selection: now.selection)
+            if got != step.body { throw CorpusProblem(Corpus.differs("view", step.body, got)) }
+            // Marks set on a document read without them draw the same.
+            let set = Document(text: now.string, options: options)
+            _ = set.setMarks(marks: now.model.marks)
+            if set.look() != whole.look() {
+                let shown = Corpus.textView(now.string, markers: set.look().markers, selection: now.selection)
+                throw CorpusProblem(Corpus.differs("view with the marks set after", got, shown))
+            }
+            try sameLook(now, whole, "as edited")
+        case "keys":
+            for line in step.body.components(separatedBy: "\n") where !line.allSatisfy(\.isWhitespace) {
+                try press(now, line)
+                try sameLook(now, now.fresh(options), line)
+            }
+        case "expect":
+            checks += 1
+            let got = Corpus.withCarets(now.string, now.selection)
+            if got != step.body { throw CorpusProblem(Corpus.differs("text", step.body, got)) }
+        case "directives":
+            checks += 1
+            let got = Corpus.showDirectives(now.string, now.document.look())
+            if got != step.body { throw CorpusProblem(Corpus.differs("directives", step.body, got)) }
+        default:
+            throw CorpusProblem("a fence it doesn't know: \(step.kind)")
+        }
     }
 
     /// Checks that the state's document, and the per-block looks its model
@@ -217,26 +168,26 @@ final class CorpusTests: XCTestCase {
         let expected = whole.look()
         let got = state.document.look()
         if got != expected {
-            let wanted = textView(state.string, markers: expected.markers, selection: state.selection)
-            let shown = textView(state.string, markers: got.markers, selection: state.selection)
-            var message = differs("view of a document \(how)", wanted, shown)
+            let wanted = Corpus.textView(state.string, markers: expected.markers, selection: state.selection)
+            let shown = Corpus.textView(state.string, markers: got.markers, selection: state.selection)
+            var message = Corpus.differs("view of a document \(how)", wanted, shown)
             if wanted == shown { message += "  the views match, the looks don't:\n    whole: \(expected)\n    document: \(got)" }
-            throw Problem(message)
+            throw CorpusProblem(message)
         }
         // A view draws from the model's looks, block by block, each counted
         // from its block's start.
         let model = state.model
-        let markers = model.blocks.indices.flatMap { index in
+        let markers: [Marker] = model.blocks.indices.flatMap { (index: Int) -> [Marker] in
             let base = model.base(ofBlock: index)
             let line = Int(model.blocks[index].line)
             return model.look(ofBlock: index).markers.map { $0.absolute(base, line: line) }
         }
         if markers != expected.markers {
-            throw Problem(
-                differs(
+            throw CorpusProblem(
+                Corpus.differs(
                     "view of the model's blocks \(how)",
-                    textView(state.string, markers: expected.markers, selection: state.selection),
-                    textView(state.string, markers: markers, selection: state.selection)
+                    Corpus.textView(state.string, markers: expected.markers, selection: state.selection),
+                    Corpus.textView(state.string, markers: markers, selection: state.selection)
                 ) + "  the markers differ:\n    whole: \(expected.markers)\n    blocks: \(markers)"
             )
         }
@@ -244,7 +195,8 @@ final class CorpusTests: XCTestCase {
 
     /// One line of a `keys` fence, pressed as a view presses it: the core's
     /// edit when it has one, applied change by change to the text and the
-    /// model, or what a plain text view does with the key.
+    /// model, or what a plain text view does with the key. An edit that
+    /// reaches into a mark takes all of it.
     private func press(_ state: State, _ line: String) throws {
         var trimmed = line
         while trimmed.last?.isWhitespace == true { trimmed.removeLast() }
@@ -252,6 +204,16 @@ final class CorpusTests: XCTestCase {
             var typed = String(trimmed.dropFirst(5))
             if typed.count >= 2, typed.hasPrefix("\""), typed.hasSuffix("\"") { typed = String(typed.dropFirst().dropLast()) }
             for scalar in typed.unicodeScalars { replace(state, state.selection, String(scalar)) }
+            try inStep(state)
+            return
+        }
+        if let mark = try Corpus.readMarkKey(trimmed) {
+            // As a view's `insertMark` does: the text goes over the
+            // selection, widened over the marks it reaches into.
+            let range = state.model.widen(state.selection)
+            state.text.replaceCharacters(in: range, with: mark.text)
+            state.model.insertMark(range, id: mark.id, kind: mark.kind, text: mark.text)
+            state.selection = NSRange(location: range.location + (mark.text as NSString).length, length: 0)
             try inStep(state)
             return
         }
@@ -269,10 +231,7 @@ final class CorpusTests: XCTestCase {
             try inStep(state)
             return
         default:
-            if trimmed.hasPrefix("mark ") {
-                throw Problem("the model can't insert a mark yet; mark the case pending for apple")
-            }
-            throw Problem("a key it doesn't know: \(trimmed)")
+            throw CorpusProblem("a key it doesn't know: \(trimmed)")
         }
         if let edit = state.document.key(selection: TextRange(state.selection), key: pressed) {
             try apply(state, edit)
@@ -288,9 +247,9 @@ final class CorpusTests: XCTestCase {
         case .backspace, .delete:
             var range = selection
             if range.length == 0 {
-                range = pressed == .backspace
-                    ? NSRange(location: before(text, range.location), length: range.location - before(text, range.location))
-                    : NSRange(location: range.location, length: after(text, range.location) - range.location)
+                let from = pressed == .backspace ? Corpus.before(text, range.location) : range.location
+                let to = pressed == .backspace ? range.location : Corpus.after(text, range.location)
+                range = NSRange(location: from, length: to - from)
             }
             if range.length == 0 { return }
             replace(state, range, "")
@@ -298,7 +257,7 @@ final class CorpusTests: XCTestCase {
             let left = pressed == .left
             let to = selection.length > 0
                 ? (left ? selection.location : selection.end)
-                : (left ? before(text, selection.location) : after(text, selection.end))
+                : (left ? Corpus.before(text, selection.location) : Corpus.after(text, selection.end))
             state.selection = NSRange(location: to, length: 0)
         }
         try inStep(state)
@@ -307,10 +266,13 @@ final class CorpusTests: XCTestCase {
     /// Checks that the document's text kept up with the case's.
     private func inStep(_ state: State) throws {
         let held = state.document.text()
-        if held != state.string { throw Problem(differs("document text", state.string, held)) }
+        if held != state.string { throw CorpusProblem(Corpus.differs("document text", state.string, held)) }
     }
 
+    /// Replaces `range`, widened over each mark it reaches into, as a view
+    /// does before it touches its own text, and puts the caret after.
     private func replace(_ state: State, _ range: NSRange, _ insert: String) {
+        let range = state.model.widen(range)
         state.text.replaceCharacters(in: range, with: insert)
         state.model.replace(range, with: insert)
         state.selection = NSRange(location: range.location + (insert as NSString).length, length: 0)
@@ -323,10 +285,10 @@ final class CorpusTests: XCTestCase {
         for change in edit.changes {
             let range = change.range.nsRange
             guard range.location >= at, range.end <= state.text.length else {
-                throw Problem("an edit with changes out of order or bounds: \(edit)")
+                throw CorpusProblem("an edit with changes out of order or bounds: \(edit)")
             }
-            guard !splitsPair(state.text, range.location), !splitsPair(state.text, range.end) else {
-                throw Problem("an edit that splits a character: \(edit)")
+            guard !Corpus.splitsPair(state.text, range.location), !Corpus.splitsPair(state.text, range.end) else {
+                throw CorpusProblem("an edit that splits a character: \(edit)")
             }
             at = range.end
         }
@@ -335,244 +297,9 @@ final class CorpusTests: XCTestCase {
             state.model.replace(change.range.nsRange, with: change.insert)
         }
         let selection = edit.selectedRange
-        guard selection.end <= state.text.length, !splitsPair(state.text, selection.location),
-              !splitsPair(state.text, selection.end)
-        else { throw Problem("an edit whose selection is off its text: \(edit)") }
+        guard selection.end <= state.text.length, !Corpus.splitsPair(state.text, selection.location),
+              !Corpus.splitsPair(state.text, selection.end)
+        else { throw CorpusProblem("an edit whose selection is off its text: \(edit)") }
         state.selection = selection
-    }
-
-    private func readOptions(_ body: String) throws -> Options {
-        var options = noteOptions()
-        for raw in body.components(separatedBy: "\n") {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty { continue }
-            let parts = line.split(separator: " ", maxSplits: 1)
-            let word = String(parts[0])
-            let rest = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
-            let on: Bool? = rest == "on" ? true : rest == "off" ? false : nil
-            switch (word, on) {
-            case ("note", _): options = noteOptions()
-            case ("message", _): options = messageOptions()
-            case ("no-blocks", _): options.blocks = []
-            case ("fence", _) where !rest.isEmpty: options.blocks.append(.fence(info: rest))
-            case ("directive", _) where !rest.isEmpty:
-                let words = rest.split(whereSeparator: \.isWhitespace).map(String.init)
-                let forms = try words.dropFirst().map { word in
-                    guard let form = Self.forms[word] else { throw Problem("a directive form it doesn't know: \(word)") }
-                    return form
-                }
-                if forms.isEmpty {
-                    options.blocks.append(.directive(name: words[0]))
-                } else {
-                    options.directives.append(DirectiveRule(name: words[0], forms: forms))
-                }
-            case ("fold_lines", let on?): options.foldLines = on
-            case ("bullets", let on?): options.bullets = on
-            case ("tasks", let on?): options.tasks = on
-            case ("math", let on?): options.math = on
-            case ("images", let on?): options.images = on
-            case ("html", let on?): options.html = on
-            case ("max_block", _) where UInt64(rest) != nil: options.maxBlock = UInt64(rest) ?? 0
-            default: throw Problem("an option it doesn't know: \(line)")
-            }
-        }
-        return options
-    }
-}
-
-private let caret: Character = "‸"
-
-/// Text with one `‸` for the caret, or two around a selection.
-private func carets(_ marked: String) throws -> (String, NSRange) {
-    var text = ""
-    var at: [Int] = []
-    var units = 0
-    for character in marked {
-        if character == caret {
-            at.append(units)
-        } else {
-            text.append(character)
-            units += character.utf16.count
-        }
-    }
-    switch at.count {
-    case 1: return (text, NSRange(location: at[0], length: 0))
-    case 2: return (text, NSRange(location: at[0], length: at[1] - at[0]))
-    case 0: throw Problem("the text needs a ‸ for the caret")
-    default: throw Problem("more than two ‸ in the text")
-    }
-}
-
-/// What went wrong in a step, which the step gives its line.
-private struct Problem: Error {
-    let message: String
-    init(_ message: String) { self.message = message }
-}
-
-private func withCarets(_ text: String, _ selection: NSRange) -> String {
-    let string = text as NSString
-    var out = string.substring(to: selection.location) + String(caret)
-    if selection.length > 0 { out += string.substring(with: selection) + String(caret) }
-    return out + string.substring(from: selection.end)
-}
-
-private func differs(_ what: String, _ expected: String, _ got: String) -> String {
-    var out = "  expected \(what):\n"
-    for line in expected.components(separatedBy: "\n") { out += "    \(line)\n" }
-    out += "  got:\n"
-    for line in got.components(separatedBy: "\n") { out += "    \(line)\n" }
-    return out
-}
-
-// A surrogate pair is one character, two units.
-private func splitsPair(_ text: NSString, _ at: Int) -> Bool {
-    at > 0 && at < text.length && UTF16.isTrailSurrogate(text.character(at: at))
-        && UTF16.isLeadSurrogate(text.character(at: at - 1))
-}
-
-private func before(_ text: NSString, _ at: Int) -> Int {
-    at >= 2 && splitsPair(text, at - 1) ? at - 2 : max(at - 1, 0)
-}
-
-private func after(_ text: NSString, _ at: Int) -> Int {
-    at + 1 < text.length && splitsPair(text, at + 1) ? at + 2 : min(at + 1, text.length)
-}
-
-/// The text as a view shows it, in plain text, as the core's own `view`
-/// prints it: each hidden marker gives way to its glyph, a folded line
-/// goes, and `‸` marks the selection's ends. `markers` count from the start
-/// of the text.
-private func textView(_ string: String, markers: [Marker], selection: NSRange) -> String {
-    let text = Array(string.utf16)
-    // Typed in steps: as one chain, older Swift compilers give up on it.
-    let hiddenMarkers: [Marker] = markers.filter { marker in
-        !marker.shows(base: 0, selection: selection) && marker.range.length > 0
-    }
-    var hidden: [(range: NSRange, glyph: String)] = hiddenMarkers.map { marker -> (range: NSRange, glyph: String) in
-        let range: NSRange = marker.fold ? withLineBreak(text, marker.range.nsRange) : marker.range.nsRange
-        let glyph: String = marker.glyph.map(glyphText) ?? ""
-        return (range: range, glyph: glyph)
-    }
-    hidden.sort { a, b in
-        if a.range.location != b.range.location { return a.range.location < b.range.location }
-        return a.range.end > b.range.end
-    }
-    var carets = selection.length == 0 ? [selection.location] : [selection.location, selection.end]
-    let mark = Array(String(caret).utf16)
-    var out: [UInt16] = []
-    func push(_ from: Int, _ to: Int) {
-        var at = from
-        while let first = carets.first, first < to {
-            carets.removeFirst()
-            let caret = max(first, at)
-            out += text[at..<caret] + mark
-            at = caret
-        }
-        out += text[at..<to]
-    }
-    var at = 0
-    for (range, glyph) in hidden {
-        // A marker inside one already hidden goes with it.
-        if range.end <= at { continue }
-        let from = max(range.location, at)
-        push(at, from)
-        while carets.first == from {
-            carets.removeFirst()
-            out += mark
-        }
-        out += glyph.utf16
-        while let first = carets.first, first < range.end {
-            carets.removeFirst()
-            out += mark
-        }
-        at = range.end
-    }
-    push(at, text.count)
-    for _ in carets { out += mark }
-    return String(decoding: out, as: UTF16.self)
-}
-
-/// A folded line's range, with the line break that goes with it.
-private func withLineBreak(_ text: [UInt16], _ line: NSRange) -> NSRange {
-    let newline = UInt16(UInt8(ascii: "\n"))
-    if line.end < text.count, text[line.end] == newline { return NSRange(location: line.location, length: line.length + 1) }
-    if line.location > 0, text[line.location - 1] == newline {
-        return NSRange(location: line.location - 1, length: line.length + 1)
-    }
-    return line
-}
-
-private func glyphText(_ glyph: Glyph) -> String {
-    switch glyph {
-    case .bullet: return "•"
-    case .taskBox(let checked): return checked ? "☑" : "☐"
-    case .rule: return "───"
-    case .cellBorder: return "│"
-    case .lineBreak: return "↵"
-    case .footnote(_, let number): return "⟦^\(number)⟧"
-    case .formula: return "⟦formula⟧"
-    case .block(let block):
-        switch block.kind {
-        case .math: return "⟦math⟧"
-        case .image: return "⟦image⟧"
-        case .callout(let kind): return "⟦\(kind)⟧"
-        case .html: return "⟦html⟧"
-        case .fence(let info): return "⟦\(info)⟧"
-        case .directive(let name, _, let directive): return directive.form == .leaf ? "⟦::\(name)⟧" : "⟦:::\(name)⟧"
-        }
-    case .directive(let directive): return "⟦:\(directive.name)⟧"
-    }
-}
-
-/// The directives a look draws, in the notation of the corpus's
-/// `directives` fences, with ranges in characters.
-private func showDirectives(_ text: String, _ look: Look) -> String {
-    var found: [Directive] = []
-    for marker in look.markers {
-        switch marker.glyph {
-        case .directive(let directive)?: found.append(directive)
-        case .block(let block)?:
-            if case .directive(_, _, let directive) = block.kind { found.append(directive) }
-        default: break
-        }
-    }
-    let units = Array(text.utf16)
-    let chars = { (at: UInt32) in units[..<Int(at)].filter { !UTF16.isTrailSurrogate($0) }.count }
-    let quoted = { (value: String) in
-        value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n")
-    }
-    var lines: [String] = []
-    var last: QuietmarkCore.TextRange?
-    for directive in found.sorted(by: { $0.range.from < $1.range.from }) where directive.range != last {
-        last = directive.range
-        let form = switch directive.form {
-        case .container: "container"
-        case .leaf: "leaf"
-        case .text: "text"
-        }
-        var line = "\(form) \(directive.name) \(chars(directive.range.from))..\(chars(directive.range.to))"
-        if let label = directive.label { line += " [\(label.text)]" }
-        if let id = directive.attributes.id { line += " #\(id)" }
-        for name in directive.attributes.classes { line += " .\(name)" }
-        for pair in directive.attributes.pairs { line += " \(pair.key)=\"\(quoted(pair.value))\"" }
-        lines.append(line)
-    }
-    return lines.joined(separator: "\n")
-}
-
-private extension Marker {
-    /// The marker from a block's look, counted from the text's start: the
-    /// block starts `base` units in, on line `line`.
-    func absolute(_ base: Int, line: Int) -> Marker {
-        var marker = self
-        marker.range = TextRange(range.absolute(base))
-        marker.reveal = reveal.map { TextRange($0.absolute(base)) }
-        switch glyph {
-        case .block(let block)?: marker.glyph = .block(block: block.absolute(base: base, line: line))
-        case .directive(let directive)?: marker.glyph = .directive(directive: directive.moved(by: base))
-        default: break
-        }
-        return marker
     }
 }

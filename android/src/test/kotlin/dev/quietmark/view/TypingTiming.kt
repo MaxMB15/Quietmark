@@ -10,9 +10,12 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import dev.quietmark.MarkStyle
 import dev.quietmark.QuietmarkEditText
 import dev.quietmark.core.EditorModel
 import dev.quietmark.core.Utf16Range
+import dev.quietmark.ffi.Mark
+import dev.quietmark.ffi.TextRange
 import dev.quietmark.ffi.noteOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -33,7 +36,10 @@ import java.lang.management.ManagementFactory
  * bench's note, which changes how everything below it reads; the view
  * restyles near the caret and what it shows in the keystroke, and the
  * rest a piece at a time after, which is timed apart, and that fence
- * taken off a note that was opened with it. Fence times are
+ * taken off a note that was opened with it. And a keystroke among marks:
+ * the model's part in a note of about 10 KB with 50 of them, and one
+ * through the view typed right before a mark in the note of 100 KB.
+ * Fence times are
  * also given as the time the thread ran, which is the steadier on a
  * machine busy with other work. Neither is a device's frame time; they
  * compare one build with another on the same machine.
@@ -139,6 +145,98 @@ class TypingTiming {
             QuietmarkEditText.backgroundReadThreshold = threshold
             view.model.close()
         }
+    }
+
+    /**
+     * The model's part of a keystroke in a note of about 10 KB with 50
+     * marks across it, which the core moves along with the edit and the
+     * model reads back, against the same note with none.
+     */
+    @Test
+    fun theModelsPartOfAKeystrokeAmongMarks() {
+        val at = shortNote.indexOf("**exactly**", shortNote.length / 2) + 4
+        val plain = modelKeystrokes(shortNote, at, emptyList())
+        val marked = modelKeystrokes(shortNote, at, spread(shortNote, 50, avoiding = at))
+        report("model", "50 marks", "keystroke, no marks" to plain, "keystroke, 50 marks" to marked, text = shortNote)
+    }
+
+    private fun modelKeystrokes(text: String, caret: Int, marks: List<Mark>): LongArray =
+        EditorModel(text, noteOptions(), marks).use { model ->
+            assertEquals("the marks the note took", marks, model.marks)
+            for (index in model.blocks.indices) model.look(index)
+            var at = caret
+            val times = LongArray(KEYS)
+            for (round in -WARMUP until KEYS) {
+                val start = System.nanoTime()
+                val dirty = model.replace(Utf16Range.caret(at), "x")
+                for (range in dirty) for (index in model.blocksTouching(range)) model.look(index)
+                val took = System.nanoTime() - start
+                if (round >= 0) times[round] = took
+                at += 1
+            }
+            times
+        }
+
+    /**
+     * A whole keystroke through the view, as [aKeystrokeThroughTheView]
+     * times it, typed right before a mark, with 49 more across the note:
+     * the view widens the edit over any mark it reaches, the core moves
+     * the marks, and the caret settles.
+     */
+    @Test
+    fun aKeystrokeBesideAMark() {
+        val beside = Mark("beside", TextRange(caret.toUInt(), (caret + 5).toUInt()), "file")
+        val marks = (spread(note, 49, avoiding = caret) + beside).sortedBy { it.range.from }
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        activity.setContentView(ScrollView(activity).apply { addView(container) })
+        val threshold = QuietmarkEditText.backgroundReadThreshold
+        QuietmarkEditText.backgroundReadThreshold = Int.MAX_VALUE
+        val view = QuietmarkEditText(activity)
+        try {
+            container.addView(view, ViewGroup.LayoutParams(WIDTH, ViewGroup.LayoutParams.WRAP_CONTENT))
+            settle(view)
+            view.markStyles = mapOf("file" to MarkStyle(background = 0x330A84FF))
+            view.setMarkdown(note, marks)
+            view.requestFocus()
+            view.setSelection(caret)
+            settle(view)
+            assertEquals(marks, view.marks)
+            val connection = view.onCreateInputConnection(EditorInfo())!!
+            val times = LongArray(VIEW_KEYS)
+            for (round in -VIEW_WARMUP until VIEW_KEYS) {
+                val start = System.nanoTime()
+                connection.commitText("x", 1)
+                idle()
+                val took = System.nanoTime() - start
+                if (round >= 0) times[round] = took
+            }
+            // Each keystroke went in before the mark, which moved along.
+            assertEquals(caret + VIEW_WARMUP + VIEW_KEYS, view.selectionStart)
+            assertEquals(view.selectionStart.toUInt(), view.marks.first { it.id == "beside" }.range.from)
+            val spans = view.text!!.let { it.getSpans(0, it.length, Any::class.java).size }
+            report("view", "${view.model.blocks.size} blocks, $spans spans, 50 marks", "keystroke beside a mark" to times)
+        } finally {
+            QuietmarkEditText.backgroundReadThreshold = threshold
+            view.model.close()
+        }
+    }
+
+    /** [count] marks on plain words spread evenly across [text], none touching [avoiding]. */
+    private fun spread(text: String, count: Int, avoiding: Int): List<Mark> {
+        val words = Regex("(?<= )[a-z]{4,}(?=[ ,.])").findAll(text).map { it.range }
+            .filter { avoiding !in it.first..it.last + 1 }
+            .toList()
+        check(words.size >= count) { "only ${words.size} words to mark" }
+        return (0 until count).map { index ->
+            val word = words[index * words.size / count]
+            Mark("m$index", TextRange(word.first.toUInt(), (word.last + 1).toUInt()), "file")
+        }
+    }
+
+    /** A note of about 10 KB, as [note] is of 100 KB. */
+    private val shortNote: String = buildString {
+        while (length < 10_000) append(QuietmarkEditTextTest.SAMPLE).append('\n')
     }
 
     /**
