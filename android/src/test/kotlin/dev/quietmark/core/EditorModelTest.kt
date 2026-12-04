@@ -3,12 +3,18 @@
 
 package dev.quietmark.core
 
+import dev.quietmark.ffi.Document
+import dev.quietmark.ffi.Mark
+import dev.quietmark.ffi.TextRange
 import dev.quietmark.ffi.noteOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The model's block list and looks as edits go in, and what a selection flips. */
+/**
+ * The model's block list and looks as edits go in, what a selection flips,
+ * and its marks.
+ */
 class EditorModelTest {
     @Test
     fun blocksFollowEditsAsAFreshReadGivesThem() {
@@ -56,6 +62,55 @@ class EditorModelTest {
         EditorModel("**a** and **b**\n\n*c* and *d*", noteOptions()).use { model ->
             val caret = Utf16Range.caret(18)
             assertEquals(listOf(Utf16Range(17, 18), Utf16Range(19, 20)), model.flips(null, caret).map { it.range })
+        }
+    }
+
+    private fun mark(id: String, from: Int, to: Int, kind: String = "file") =
+        Mark(id, TextRange(from.toUInt(), to.toUInt()), kind)
+
+    @Test
+    fun aModelStartsWithItsMarks() {
+        EditorModel("Ask @a.rs now", noteOptions(), listOf(mark("a", 4, 9))).use { model ->
+            assertEquals(listOf(mark("a", 4, 9)), model.marks)
+        }
+    }
+
+    @Test
+    fun settingMarksRedrawsTheBlocksTheyComeOrGoOn() {
+        val text = "one\n\n**two** x\n\nthree"
+        EditorModel(text, noteOptions()).use { model ->
+            // Read every look first, so a stale one would stay.
+            for (index in model.blocks.indices) model.look(index)
+            val dirty = model.setMarks(listOf(mark("s", 7, 9, "star")))
+            assertTrue("$dirty", dirty.any { it.start <= 5 && it.end >= 14 })
+            Document.withMarks(text, noteOptions(), model.marks).use { whole ->
+                val markers = model.blocks.indices.flatMap { index ->
+                    model.look(index).markers.map { it.absolute(model.base(index), model.blocks[index].line.toInt()) }
+                }
+                assertEquals(whole.look().markers, markers)
+            }
+        }
+    }
+
+    @Test
+    fun insertingAMarkTakesTheMarksTheRangeReachesInto() {
+        val text = StringBuilder("Ask @a.rs now")
+        EditorModel(text.toString(), noteOptions(), listOf(mark("a", 4, 9))).use { model ->
+            val range = model.widen(Utf16Range.caret(6))
+            assertEquals(Utf16Range(4, 9), range)
+            text.replace(range.start, range.end, "@b.rs")
+            model.insertMark(range, "b", "file", "@b.rs")
+            assertEquals(text.toString(), model.document.text())
+            assertEquals(listOf(mark("b", 4, 9)), model.marks)
+        }
+    }
+
+    @Test
+    fun aCaretInsideAMarkSnapsToItsNearerEdge() {
+        EditorModel("Ask @main.rs now", noteOptions(), listOf(mark("a", 4, 12))).use { model ->
+            assertEquals(Utf16Range.caret(4), model.snap(Utf16Range.caret(5)))
+            assertEquals(Utf16Range.caret(12), model.snap(Utf16Range.caret(10)))
+            assertEquals(Utf16Range.caret(2), model.snap(Utf16Range.caret(2)))
         }
     }
 }

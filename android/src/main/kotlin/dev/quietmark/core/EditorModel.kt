@@ -11,6 +11,7 @@ import dev.quietmark.ffi.Edit
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.LinkTarget
 import dev.quietmark.ffi.Look
+import dev.quietmark.ffi.Mark
 import dev.quietmark.ffi.Marker
 import dev.quietmark.ffi.Options
 
@@ -41,7 +42,40 @@ class EditorModel(val document: Document) : AutoCloseable {
 
     constructor(text: String, options: Options) : this(Document(text, options))
 
+    /** A model for [text] with [marks], read once. */
+    constructor(text: String, options: Options, marks: List<Mark>) :
+        this(if (marks.isEmpty()) Document(text, options) else Document.withMarks(text, options, marks))
+
     val options: Options get() = document.options()
+
+    /** The marks, in text order, where edits have moved them. */
+    val marks: List<Mark> get() = document.marks()
+
+    /**
+     * Replaces every mark. A mark that is empty, off the text, or overlaps
+     * an earlier one is left out. Returns the ranges whose look may differ:
+     * the blocks the marks changed.
+     */
+    fun setMarks(marks: List<Mark>): List<Utf16Range> = absorb(document.setMarks(marks), Dirty.Blocks)
+
+    /**
+     * Mirrors a replacement the view made in its own text as a mark of [id]
+     * and [kind] over what it inserted. The view widened [range] first.
+     * Returns the ranges whose look may differ.
+     */
+    fun insertMark(range: Utf16Range, id: String, kind: String, text: String): List<Utf16Range> {
+        val changed = document.insertMark(range.toTextRange(), id, kind, text)
+        return absorb(changed, Dirty.Around(Utf16Range(range.start, range.start + text.length)))
+    }
+
+    /** The selection with each end inside a mark moved to its nearer edge. */
+    fun snap(selection: Utf16Range): Utf16Range = document.snap(selection.toTextRange()).utf16
+
+    /**
+     * [range] widened over each mark whose inside it touches: what an edit
+     * of [range] takes. A caret inside a mark widens to the whole mark.
+     */
+    fun widen(range: Utf16Range): Utf16Range = document.widen(range.toTextRange()).utf16
 
     /**
      * Block [index]'s look, counted from the block's start. It's read from
@@ -99,42 +133,64 @@ class EditorModel(val document: Document) : AutoCloseable {
      */
     fun replace(range: Utf16Range, insert: String): List<Utf16Range> {
         val changed = document.replace(range.toTextRange(), insert)
-        return absorb(changed, Utf16Range(range.start, range.start + insert.length))
+        return absorb(changed, Dirty.Around(Utf16Range(range.start, range.start + insert.length)))
     }
 
     /** Replaces the whole text. Everything draws again. */
-    fun setText(text: String): List<Utf16Range> = absorb(document.setText(text), null)
+    fun setText(text: String): List<Utf16Range> = absorb(document.setText(text), Dirty.All)
 
-    fun setOptions(options: Options): List<Utf16Range> = absorb(document.setOptions(options), null)
+    fun setOptions(options: Options): List<Utf16Range> = absorb(document.setOptions(options), Dirty.All)
 
     /**
      * Applies an edit to the document alone, for a view that keeps no text
      * of its own.
      */
-    fun apply(edit: Edit): List<Utf16Range> = absorb(document.apply(edit), null)
+    fun apply(edit: Edit): List<Utf16Range> = absorb(document.apply(edit), Dirty.All)
 
-    private fun absorb(changed: Changed, edited: Utf16Range?): List<Utf16Range> {
+    /** What a change says may look different. */
+    private sealed interface Dirty {
+        /** The new blocks and the text an edit inserted. */
+        class Around(val range: Utf16Range) : Dirty
+
+        /** The new blocks alone. */
+        object Blocks : Dirty
+
+        /** The whole text. */
+        object All : Dirty
+    }
+
+    /**
+     * Follows a change in the model's blocks and looks. Returns the ranges
+     * whose look may differ, as [kind] says, and the blocks it rereads.
+     */
+    private fun absorb(changed: Changed, kind: Dirty): List<Utf16Range> {
         val before = length
         length = document.utf16Len().toInt()
         part = null
         val at = changed.at.toInt()
         val removed = changed.removed.toInt()
         val added = changed.added.toInt()
-        if (!follow(at, removed, added, moved = length - before)) {
+        val followed = follow(at, removed, added, moved = length - before)
+        if (!followed) {
             list = ArrayList(document.blocks())
             looks = MutableList(list.size) { null }
         }
         for (index in changed.reread) {
             if (index.toInt() < looks.size) looks[index.toInt()] = null
         }
-        if (edited == null) return listOf(Utf16Range(0, length))
+        val edited = when (kind) {
+            is Dirty.All -> return listOf(Utf16Range(0, length))
+            is Dirty.Blocks -> if (followed) null else return listOf(Utf16Range(0, length))
+            is Dirty.Around -> kind.range
+        }
         // What lies between the blocks either side of the new ones, which
         // covers what the old blocks held and any blank lines that took
         // their place.
         val start = if (at > 0) blocks[at - 1].range.to.toInt() else 0
         val stop = if (at + added < blocks.size) blocks[at + added].range.from.toInt() else length
         val dirty = ArrayList<Utf16Range>()
-        dirty.add(Utf16Range(start, maxOf(stop, start)).covering(edited))
+        val between = Utf16Range(start, maxOf(stop, start))
+        dirty.add(if (edited == null) between else between.covering(edited))
         for (index in changed.reread) {
             if (index.toInt() < blocks.size) dirty.add(blocks[index.toInt()].range.utf16)
         }
