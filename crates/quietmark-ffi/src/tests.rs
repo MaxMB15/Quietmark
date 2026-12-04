@@ -477,6 +477,36 @@ fn a_mark_moves_snaps_and_widens_in_utf16() {
 }
 
 #[test]
+fn setting_marks_names_each_block_a_mark_came_or_went_on() {
+    // A mark over a plain word reads as the word did, but its block is
+    // named all the same, by its index, with offsets in UTF-16.
+    let document = Document::new("😀 a\n\nb\n\nc\n\nd".into(), note_options());
+    let mark = |id: &str, from: u32| Mark {
+        id: id.into(),
+        range: range(from, from + 1),
+        kind: "file".into(),
+    };
+    let only = |reread: Vec<u32>| Changed {
+        reread,
+        ..Changed::default()
+    };
+    assert_eq!(
+        document.set_marks(vec![mark("a", 3), mark("d", 12)]),
+        only(vec![0, 3])
+    );
+    assert_eq!(document.set_marks(vec![mark("d", 12)]), only(vec![0]));
+    assert_eq!(
+        document.set_marks(vec![mark("b", 6), mark("d", 12)]),
+        only(vec![1])
+    );
+    assert_eq!(
+        document.set_marks(vec![mark("b", 6), mark("d", 12)]),
+        only(Vec::new())
+    );
+    assert_eq!(document.set_marks(Vec::new()), only(vec![1, 3]));
+}
+
+#[test]
 fn a_document_opened_with_marks_reads_as_one_given_them_after() {
     let text = "😀 a *@main.rs* b\n\n```\nc".to_owned();
     // Out of order, and one off the text, which is left out.

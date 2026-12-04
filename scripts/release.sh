@@ -11,7 +11,9 @@
 #   1. writes the version into every file (scripts/version.mjs), commits
 #      "chore: 0.2.0" on dev and pushes it;
 #   2. waits for CI on that commit;
-#   3. merges dev into main, pushes main, tags v0.2.0 and pushes the tag;
+#   3. merges dev into main, pushes main, tags v0.2.0 and pushes the tag
+#      (a pre-release such as 0.2.0-next.0 is tagged on dev instead, and
+#      npm gets it under the next tag);
 #   4. waits for the release workflow, which stages the three packages;
 #   5. approves each staged version, quietmark first, so no package goes
 #      out before the one it depends on. npm asks for 2FA on each, through
@@ -149,11 +151,17 @@ git push -q origin dev
 echo "== Waiting for CI"
 watch_run "$(run_for ci.yml "$(git rev-parse HEAD)")" CI
 
-echo "== Merging dev into main and tagging v$version"
-git checkout -q main
-git merge -q --ff-only origin/main
-git merge -q --no-ff dev -m "Merge branch 'dev' into main for $version"
-git push -q origin main
+if [[ "$version" == *-* ]]; then
+  # A pre-release leaves main alone: main holds released versions only.
+  # publish.sh stages it under npm's next tag.
+  echo "== Tagging v$version on dev"
+else
+  echo "== Merging dev into main and tagging v$version"
+  git checkout -q main
+  git merge -q --ff-only origin/main
+  git merge -q --no-ff dev -m "Merge branch 'dev' into main for $version"
+  git push -q origin main
+fi
 git tag -a "v$version" -m "$version"
 git push -q origin "v$version"
 git checkout -q dev

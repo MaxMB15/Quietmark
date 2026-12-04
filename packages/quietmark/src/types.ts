@@ -224,7 +224,8 @@ export interface BlockLook {
  * Which blocks a change drew differently, by index. The blocks from `at`
  * up to `at + removed` before the change are gone, the ones from `at` up to
  * `at + added` after it stand in their place, and the ones in `reread` kept
- * their text but read differently.
+ * their text but read differently, or, from `setMarks`, a mark on them came
+ * or went.
  */
 export interface Changed {
   at: number;

@@ -568,6 +568,20 @@ fn assert_changed(
     shift: &Shift,
     context: &str,
 ) {
+    assert_changed_with(old, new, changed, shift, &[], context);
+}
+
+/// Checks `changed` as [`assert_changed`] does, with the blocks in `also`,
+/// by their index after the change, read again even where they read as
+/// they did.
+fn assert_changed_with(
+    old: &[BlockLook],
+    new: &[BlockLook],
+    changed: &Changed,
+    shift: &Shift,
+    also: &[usize],
+    context: &str,
+) {
     let Changed {
         at,
         removed,
@@ -590,7 +604,7 @@ fn assert_changed(
         assert_eq!(before.range, after.range, "block {index} moved{context}");
         assert_eq!(before.line, after.line, "block {index} moved{context}");
         assert_eq!(
-            before.look != after.look,
+            before.look != after.look || also.contains(&index),
             reread.contains(&index),
             "block {index} reread wrong{context}"
         );
@@ -609,7 +623,7 @@ fn assert_changed(
             "block {index}{context}"
         );
         assert_eq!(
-            before.look != after.look,
+            before.look != after.look || also.contains(&index),
             reread.contains(&index),
             "block {index} reread wrong{context}"
         );
@@ -866,6 +880,7 @@ fn fences_toggled_read_as_a_new_document_does() {
                 "\nround {round} step {step}, seed {seed}, before {before:?}, marks {:?}, options {options:?}",
                 document.marks()
             );
+            let old_marks = document.marks().to_vec();
             let mut marked = None;
             let (range, insert): (Range, String) = match open {
                 // Most often the opener comes off again, whole or by its
@@ -960,6 +975,7 @@ fn fences_toggled_read_as_a_new_document_does() {
             };
             let range = document.widen(range);
             text.replace_range(range.from..range.to, &insert);
+            let set = marked.is_some();
             let changed = match marked {
                 Some(changed) => changed,
                 None => document.replace(range, &insert),
@@ -974,7 +990,9 @@ fn fences_toggled_read_as_a_new_document_does() {
                 "blocks differ from a new document's for {text:?}{context}"
             );
             assert_reads_whole(&document, &context);
-            if !(before == text && changed == Changed::default()) {
+            if set {
+                assert_marks_changed(&old, &old_marks, &document, &changed, &context);
+            } else if !(before == text && changed == Changed::default()) {
                 assert_changed(&old, document.blocks(), &changed, &shift, &context);
             }
         }
@@ -988,6 +1006,52 @@ fn shift_of(before: &str, edit: Range, insert: &str) -> Shift {
         inserted: insert.len(),
         lines_removed: lines(&before[edit.from..edit.to]),
         lines_added: lines(insert),
+    }
+}
+
+/// Checks what `set_marks` gave, from blocks `old` and marks `old_marks`
+/// to the document's: as [`assert_changed`] checks a change, with every
+/// block a mark that came or went touches read again too. A run starts and
+/// ends on blocks that start or end elsewhere, and is at 0 when empty, so
+/// one answer fits however the marks read.
+fn assert_marks_changed(
+    old: &[BlockLook],
+    old_marks: &[Mark],
+    document: &Document,
+    changed: &Changed,
+    context: &str,
+) {
+    let new = document.blocks();
+    let marks = document.marks();
+    let came_or_went: Vec<&Mark> = (old_marks.iter())
+        .filter(|mark| !marks.contains(mark))
+        .chain(marks.iter().filter(|mark| !old_marks.contains(mark)))
+        .collect();
+    let touched: Vec<usize> = (0..new.len())
+        .filter(|&index| {
+            let block = new[index].range;
+            (came_or_went.iter())
+                .any(|mark| block.from < mark.range.to && mark.range.from < block.to)
+        })
+        .collect();
+    let same = shift_of(document.text(), Range::caret(0), "");
+    assert_changed_with(old, new, changed, &same, &touched, context);
+    let (at, removed, added) = (changed.at, changed.removed, changed.added);
+    let kept = |before: &BlockLook, after: &BlockLook| {
+        before.range == after.range && before.line == after.line
+    };
+    if removed == 0 && added == 0 {
+        assert_eq!(at, 0, "an empty run away from 0{context}");
+    } else if removed > 0 && added > 0 {
+        assert!(
+            !kept(&old[at], &new[at]),
+            "the run starts on a kept block{context}"
+        );
+        let (last_old, last_new) = (&old[at + removed - 1], &new[at + added - 1]);
+        assert!(
+            !kept(last_old, last_new),
+            "the run ends on a kept block{context}"
+        );
     }
 }
 
@@ -1313,7 +1377,6 @@ fn setting_marks_reads_only_around_what_they_change() {
     let text = "a\n\nb *x* c\n\nd\n\ne *y* f\n\ng";
     let options = Options::note();
     let mut document = Document::new(text, options.clone());
-    let same = shift_of(text, Range::caret(0), "");
     let x = text.find("*x*").unwrap();
     let y = text.find("*y*").unwrap();
     for marks in [
@@ -1323,10 +1386,10 @@ fn setting_marks_reads_only_around_what_they_change() {
         vec![pill("y", y, y + 3)],
         Vec::new(),
     ] {
-        let old = document.blocks().to_vec();
+        let (old, old_marks) = (document.blocks().to_vec(), document.marks().to_vec());
         let changed = document.set_marks(marks);
         let context = format!(", marks {:?}", document.marks());
-        assert_changed(&old, document.blocks(), &changed, &same, &context);
+        assert_marks_changed(&old, &old_marks, &document, &changed, &context);
         let last = document.blocks().len() - 1;
         let touched = |index: usize| {
             changed.reread.contains(&index)
@@ -1339,24 +1402,82 @@ fn setting_marks_reads_only_around_what_they_change() {
     }
 }
 
+/// A mark over plain words reads as the words did, but a view draws it, so
+/// setting marks names each block a mark came or went on, one or many, far
+/// apart or side by side, and no other.
+#[test]
+fn setting_marks_names_each_block_a_mark_came_or_went_on() {
+    let text = (0..40)
+        .map(|n| format!("p{n} word"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let word = |n: usize| {
+        let at = text.find(&format!("p{n} word")).unwrap() + format!("p{n} ").len();
+        pill(&format!("m{n}"), at, at + "word".len())
+    };
+    let mut document = Document::new(&text, Options::note());
+    let mut set = |marks: Vec<Mark>| {
+        let (old, old_marks) = (document.blocks().to_vec(), document.marks().to_vec());
+        let changed = document.set_marks(marks);
+        let context = format!(", marks {old_marks:?} then {:?}", document.marks());
+        assert_marks_changed(&old, &old_marks, &document, &changed, &context);
+        assert_eq!(
+            (changed.at, changed.removed, changed.added),
+            (0, 0, 0),
+            "{context}"
+        );
+        changed.reread
+    };
+    // One block, then two far apart, each way.
+    assert_eq!(set(vec![word(7)]), [7]);
+    assert_eq!(set(Vec::new()), [7]);
+    assert_eq!(set(vec![word(0), word(20)]), [0, 20]);
+    assert_eq!(set(Vec::new()), [0, 20]);
+    assert_eq!(set(vec![word(0)]), [0]);
+    assert_eq!(set(vec![word(0), word(20)]), [20]);
+    // One goes and one comes at once.
+    assert_eq!(set(vec![word(20), word(30)]), [0, 30]);
+    // Blocks side by side, which read again together.
+    assert_eq!(set(vec![word(3), word(4), word(20), word(30)]), [3, 4]);
+    assert_eq!(set(vec![word(4), word(20), word(30)]), [3]);
+    // The same marks again change nothing.
+    assert_eq!(set(vec![word(4), word(20), word(30)]), Vec::<usize>::new());
+    // A mark that keeps its range but not its id or kind came anew.
+    let renamed = Mark {
+        id: "other".into(),
+        ..word(20)
+    };
+    assert_eq!(set(vec![word(4), renamed.clone(), word(30)]), [20]);
+    let kind = Mark {
+        kind: "file".into(),
+        ..word(30)
+    };
+    assert_eq!(set(vec![word(4), renamed, kind]), [30]);
+    // A mark over a break between blocks touches both.
+    let across = Range::new(word(5).range.from, word(6).range.to);
+    assert_eq!(
+        set(vec![pill("x", across.from, across.to)]),
+        [4, 5, 6, 20, 30]
+    );
+}
+
 #[test]
 fn a_mark_over_a_fence_gives_back_what_it_took() {
     let text = "a\n\n```\nb\n\n- c\n\nd";
     let options = Options::note();
     let mut document = Document::new(text, options.clone());
-    let same = shift_of(text, Range::caret(0), "");
     let fence = text.find("```").unwrap();
     let old = document.blocks().to_vec();
     let changed = document.set_marks(vec![pill("f", fence, fence + 3)]);
-    assert_changed(&old, document.blocks(), &changed, &same, "");
+    assert_marks_changed(&old, &[], &document, &changed, "");
     // The opener reads as text, so `b` joins it and the rest split out.
     assert_eq!(document.blocks().len(), 4);
     let fresh = Document::with_marks(text, options.clone(), document.marks().to_vec());
     assert_eq!(document.blocks(), fresh.blocks());
     assert_reads_whole(&document, "");
-    let old = document.blocks().to_vec();
+    let (old, old_marks) = (document.blocks().to_vec(), document.marks().to_vec());
     let changed = document.set_marks(Vec::new());
-    assert_changed(&old, document.blocks(), &changed, &same, "");
+    assert_marks_changed(&old, &old_marks, &document, &changed, "");
     assert_eq!(document.blocks(), Document::new(text, options).blocks());
 }
 
@@ -1369,7 +1490,6 @@ fn setting_marks_reads_as_a_new_document_does() {
     for round in 0..rounds {
         let options = rng.pick(&sets).clone();
         let text = text_of(&mut rng, 6);
-        let same = shift_of(&text, Range::caret(0), "");
         let mut document = Document::new(&text, options.clone());
         let mut made = 0;
         for step in 0..6 {
@@ -1387,10 +1507,9 @@ fn setting_marks_reads_as_a_new_document_does() {
                     marks.push(pill(&format!("m{made}"), from, to));
                 }
             }
-            let old = document.blocks().to_vec();
+            let (old, old_marks) = (document.blocks().to_vec(), document.marks().to_vec());
             let context = format!(
-                "\nround {round} step {step}, seed {seed}, text {text:?}, marks {:?} then {marks:?}, options {options:?}",
-                document.marks()
+                "\nround {round} step {step}, seed {seed}, text {text:?}, marks {old_marks:?} then {marks:?}, options {options:?}"
             );
             let changed = document.set_marks(marks.clone());
             let fresh = Document::with_marks(&text, options.clone(), marks);
@@ -1399,7 +1518,7 @@ fn setting_marks_reads_as_a_new_document_does() {
             assert_reads_whole(&document, &context);
             assert_reads_whole(&fresh, &context);
             assert_written(&document.look(), &context);
-            assert_changed(&old, document.blocks(), &changed, &same, &context);
+            assert_marks_changed(&old, &old_marks, &document, &changed, &context);
         }
     }
 }
