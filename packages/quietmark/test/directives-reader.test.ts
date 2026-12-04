@@ -34,6 +34,11 @@
 //   line.
 // - A directive inside the label or attributes of a text or leaf directive
 //   that draws draws as part of it.
+//
+// A leaf or container below the top, and the containers from where the two
+// close them differently, are said when left out: a corpus case that has
+// one gets a skipped test naming it, and the generated texts print how many
+// have one, with some of their seeds.
 
 import { directiveFromMarkdown } from "mdast-util-directive";
 import { fromMarkdown } from "mdast-util-from-markdown";
@@ -59,8 +64,8 @@ interface Found {
 
 /** A directive the reader finds, and where in the tree it is. */
 interface Read extends Found {
-  /** Its parent is the document. */
-  top: boolean;
+  /** Its parent's node type, `root` at the top. */
+  parent: string;
   /** A container with its closing line. */
   closed: boolean;
   /** It has braces for attributes, empty or not. */
@@ -140,7 +145,7 @@ function read(text: string, extension: Extension): Read[] {
     }
   }
   const found: Read[] = [];
-  const visit = (node: Node, top: boolean) => {
+  const visit = (node: Node, parent: string) => {
     const form = FORMS[node.type];
     if (form && node.name !== undefined && node.position) {
       const from = node.position.start.offset ?? 0;
@@ -152,15 +157,15 @@ function read(text: string, extension: Extension): Read[] {
         to,
         label: labels.get(from) ?? null,
         attributes: cleaned(node.attributes ?? {}),
-        top,
+        parent,
         closed: fences.get(from) === 2,
         braces: braces.has(from),
         indented: starts.some((at) => from <= at && at < to && at > 0 && text[at - 1] !== "\n"),
       });
     }
-    for (const child of node.children ?? []) visit(child, node.type === "root");
+    for (const child of node.children ?? []) visit(child, node.type);
   };
-  visit(tree as Node, false);
+  visit(tree as Node, "");
   return found;
 }
 
@@ -313,38 +318,71 @@ function body(text: string, container: Found): string {
   return opened < closing ? text.slice(opened, closing) : "";
 }
 
-/** What the core should find of what the reader finds. */
-function wanted(text: string): Found[] {
+/** A directive the reader finds and the check leaves out, and why. */
+interface Left {
+  one: Read;
+  why: string;
+}
+
+/** Where a leaf or container below the top is, by its parent's node type. */
+const PLACES: Record<string, string> = {
+  listItem: "in a list item",
+  blockquote: "in a quote",
+  containerDirective: "in a container",
+};
+
+function told({ one, why }: Left): string {
+  return `${one.form} ${one.name} at ${one.from}..${one.to} ${why}`;
+}
+
+/**
+ * What the core should find of what the reader finds, and what of the rest
+ * the check leaves out because the two read it differently on purpose: a
+ * leaf or a container below the top, which the core leaves as text, and the
+ * containers from where the two close them differently.
+ */
+function wanted(text: string): { found: Found[]; left: Left[] } {
   const all = read(text, WITH_CONTAINERS).filter((one) => one.form === "container");
+  const left: Left[] = [];
   // Where the two close containers differently, every container after
   // differs too, so the check stops there.
   const containers: Read[] = [];
-  for (const one of all.filter((one) => one.top)) {
+  let stopped = false;
+  for (const one of all.filter((one) => one.parent === "root")) {
     const holdsOpen = all.some(
       (inner) => !inner.closed && one.from < inner.from && inner.to <= one.to,
     );
-    if (one.indented || holdsOpen) break;
-    if (one.closed && (one.label !== null || one.braces || body(text, one).trim() !== "")) {
+    stopped ||= one.indented || holdsOpen;
+    if (stopped) left.push({ one, why: "at or past a container the readers close differently" });
+    else if (one.closed && (one.label !== null || one.braces || body(text, one).trim() !== "")) {
       containers.push(one);
     }
   }
-  const rest = read(text, WITHOUT_CONTAINERS).filter((one) =>
-    one.form === "text" ? !text.slice(one.from, one.to).includes("\n") : one.top,
+  const rest = read(text, WITHOUT_CONTAINERS);
+  for (const one of [...all, ...rest.filter((one) => one.form === "leaf")]) {
+    if (one.parent !== "root") left.push({ one, why: PLACES[one.parent] ?? `in a ${one.parent}` });
+  }
+  const kept = rest.filter((one) =>
+    one.form === "text" ? !text.slice(one.from, one.to).includes("\n") : one.parent === "root",
   );
-  const whole = rest.filter((one) => one.form !== "text" || one.label !== null);
-  return [
-    ...containers,
-    ...rest.filter((one) => !whole.some((outer) => outer.from < one.from && one.to <= outer.to)),
-  ]
-    .map(({ top: _, closed: __, braces: ___, indented: ____, ...one }) => one)
-    .sort((a, b) => a.from - b.from || a.to - b.to);
+  const whole = kept.filter((one) => one.form !== "text" || one.label !== null);
+  return {
+    found: [
+      ...containers,
+      ...kept.filter((one) => !whole.some((outer) => outer.from < one.from && one.to <= outer.to)),
+    ]
+      .map(({ parent: _, closed: __, braces: ___, indented: ____, ...one }) => one)
+      .sort((a, b) => a.from - b.from || a.to - b.to),
+    left: left.sort((a, b) => a.one.from - b.one.from || a.one.to - b.one.to),
+  };
 }
 
 function compare(text: string) {
-  const reader = sorted(wanted(text));
+  const { found, left } = wanted(text);
+  const reader = sorted(found);
   const all = names(text);
   for (const one of reader) all.add(one.name);
-  return { reader, core: core(text, all) };
+  return { reader, core: core(text, all), left };
 }
 
 describe("directives as the reader finds them", () => {
@@ -357,11 +395,15 @@ describe("directives as the reader finds them", () => {
   for (const one of cases) {
     const step = one.steps.find((step) => step.kind === "text");
     if (!step) continue;
-    it(`corpus/${one.file}:${step.line} ${one.name}`, () => {
-      const { text } = carets(step.body);
+    const title = `corpus/${one.file}:${step.line} ${one.name}`;
+    const { text } = carets(step.body);
+    it(title, () => {
       const { reader, core } = compare(text);
       expect(core, JSON.stringify(text)).toEqual(reader);
     });
+    // What the check leaves out shows as a skipped test that names it.
+    const { left } = wanted(text);
+    if (left.length > 0) it.skip(`${title} leaves out ${left.map(told).join("; ")}`);
   }
 
   // Each text takes some milliseconds, so a run checks a share of them
@@ -371,15 +413,24 @@ describe("directives as the reader finds them", () => {
   it(`in ${seeds} generated texts`, { timeout: 120_000 }, () => {
     const failures: string[] = [];
     const forms = { container: 0, leaf: 0, text: 0 };
+    const skipped = new Map<string, number[]>();
     for (let seed = 1; seed <= seeds; seed++) {
       const text = generated(seed);
-      const { reader, core } = compare(text);
+      const { reader, core, left } = compare(text);
       for (const one of reader) forms[one.form]++;
+      for (const why of new Set(left.map((one) => one.why))) {
+        skipped.set(why, [...(skipped.get(why) ?? []), seed]);
+      }
       if (JSON.stringify(reader) !== JSON.stringify(core)) {
         failures.push(
           `seed ${seed}: ${JSON.stringify(text)}\n  reader: ${JSON.stringify(reader)}\n  core:   ${JSON.stringify(core)}`,
         );
       }
+    }
+    // What the check leaves out is said rather than passed over.
+    for (const [why, at] of skipped) {
+      const some = at.slice(0, 5).join(", ") + (at.length > 5 ? " and more" : "");
+      console.info(`${at.length} of ${seeds} texts have a directive ${why}, left out: seeds ${some}`);
     }
     expect(failures.slice(0, 20).join("\n"), `${failures.length} texts differ`).toBe("");
     // Every form turns up often enough that agreeing means something.

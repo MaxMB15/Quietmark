@@ -7,6 +7,9 @@ that form, and anything else stays text. A text directive draws in its
 place as a formula does, and a leaf or container draws whole as a block
 does.
 
+One known limit: a leaf or container draws only at the top, not in a list
+item or a quote, where remark-directive reads one too.
+
 # Text directives
 
 ## A registered text directive draws in its place
@@ -722,6 +725,42 @@ Mind the step.
 :::
 
 after‸
+```
+
+## A container in a list item or a quote stays text
+
+Only a container whose fences start their lines at the top draws, the
+known limit above.
+
+```options
+directive note container
+```
+
+```text
+- :::note
+  Mind the step.
+  :::
+
+> :::note
+> Mind the step.
+> :::
+
+after‸
+```
+
+```view
+• :::note
+  Mind the step.
+  :::
+
+:::note
+Mind the step.
+:::
+
+after‸
+```
+
+```directives
 ```
 
 ## A closing line in a code fence inside a container is code
