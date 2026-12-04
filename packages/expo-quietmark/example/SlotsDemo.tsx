@@ -45,10 +45,13 @@ Tap this note to edit its source.
 `;
 }
 
-/** A card taller than the screen. */
+/**
+ * A card taller than the screen. A container with neither a body nor
+ * attributes stays text, so the rows go in an attribute.
+ */
 const TALL = `## A tall card
 
-:::tall
+:::tall{rows=10}
 :::
 `;
 
@@ -141,14 +144,15 @@ function Note({ slot }: { slot: Unstable_Slot }) {
   );
 }
 
-function Tall() {
+function Tall({ slot }: { slot: Unstable_Slot }) {
   useCounted();
   const { height } = useWindowDimensions();
+  const rows = Number(/rows=(\d+)/.exec(slot.attributes)?.[1] ?? 10);
   return (
     <View style={[styles.tall, { height: Math.round(height * 1.5) }]}>
-      {Array.from({ length: 10 }, (_, index) => (
+      {Array.from({ length: rows }, (_, index) => (
         <Text key={index} style={styles.tallText}>
-          Tall card, row {index + 1} of 10
+          Tall card, row {index + 1} of {rows}
         </Text>
       ))}
     </View>
@@ -200,7 +204,7 @@ export function SlotsDemo({
       render: (slot) => {
         if (slot.kind === "inline") return <Formula slot={slot} />;
         if (slot.name === "counter") return <Counter slot={slot} colors={colors} />;
-        if (slot.name === "tall") return <Tall />;
+        if (slot.name === "tall") return <Tall slot={slot} />;
         return <Note slot={slot} />;
       },
       interactive: (slot) => slot.name === "counter",
