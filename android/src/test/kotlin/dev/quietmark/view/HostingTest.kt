@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.Scroller
 import dev.quietmark.Cards
 import dev.quietmark.GlyphSpan
 import dev.quietmark.InlineAtom
@@ -31,6 +32,7 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 import kotlin.math.roundToInt
 
 /**
@@ -227,6 +229,76 @@ class HostingTest {
         assertEquals(view.totalPaddingTop + 40f + margin(view), box.translationY)
         view.scrollTo(0, view.layout.getLineBottom(line) + 10)
         assertEquals(View.INVISIBLE, box.visibility)
+    }
+
+    /**
+     * A fling moves the text as the view draws, through its scroller,
+     * which doesn't report a scroll change. The view moves with it.
+     */
+    @Test
+    fun aHostedViewMovesWithAFling() {
+        val box = Box(activity, 0, 120)
+        val filler = (1..40).joinToString("\n\n") { "Line $it" }
+        val view = editor("$filler\n\n$$\nx^2\n$$\n\nafter", block = { if (math(it)) box else null })
+        val span = card(view)
+        val line = view.layout.getLineForOffset((view.text as Spanned).getSpanStart(span))
+        view.scrollTo(0, view.layout.getLineTop(line) - 300)
+        assertEquals(cardTop(view, span), box.translationY)
+        val scroller = Scroller(activity)
+        view.setScroller(scroller)
+        scroller.startScroll(0, view.scrollY, 0, 200, 1000)
+        var moved = false
+        repeat(20) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+            val before = view.scrollY
+            // As drawing a frame does.
+            view.computeScroll()
+            moved = moved || view.scrollY != before
+            assertEquals("at scroll ${view.scrollY}", cardTop(view, span), box.translationY)
+        }
+        assertTrue("the scroller didn't move the text", moved)
+    }
+
+    /**
+     * A drag that starts on a card's view, as an app hands the editor when
+     * its view doesn't keep it, scrolls the text and leaves the block and
+     * the caret alone.
+     */
+    @Test
+    fun aDragFromAHostedCardScrolls() {
+        val box = Box(activity, 0, 120)
+        val asked = Asked()
+        val before = (1..40).joinToString("\n\n") { "Line $it" }
+        val after = (41..80).joinToString("\n\n") { "Line $it" }
+        val view = editor("$before\n\n$$\nx^2\n$$\n\nbelow\n\n$after", asked, block = { if (math(it)) box else null })
+        assertTrue(view.requestFocus())
+        val span = card(view)
+        val line = view.layout.getLineForOffset((view.text as Spanned).getSpanStart(span))
+        view.scrollTo(0, view.layout.getLineTop(line) - 150)
+        val caret = (view.text as Spanned).indexOf("below")
+        view.setSelection(caret)
+        settle()
+        assertEquals(View.VISIBLE, box.visibility)
+        val x = box.translationX + box.width / 2f
+        val y = box.translationY + box.height / 2f
+        val scrolled = view.scrollY
+        val time = SystemClock.uptimeMillis()
+        val events = listOf(
+            MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, x, y, 0),
+            MotionEvent.obtain(time, time + 16, MotionEvent.ACTION_MOVE, x, y - 40, 0),
+            MotionEvent.obtain(time, time + 32, MotionEvent.ACTION_MOVE, x, y - 80, 0),
+            MotionEvent.obtain(time, time + 300, MotionEvent.ACTION_UP, x, y - 80, 0),
+        )
+        for (event in events) {
+            view.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        idle()
+        assertEquals(scrolled + 80, view.scrollY)
+        assertTrue(asked.pressed.isEmpty())
+        assertEquals(caret, view.selectionStart)
+        assertSame(layer, box.parent)
+        assertEquals(cardTop(view, span), box.translationY)
     }
 
     @Test

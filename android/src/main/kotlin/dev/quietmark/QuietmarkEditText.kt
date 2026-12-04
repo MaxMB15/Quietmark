@@ -169,6 +169,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private var hostRectsDirty = true
     private val hostOrigin = PointF()
 
+    /** How far the text had scrolled when the hosted views were last placed. */
+    private var placedScrollX = 0
+    private var placedScrollY = 0
+
     // The platform's constructor calls overridden methods before this
     // class's fields exist; they wait for this.
     private var ready = false
@@ -665,9 +669,15 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
     override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
         super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
-        // A fling scrolls while the view draws, before the layer draws the
-        // hosted views, so they move in the same frame.
         if (ready) placeHostedViews()
+    }
+
+    override fun computeScroll() {
+        super.computeScroll()
+        // A fling moves the text here, as the view draws, and doesn't call
+        // onScrollChanged. The layer draws the hosted views after the
+        // editor, so they move in the same frame.
+        if (ready && (scrollX != placedScrollX || scrollY != placedScrollY)) placeHostedViews()
     }
 
     private fun checkWidth() {
@@ -913,6 +923,8 @@ open class QuietmarkEditText @JvmOverloads constructor(
         val layout = layout ?: return
         val editable = text ?: return
         if (!originIn(layer, hostOrigin)) return
+        placedScrollX = scrollX
+        placedScrollY = scrollY
         val relocate = hostRectsDirty
         hostRectsDirty = false
         val top = (scrollY - totalPaddingTop).toFloat()
