@@ -121,6 +121,7 @@ describe("options", () => {
       images: true,
       html: true,
       blocks: [{ fence: "mermaid" }],
+      directives: [],
       maxBlock: 50_000,
     });
     expect(messageOptions().bullets).toBe(false);

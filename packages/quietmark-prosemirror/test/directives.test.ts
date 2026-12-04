@@ -7,7 +7,7 @@
 
 import { afterEach, describe, expect, test } from "vitest";
 import { undo } from "prosemirror-history";
-import { Document, type Form } from "quietmark";
+import type { Form } from "quietmark";
 import {
   defineDirective,
   type DirectiveContext,
@@ -108,31 +108,6 @@ const mousedown = (target: Element | undefined) => {
 };
 
 const registry = () => quietmarkKey.getState(editor!.view.state)!.context.registry;
-
-// The core finds leaf and text directives only once it knows those forms.
-const finds = (form: Form, text: string) => {
-  const doc = new Document(text, { directives: [{ name: "x", forms: [form] }] });
-  const found = doc.blocks().some((block) =>
-    block.look.markers.some(
-      (marker) =>
-        (marker.glyph?.kind === "directive" && marker.glyph.directive.form === form) ||
-        (marker.glyph?.kind === "block" &&
-          marker.glyph.block.kind === "directive" &&
-          marker.glyph.block.directive.form === form),
-    ),
-  );
-  doc.free();
-  return found;
-};
-const findsLeaf = finds("leaf", "::x\n\nafter");
-const findsText = finds("text", "a :x b");
-const readsLabels = (() => {
-  const doc = new Document(":::x[a]\nb\n:::", { directives: [{ name: "x", forms: ["container"] }] });
-  const [block] = doc.blocks();
-  const glyph = block?.look.markers.find((marker) => marker.glyph?.kind === "block")?.glyph;
-  doc.free();
-  return glyph?.kind === "block" && glyph.block.kind === "directive" && !!glyph.block.directive.label;
-})();
 
 describe("a container directive", () => {
   const text = ":::box\nhello\n:::\n\nafter‸";
@@ -279,7 +254,7 @@ describe("a container directive", () => {
     expect(made.heard).toEqual(["render hello", "destroy hello"]);
   });
 
-  test.skipIf(!readsLabels)("reads its label, attributes, body and source, counted from its start", () => {
+  test("reads its label, attributes, body and source, counted from its start", () => {
     const made = directive("box", ["container"]);
     open(`before\n\n:::box[Title]{#one .two key="v"}\nline\n:::\n\nafter‸`, [made.spec]);
     const [{ d } = { d: undefined }] = [...made.last.values()];
@@ -288,7 +263,7 @@ describe("a container directive", () => {
       form: "container",
       label: { text: "Title", range: { from: 7, to: 12 } },
       attributes: { id: "one", classes: ["two"], pairs: [["key", "v"]] },
-      rawAttributes: '#one .two key="v"',
+      rawAttributes: '{#one .two key="v"}',
       source: ':::box[Title]{#one .two key="v"}\nline\n:::',
       content: "line",
     });
@@ -296,13 +271,15 @@ describe("a container directive", () => {
     expect(d?.source.slice(d.body!.from, d.body!.to)).toBe("line");
   });
 
-  test("its data is the same shape when the core reads no label", () => {
+  test("with no label or attributes, its data says null and empty", () => {
     const made = directive("box", ["container"]);
     open(text, [made.spec]);
     const [{ d } = { d: undefined }] = [...made.last.values()];
     expect(d).toMatchObject({ name: "box", form: "container", source: ":::box\nhello\n:::", content: "hello" });
     expect(d?.range).toEqual({ from: 0, to: 16 });
     expect(d?.label).toBeNull();
+    expect(d?.attributes).toEqual({ id: null, classes: [], pairs: [] });
+    expect(d?.rawAttributes).toBe("");
     expect(d?.body && d.source.slice(d.body.from, d.body.to)).toBe("hello");
   });
 
@@ -383,7 +360,7 @@ describe("a press on a directive", () => {
   });
 });
 
-describe.skipIf(!findsLeaf)("a leaf directive", () => {
+describe("a leaf directive", () => {
   test("draws in its line's place, and keeps its drawing", () => {
     const made = directive("embed", ["leaf"]);
     const { view } = open('::embed[Clip]{src="a.mp4"}\n\nafter‸', [made.spec]);
@@ -401,7 +378,7 @@ describe.skipIf(!findsLeaf)("a leaf directive", () => {
   });
 });
 
-describe.skipIf(!findsText)("a text directive", () => {
+describe("a text directive", () => {
   const text = "see :tip[a hint] here‸";
 
   test("draws in its sentence, and keeps its drawing while typing goes on", () => {

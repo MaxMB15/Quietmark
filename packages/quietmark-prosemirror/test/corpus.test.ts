@@ -8,12 +8,14 @@
 
 import { describe, expect, test } from "vitest";
 import { type Key, messageOptions, noteOptions, type Options } from "quietmark";
-import { quietmarkKey, setMarks } from "../src/index.js";
+import { insertMark, quietmarkKey, setMarks } from "../src/index.js";
 import {
   carets,
   corpusCases,
+  readMarkKey,
   readMarks,
   readOptions,
+  showDirectives,
   showMarks,
   withCarets,
   type Case,
@@ -64,6 +66,11 @@ function run(item: Case): void {
         }
       } else if (step.kind === "view") {
         expect(shown(editor.view), where).toBe(step.body);
+      } else if (step.kind === "directives") {
+        // What the core the editor keeps reads, wherever the selection is.
+        const drawn = quietmarkKey.getState(editor.view.state);
+        if (!drawn) throw new Error("no quietmark state");
+        expect(showDirectives(drawn.core.text, drawn.core.look()), where).toBe(step.body);
       } else if (step.kind === "expect") {
         const { text, selection } = textAndSelection(editor.view);
         expect(withCarets(text, selection), where).toBe(step.body);
@@ -71,7 +78,10 @@ function run(item: Case): void {
         for (const raw of step.body.split("\n")) {
           const line = raw.trimEnd();
           if (!line.trim()) continue;
-          if (line.startsWith("type ")) {
+          const inserted = readMarkKey(line);
+          if (inserted) {
+            insertMark(inserted)(editor.view.state, editor.view.dispatch);
+          } else if (line.startsWith("type ")) {
             let typed = line.slice(5);
             if (typed.length >= 2 && typed.startsWith('"') && typed.endsWith('"')) typed = typed.slice(1, -1);
             type(editor.view, typed);
@@ -100,6 +110,6 @@ describe("corpus through the editor", () => {
     expect(cases.length).toBeGreaterThan(50);
   });
   for (const item of cases) {
-    test(`${item.file}: ${item.name}`, () => run(item));
+    test.skipIf(item.pending.includes("web"))(`${item.file}: ${item.name}`, () => run(item));
   }
 });

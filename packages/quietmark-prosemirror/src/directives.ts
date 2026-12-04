@@ -95,13 +95,14 @@ export function specFor(specs: DirectiveSpecs, directive: Directive): DirectiveS
 export function directiveData(directive: Directive, text: string): DirectiveData {
   const base = directive.range.from;
   const local = (range: Range): Range => ({ from: range.from - base, to: range.to - base });
-  const { body, label } = directive;
+  const { body, label, attributes } = directive;
   return {
     name: directive.name,
     form: directive.form,
     range: local(directive.range),
     label: label ? { text: label.text, range: local(label.range) } : null,
-    attributes: directive.attributes,
+    // The module leaves out what is missing; the data says null.
+    attributes: { id: attributes.id ?? null, classes: attributes.classes, pairs: attributes.pairs },
     rawAttributes: directive.rawAttributes,
     body: body ? local(body) : null,
     caret: directive.caret - base,
