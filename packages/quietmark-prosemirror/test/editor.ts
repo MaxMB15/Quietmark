@@ -12,6 +12,7 @@ import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { expect } from "vitest";
 import { insertText, quietmark, type QuietmarkOptions, quietmarkKey, selectionOf, toggleTask } from "../src/index.js";
+import { withDirectives } from "../src/core.js";
 import { drawBlock } from "../src/draw.js";
 import { docOf, offsetAt, posAt, schema, textOf } from "../src/schema.js";
 
@@ -73,40 +74,66 @@ const KEY_EVENTS: Record<Key, { key: string; shiftKey?: boolean }> = {
   Right: { key: "ArrowRight" },
 };
 
-// A surrogate pair is one character, two units.
-const isLow = (text: string, at: number) => {
-  const unit = text.charCodeAt(at);
-  return unit >= 0xdc00 && unit <= 0xdfff;
-};
-const before = (text: string, at: number) => (at >= 2 && isLow(text, at - 1) ? at - 2 : Math.max(at - 1, 0));
-const after = (text: string, at: number) => Math.min(isLow(text, at + 1) ? at + 2 : at + 1, text.length);
+/** How many units the character before `at` takes: a surrogate pair is two. */
+function widthBefore(text: string, at: number): number {
+  const low = text.charCodeAt(at - 1);
+  return low >= 0xdc00 && low <= 0xdfff && at >= 2 ? 2 : 1;
+}
+
+/** How many units the character at `at` takes. */
+function widthAt(text: string, at: number): number {
+  return (text.codePointAt(at) ?? 0) > 0xffff ? 2 : 1;
+}
 
 /**
  * Presses a key as the browser would: the editor's handlers first, and
  * where they let it through, what a text box does with it. jsdom edits
- * and moves nothing on its own, so a key the editor leaves alone is done
- * here.
+ * nothing on its own, so a key the editor leaves alone is done here.
  */
-export function press(view: EditorView, pressed: Key): void {
-  const event = new KeyboardEvent("keydown", { ...KEY_EVENTS[pressed], bubbles: true, cancelable: true });
+export function press(view: EditorView, pressed: Key, shiftKey = false): void {
+  const init = { ...KEY_EVENTS[pressed], bubbles: true, cancelable: true };
+  if (shiftKey) init.shiftKey = true;
+  const event = new KeyboardEvent("keydown", init);
   const handled = view.someProp("handleKeyDown", (handle) => handle(view, event));
   if (handled) return;
   const { state } = view;
   const { text, selection } = textAndSelection(view);
   let { from, to } = selection;
-  if (pressed === "Left" || pressed === "Right") {
-    const at = from !== to ? (pressed === "Left" ? from : to) : pressed === "Left" ? before(text, from) : after(text, to);
-    select(view, { from: at, to: at });
-    return;
+  const setCaret = (at: number) => select(view, { from: at, to: at });
+  switch (pressed) {
+    case "Backspace":
+    case "Delete": {
+      if (from === to) {
+        if (pressed === "Backspace") {
+          if (from === 0) return;
+          from -= widthBefore(text, from);
+        } else {
+          if (to === text.length) return;
+          to += widthAt(text, to);
+        }
+      }
+      const tr = state.tr.replace(posAt(state.doc, from), posAt(state.doc, to), Slice.empty);
+      view.dispatch(tr.setSelection(TextSelection.create(tr.doc, posAt(tr.doc, from))));
+      return;
+    }
+    case "Left":
+    case "Right": {
+      const left = pressed === "Left";
+      if (shiftKey) {
+        // The head moves a character, and the anchor stays.
+        const { anchor, head } = state.selection;
+        const at = offsetAt(state.doc, head);
+        const next = left ? Math.max(0, at - widthBefore(text, at)) : Math.min(text.length, at + widthAt(text, at));
+        const tr = state.tr.setSelection(TextSelection.create(state.doc, anchor, posAt(state.doc, next)));
+        view.dispatch(tr);
+      } else if (from !== to) setCaret(left ? from : to);
+      else if (left) setCaret(from === 0 ? 0 : from - widthBefore(text, from));
+      else setCaret(to === text.length ? to : to + widthAt(text, to));
+      return;
+    }
+    default:
+      return;
   }
-  if (pressed !== "Backspace" && pressed !== "Delete") return;
-  if (from === to) {
-    if (pressed === "Backspace") from = before(text, from);
-    else to = after(text, to);
-    if (from === to) return;
-  }
-  const tr = state.tr.replace(posAt(state.doc, from), posAt(state.doc, to), Slice.empty);
-  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, posAt(tr.doc, from))));
 }
 
 /** Types each character in turn, replacing the selection. */
@@ -130,14 +157,18 @@ function widgetText(dom: HTMLElement): string | null {
   if (classList.contains("qm-formula")) return "⟦formula⟧";
   if (classList.contains("qm-pad")) return "";
   if (classList.contains("qm-block")) {
-    const { kind, callout, info, name } = dom.dataset;
+    const { kind, callout, info, name, form } = dom.dataset;
     if (kind === "callout") return `⟦${callout}⟧`;
     if (kind === "fence") return `⟦${info}⟧`;
-    if (kind === "directive") return `⟦:::${name}⟧`;
+    if (kind === "directive") return `⟦${colons(form)}${name}⟧`;
     return `⟦${kind}⟧`;
   }
+  if (classList.contains("qm-directive")) return `⟦${colons(dom.dataset.form)}${dom.dataset.name}⟧`;
   return null;
 }
+
+// A directive's colons in the corpus's notation, by its form.
+const colons = (form: string | undefined): string => (form === "text" ? ":" : form === "leaf" ? "::" : ":::");
 
 /**
  * What the page shows, in the notation of the corpus's `view` fences:
@@ -226,7 +257,7 @@ export function checkEditor(editor: Editor, where: string): void {
     `${where}: the blocks`,
   ).toEqual(fresh);
   for (const [index, look] of fresh.entries()) {
-    const again = drawBlock(state.doc, look, drawn.selection, drawn.context);
+    const again = drawBlock(state.doc, look, drawn.selection, drawn.context, { marks: drawn.marks });
     const block = drawn.blocks[index];
     expect(
       block && { from: block.from, to: block.to, starts: block.starts, key: block.key },
@@ -237,7 +268,10 @@ export function checkEditor(editor: Editor, where: string): void {
       true,
     );
   }
-  expect(shown(view), `${where}: what the page shows`).toBe(
-    coreView(text, selectionOf(state), { ...editor.options }),
-  );
+  expect([...drawn.marks], `${where}: the marks`).toEqual(drawn.core.marks);
+  // The core's view of the text knows no marks, and a mark reads as plain
+  // text; the corpus's own views check those.
+  if (drawn.marks.length > 0) return;
+  const options = withDirectives(editor.options, [...drawn.context.directives.values()]) ?? {};
+  expect(shown(view), `${where}: what the page shows`).toBe(coreView(text, selectionOf(state), { ...options }));
 }

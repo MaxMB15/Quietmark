@@ -181,7 +181,8 @@ describe("corpus", () => {
     expect(cases.length).toBeGreaterThan(50);
   });
   for (const item of cases) {
-    // The binding is the core, so it runs every case, pending for a view or not.
-    test(`${item.file}: ${item.name}`, () => run(item));
+    // The binding is the core, so it runs every case, pending for a view or
+    // not, but one only a view can run: the core keeps no undo history.
+    test.skipIf(item.viewsOnly)(`${item.file}: ${item.name}`, () => run(item));
   }
 });

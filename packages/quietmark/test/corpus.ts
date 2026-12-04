@@ -30,6 +30,11 @@ export interface Case {
   steps: Step[];
   /** The views its prose's `Pending:` line names, which skip it. */
   pending: string[];
+  /**
+   * Whether its prose has an `Only: views` line: it needs what only a view
+   * keeps, such as undo, so the core and its bindings skip it.
+   */
+  viewsOnly: boolean;
 }
 
 export function corpusCases(): Case[] {
@@ -57,7 +62,14 @@ export function parse(source: string, file: string): Case[] {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index] ?? "";
     if (line.startsWith("## ")) {
-      cases.push({ file, name: line.slice(3).trim(), steps: [], pending: [] });
+      cases.push({ file, name: line.slice(3).trim(), steps: [], pending: [], viewsOnly: false });
+      continue;
+    }
+    if (line.startsWith("Only:")) {
+      const only = line.slice(5).trim();
+      if (only !== "views") throw new Error(`corpus/${file}:${index + 1}: an Only: it doesn't know: ${only}`);
+      const last = cases.at(-1);
+      if (last) last.viewsOnly = true;
       continue;
     }
     if (line.startsWith("Pending:")) {
@@ -190,7 +202,7 @@ export function readMarks(text: string, body: string): Mark[] {
 }
 
 /** The marks as a `marks` fence writes them. */
-export function showMarks(text: string, marks: Mark[]): string {
+export function showMarks(text: string, marks: readonly Mark[]): string {
   return marks
     .map((mark) => `${mark.id} ${charsTo(text, mark.range.from)}..${charsTo(text, mark.range.to)} ${mark.kind}`)
     .join("\n");
@@ -226,4 +238,17 @@ export function showDirectives(text: string, look: Look): string {
     lines.push(line);
   }
   return lines.join("\n");
+}
+
+/**
+ * A `mark` line of a `keys` fence: `mark id kind text`, with quotes keeping
+ * spaces at the text's ends.
+ */
+export function readMarkKey(line: string): { id: string; kind: string; text: string } | undefined {
+  if (!line.startsWith("mark ")) return undefined;
+  const match = /^mark (\S+) (\S+) (.+)$/.exec(line);
+  if (!match) throw new Error(`a mark to insert it can't read: ${line}`);
+  const [, id = "", kind = "", raw = ""] = match;
+  const text = raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
+  return { id, kind, text };
 }

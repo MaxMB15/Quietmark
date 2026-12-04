@@ -7,7 +7,7 @@ The caret never rests inside one.
 
 ## Text typed before a mark moves it
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask‸ @main.rs
@@ -31,7 +31,7 @@ file 5..13 file
 
 ## Text typed at a mark's start lands before it
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask ‸@main.rs
@@ -55,7 +55,7 @@ file 5..13 file
 
 ## Text typed at a mark's end lands after it
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask @main.rs‸
@@ -79,7 +79,7 @@ file 4..12 file
 
 ## A caret inside a mark goes to its nearer edge
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask @ma‸in.rs
@@ -95,7 +95,7 @@ Ask ‸@main.rs
 
 ## A caret nearer a mark's end goes to its end
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask @main.r‸s
@@ -111,7 +111,7 @@ Ask @main.rs‸
 
 ## A selection over part of a mark takes all of it
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 As‸k @main.r‸s now
@@ -134,7 +134,7 @@ Asx‸ now
 
 ## Backspace at a mark's end takes the whole mark
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask @main.rs‸ now
@@ -157,7 +157,7 @@ Ask ‸ now
 
 ## Delete at a mark's start takes the whole mark
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask ‸@main.rs now
@@ -180,7 +180,7 @@ Ask ‸ now
 
 ## Backspace past a mark's end takes only a character
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask @main.rs ‸now
@@ -204,7 +204,7 @@ file 4..12 file
 
 ## Backspace between two marks takes the one before
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 @a‸@b
@@ -229,7 +229,7 @@ two 0..2 user
 
 ## The arrows step over a mark
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask ‸@main.rs now
@@ -257,7 +257,7 @@ Ask ‸@main.rs now
 
 ## The arrows move by a character away from a mark
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask‸ @main.rs
@@ -278,7 +278,7 @@ Ask @main.rs‸
 
 ## Inserting a mark puts it at the caret
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask ‸ now
@@ -301,7 +301,7 @@ file 4..12 file
 
 ## Inserting a mark replaces the selection
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 Ask ‸old‸ now
@@ -326,7 +326,7 @@ file 4..12 file
 
 ## Enter after a mark in a list item keeps it
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 - see @main.rs‸
@@ -352,7 +352,7 @@ file 6..14 file
 
 ## Tab moves a mark with its list item
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 - a

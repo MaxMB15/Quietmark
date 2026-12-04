@@ -6,7 +6,7 @@ text around it reads as if the mark were a word.
 
 ## Stars in a mark style nothing
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 See @*notes*.md and *this* now‸
@@ -22,7 +22,7 @@ See @*notes*.md and this now‸
 
 ## A bracket in a mark starts no link
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 [@a](b) x‸
@@ -38,7 +38,7 @@ pill 0..3 user
 
 ## A mark at a line's start starts no block
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 # not a heading‸
@@ -54,7 +54,7 @@ tag 0..1 tag
 
 ## Text around a mark still styles
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 **@bob** says hi‸
@@ -70,7 +70,7 @@ user 2..6 user
 
 ## A mark never draws as a directive
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```options
 directive abbr text
@@ -97,7 +97,7 @@ text abbr 16..24 [y]
 The label and the value read with the mark masked, so its `*` styles
 nothing, and what the directive hands out is the text as written.
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```options
 directive abbr text
@@ -118,7 +118,7 @@ text abbr 0..29 [see @*a*] title="@*a*"
 
 ## A mark keeps its lines
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```text
 one @two
