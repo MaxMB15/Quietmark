@@ -371,10 +371,10 @@ off the text, or overlapping an earlier one. A caret left inside a mark
 moves out. `setMarkdown(text, marks)` sets the text and its marks
 together. The app hears nothing from `setMarks` or `setMarkdown`.
 
-`setMarks` reads the whole text again and draws every line anew, so in a
-long note it costs far more than a keystroke. Call it when the marks
-change, not on every keystroke. `insertMark` reads only the lines it
-touches.
+`setMarks` and `insertMark` read again and draw anew only the lines whose
+marks change, so neither costs more than a keystroke elsewhere in a long
+note. A `marks` option given at the start is read with the text, in one
+pass.
 
 `markStyles` colours each kind. A kind with no style draws with
 `.qm-mark` alone, which uses `--qm-pill`.

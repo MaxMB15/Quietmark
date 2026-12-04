@@ -143,6 +143,39 @@ function redraw(
   return blocks;
 }
 
+/**
+ * `blocks` with each block that holds a mark in only one of `before` and
+ * `after` drawn anew, unless it is new since `prior`. The core names the
+ * blocks that read differently, and a mark over plain text reads the same,
+ * but the editor draws each mark itself.
+ */
+function redrawMarked(
+  drawn: QuietmarkState,
+  doc: Node,
+  prior: readonly Block[],
+  blocks: readonly Block[],
+  selection: Range | null,
+  before: readonly Mark[],
+  after: readonly Mark[],
+): readonly Block[] {
+  const keyOf = (mark: Mark) => `${mark.range.from}:${mark.range.to}:${mark.kind}:${mark.id}`;
+  const was = new Set(before.map(keyOf));
+  const now = new Set(after.map(keyOf));
+  const differ = [...before.filter((mark) => !now.has(keyOf(mark))), ...after.filter((mark) => !was.has(keyOf(mark)))];
+  if (differ.length === 0) return blocks;
+  const stale = new Set(prior);
+  const reread = new Set<number>();
+  for (const mark of differ) {
+    for (const index of blocksTouching(blocks, mark.range)) {
+      const block = blocks[index];
+      if (block && stale.has(block)) reread.add(index);
+    }
+  }
+  if (reread.size === 0) return blocks;
+  const changed = { at: 0, removed: 0, added: 0, reread: [...reread].sort((a, b) => a - b) };
+  return redraw(drawn, doc, blocks, changed, selection, after, null);
+}
+
 /** Every block read anew, each directive taken back where it now is. */
 function redrawAll(
   drawn: QuietmarkState,
@@ -548,8 +581,9 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
       init: (_, state) => {
         // A new state starts every directive's widget again.
         context.registry.reset();
-        const core = new Document(textOf(state.doc), withDirectives(options.options, specs));
-        if (options.marks && options.marks.length > 0) core.setMarks([...options.marks]);
+        // With the marks, so the text reads once.
+        const marks = options.marks && options.marks.length > 0 ? [...options.marks] : undefined;
+        const core = new Document(textOf(state.doc), withDirectives(options.options, specs), marks);
         const drawn: QuietmarkState = {
           core,
           head: { doc: state.doc },
@@ -620,11 +654,14 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         }
         if (next) {
           sync();
+          const had = marks;
           const changed = old.core.setMarks([...next]);
           marks = old.core.marks;
-          if (changed.removed > 0 || changed.added > 0) {
+          const prior = blocks;
+          if (changed.removed > 0 || changed.added > 0 || changed.reread.length > 0) {
             blocks = redraw(old, state.doc, blocks, changed, selection, marks, null);
           }
+          blocks = redrawMarked(old, state.doc, prior, blocks, selection, had, marks);
         }
         // An edit that changed the marks takes them into the history.
         if (read && !followUp && !stepped && tr.getMeta("addToHistory") !== false) {

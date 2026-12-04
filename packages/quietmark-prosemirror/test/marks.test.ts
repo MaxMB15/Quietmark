@@ -272,6 +272,28 @@ describe("the app's commands", () => {
     expect(all(".qm-mark").map((dom) => dom.textContent)).toEqual(["Line", "Ada"]);
   });
 
+  test("setMarks reads again only the lines whose marks change", () => {
+    const lines = Array.from({ length: 40 }, (_, index) => `Line ${index} with **bold** text`);
+    const text = lines.join("\n\n");
+    const at = text.indexOf("Line 20");
+    const first = pill("first", 0, 4);
+    const { view } = open(text, 0, [first]);
+    const redrawn = (marks: Mark[]) => {
+      const before = quietmarkKey.getState(view.state)!.blocks;
+      setMarks(marks)(view.state, view.dispatch);
+      checkEditor(editor!, "set");
+      const after = quietmarkKey.getState(view.state)!.blocks;
+      expect(after).toHaveLength(before.length);
+      return after.flatMap((block, index) =>
+        block === before[index] ? [] : [text.slice(block.look.range.from, block.look.range.to)],
+      );
+    };
+    expect(redrawn([first, pill("twenty", at, at + 4)])).toEqual(["Line 20 with **bold** text"]);
+    expect(marksOf()).toEqual([first, pill("twenty", at, at + 4)]);
+    expect(redrawn([])).toEqual(["Line 0 with **bold** text", "Line 20 with **bold** text"]);
+    expect(all(".qm-mark")).toHaveLength(0);
+  });
+
   test("insertMark with no text does nothing", () => {
     const { view } = open(TEXT, 9, [ADA]);
     expect(insertMark({ id: "x", kind: "pill", text: "" })(view.state, view.dispatch)).toBe(false);
