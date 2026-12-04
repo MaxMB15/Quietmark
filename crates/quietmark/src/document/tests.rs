@@ -991,6 +991,25 @@ fn an_inserted_mark_reads_as_neutral_text() {
     );
 }
 
+#[test]
+fn a_fence_gives_back_a_read_only_of_the_text_as_it_reads_now() {
+    // The fence keeps the paragraph's read with `*b*` as emphasis. Made a
+    // mark while the fence holds it, `*b*` is the same text but reads as
+    // neutral, so the read can't come back.
+    let text = "a\n\nsee *b* here\n\nend";
+    let mut document = Document::new(text, Options::note());
+    document.replace(Range::caret(0), "```\n");
+    let at = document.text().find("*b*").expect("the text holds it");
+    document.insert_mark(Range::new(at, at + 3), "m", "pill", "*b*");
+    assert_eq!(document.text(), format!("```\n{text}"));
+    document.replace(Range::new(0, 4), "");
+    let mut fresh = Document::new(document.text(), Options::note());
+    fresh.set_marks(document.marks().to_vec());
+    assert_eq!(document.blocks(), fresh.blocks());
+    assert!(document.look().spans.is_empty());
+    assert_reads_whole(&document, "");
+}
+
 fn pill_of(id: &str, from: usize, to: usize, kind: &str) -> Mark {
     Mark {
         kind: kind.to_owned(),
