@@ -71,7 +71,9 @@ class QuietmarkSlotView(context: Context, appContext: AppContext) :
  * through to the text unless the app made the view interactive.
  */
 @SuppressLint("ViewConstructor")
-class SlotHost(context: Context, val id: String) : ViewGroup(context) {
+class SlotHost(context: Context, val id: String) :
+    ViewGroup(context),
+    ReactPointerEventsView {
     var slot: QuietmarkSlotView? = null
         private set
 
@@ -85,6 +87,12 @@ class SlotHost(context: Context, val id: String) : ViewGroup(context) {
     init {
         clipChildren = false
     }
+
+    // React Native finds a touch's React view by walking the views itself
+    // and doesn't skip hidden ones. The editor hides a host out of sight
+    // where it last placed it, often where another one shows now.
+    override val pointerEvents: PointerEvents
+        get() = if (visibility == VISIBLE) PointerEvents.BOX_NONE else PointerEvents.NONE
 
     fun mount(slot: QuietmarkSlotView) {
         val old = this.slot
