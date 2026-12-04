@@ -139,7 +139,7 @@ internal class StyleContext(
     fun glyphWidth(glyph: Glyph, size: Float, limit: Float): Float = when (glyph) {
         is Glyph.Bullet -> (size * 0.6f).roundToInt().toFloat()
         is Glyph.TaskBox -> (size * 1.1f).roundToInt().toFloat()
-        is Glyph.Rule, is Glyph.Block -> 0f
+        is Glyph.Rule, is Glyph.Block, is Glyph.Directive -> 0f
         is Glyph.CellBorder -> gutter
         is Glyph.LineBreak -> ceil(measure("\u21B5", small) + dp(2f))
         is Glyph.Footnote -> ceil(measure(glyph.number.toString(), small) + dp(3f))

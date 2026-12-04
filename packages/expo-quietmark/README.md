@@ -130,7 +130,7 @@ The editor also takes the usual view props, such as `style`.
 | `placeholder` | `string` | | Shown while the text is empty. |
 | `autoFocus` | `boolean` | `false` | Focuses the editor once it's on screen. |
 | `scrollEnabled` | `boolean` | `true` | Without scrolling, the editor grows to fit its text, as a message box does. |
-| `contentInset` | `{ top, left, bottom, right }` | | Space around the text, inside the scrolling area. |
+| `contentInset` | `{ top, left, bottom, right }` | | Space around the text, inside the scrolling area. Text starts at its edge, so a title with the same padding lines up with it. |
 | `theme` | `QuietmarkTheme` | | Colors and sizes. See below. |
 | `editBlockOnPress` | `boolean` | `true` | Whether pressing a card puts the caret in it to edit its source. |
 | `imageBaseUrl` | `string` | | Where relative image addresses resolve from. |

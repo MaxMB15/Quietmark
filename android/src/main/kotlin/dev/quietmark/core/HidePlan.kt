@@ -3,6 +3,8 @@
 
 package dev.quietmark.core
 
+import dev.quietmark.ffi.BlockKind
+import dev.quietmark.ffi.Directive
 import dev.quietmark.ffi.DrawnBlock
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.Look
@@ -97,6 +99,15 @@ fun DrawnBlock.absolute(base: Int, line: Int): DrawnBlock = moved(base).copy(
  * line numbers stay as they were.
  */
 fun DrawnBlock.moved(delta: Int): DrawnBlock = if (delta == 0) this else copy(
+    kind = (kind as? BlockKind.Directive)?.let { it.copy(directive = it.directive.moved(delta)) } ?: kind,
     range = range.absolute(delta).toTextRange(),
+    caret = (caret.toInt() + delta).toUInt(),
+)
+
+/** The directive [delta] units further on, its label and body with it. */
+fun Directive.moved(delta: Int): Directive = if (delta == 0) this else copy(
+    range = range.absolute(delta).toTextRange(),
+    label = label?.let { it.copy(range = it.range.absolute(delta).toTextRange()) },
+    body = body?.absolute(delta)?.toTextRange(),
     caret = (caret.toInt() + delta).toUInt(),
 )

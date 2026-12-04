@@ -9,13 +9,16 @@
 //! Each case runs twice over: through the functions that read the whole
 //! text, which the case's steps check, and through a [`Document`] that
 //! follows the same edits, which must read and press keys just as they do.
+//! A case with an `Only: views` line needs what only a view keeps, such as
+//! its undo history, and is left out.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use quietmark::{
-    BlockRule, Document, Edit, Key, Look, Options, Range, key, look, toggle_task, view,
+    BlockKind, BlockRule, Directive, DirectiveRule, Document, Edit, Form, Glyph, Key, Look, Mark,
+    Options, Range, key, look_marked, toggle_task, view,
 };
 
 const CARET: char = '‸';
@@ -44,9 +47,10 @@ fn corpus() {
             }
         };
         for case in parsed {
-            if only
-                .as_deref()
-                .is_some_and(|only| !case.name.contains(only))
+            if case.views_only
+                || only
+                    .as_deref()
+                    .is_some_and(|only| !case.name.contains(only))
             {
                 continue;
             }
@@ -86,6 +90,8 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
 struct Case {
     name: String,
     steps: Vec<Step>,
+    /// Whether its prose has an `Only: views` line.
+    views_only: bool,
 }
 
 struct Step {
@@ -95,12 +101,22 @@ struct Step {
     line: usize,
 }
 
-const KINDS: [&str; 5] = ["options", "text", "view", "keys", "expect"];
+const KINDS: [&str; 7] = [
+    "options",
+    "text",
+    "view",
+    "keys",
+    "expect",
+    "marks",
+    "directives",
+];
 
 type Failure = (usize, String);
 
 /// Each `## name` starts a case, and the fences after it that name one of
-/// [`KINDS`] are its steps. Any other fence, and all prose, is left alone.
+/// [`KINDS`] are its steps. An `Only: views` line marks it as one only
+/// views run, and any other `Only:` is a mistake. Any other fence, and all
+/// other prose, is left alone.
 fn parse(source: &str) -> Result<Vec<Case>, Failure> {
     let mut cases: Vec<Case> = Vec::new();
     let mut lines = source.split('\n').enumerate();
@@ -109,7 +125,18 @@ fn parse(source: &str) -> Result<Vec<Case>, Failure> {
             cases.push(Case {
                 name: name.trim().to_owned(),
                 steps: Vec::new(),
+                views_only: false,
             });
+            continue;
+        }
+        if let Some(only) = line.strip_prefix("Only:") {
+            let only = only.trim();
+            if only != "views" {
+                return Err((index + 1, format!("an `Only:` it doesn't know: {only}")));
+            }
+            if let Some(case) = cases.last_mut() {
+                case.views_only = true;
+            }
             continue;
         }
         let ticks = line.len() - line.trim_start_matches('`').len();
@@ -145,11 +172,26 @@ fn parse(source: &str) -> Result<Vec<Case>, Failure> {
     Ok(cases)
 }
 
+#[test]
+fn a_case_only_views_run_is_marked_and_another_only_is_a_mistake() {
+    let source = "## a\n\nOnly: views\n\n```text\nx\n```\n\n## b\n\n```text\ny\n```\n";
+    let cases = parse(source).expect("the cases read");
+    let marked: Vec<(&str, bool)> = (cases.iter())
+        .map(|case| (case.name.as_str(), case.views_only))
+        .collect();
+    assert_eq!(marked, [("a", true), ("b", false)]);
+    let wrong = parse("## a\n\nOnly: web\n").err();
+    assert_eq!(wrong.map(|(line, _)| line), Some(3));
+}
+
 /// The text, its selection, and a document that follows both.
 struct State {
     text: String,
     selection: Range,
     document: Document,
+    /// Whether a step since the text has done anything, after which a
+    /// `marks` fence says what the marks are rather than setting them.
+    stepped: bool,
 }
 
 fn run(case: &Case) -> Result<(), Failure> {
@@ -173,6 +215,7 @@ fn run(case: &Case) -> Result<(), Failure> {
                     text,
                     selection,
                     document,
+                    stepped: false,
                 });
             }
             kind => {
@@ -180,30 +223,56 @@ fn run(case: &Case) -> Result<(), Failure> {
                     text,
                     selection,
                     document,
+                    stepped,
                 }) = state.as_mut()
                 else {
                     return Err(fail(format!("a `{kind}` fence before the case's `text`")));
                 };
+                let setting = kind == "marks" && !*stepped;
+                *stepped = true;
                 match kind {
+                    "marks" if setting => {
+                        let marks = read_marks(text, &step.body).map_err(fail)?;
+                        document.set_marks(marks);
+                        *selection = document.snap(*selection);
+                    }
+                    "marks" => {
+                        checks += 1;
+                        let got = show_marks(text, document.marks());
+                        if got != step.body {
+                            return Err(fail(differs("marks", &step.body, &got)));
+                        }
+                    }
                     "view" => {
                         checks += 1;
-                        let whole = look(text, &options);
+                        let marks = document.marks().to_vec();
+                        let whole = look_marked(text, &marks, &options);
                         let got = view(text, &whole, *selection);
                         if got != step.body {
                             return Err(fail(differs("view", &step.body, &got)));
                         }
                         same_look(document, &whole, *selection, "as edited").map_err(fail)?;
-                        let fresh = Document::new(text, options.clone());
+                        let mut fresh = Document::new(text, options.clone());
+                        fresh.set_marks(marks.clone());
                         same_look(&fresh, &whole, *selection, "read at once").map_err(fail)?;
-                        for (from, how) in reached(text, &options) {
+                        for (mut from, how) in reached(text, &options) {
+                            from.set_marks(marks.clone());
                             same_look(&from, &whole, *selection, how).map_err(fail)?;
+                        }
+                    }
+                    "directives" => {
+                        checks += 1;
+                        let whole = look_marked(text, document.marks(), &options);
+                        let got = show_directives(text, &whole);
+                        if got != step.body {
+                            return Err(fail(differs("directives", &step.body, &got)));
                         }
                     }
                     "keys" => {
                         for line in step.body.lines().filter(|line| !line.trim().is_empty()) {
                             press(text, selection, document, line).map_err(fail)?;
-                            same_look(document, &look(text, &options), *selection, line)
-                                .map_err(fail)?;
+                            let whole = look_marked(text, document.marks(), &options);
+                            same_look(document, &whole, *selection, line).map_err(fail)?;
                         }
                     }
                     "expect" => {
@@ -327,7 +396,21 @@ fn read_options(body: &str) -> Result<Options, String> {
             ("no-blocks", _) => options.blocks.clear(),
             ("fence", _) if !rest.is_empty() => options.blocks.push(BlockRule::fence(rest)),
             ("directive", _) if !rest.is_empty() => {
-                options.blocks.push(BlockRule::directive(rest));
+                let mut words = rest.split_whitespace();
+                let name = words.next().unwrap_or_default();
+                let forms = words
+                    .map(|word| match word {
+                        "container" => Ok(Form::Container),
+                        "leaf" => Ok(Form::Leaf),
+                        "text" => Ok(Form::Text),
+                        _ => Err(format!("a directive form it doesn't know: {word}")),
+                    })
+                    .collect::<Result<Vec<Form>, String>>()?;
+                if forms.is_empty() {
+                    options.blocks.push(BlockRule::directive(name));
+                } else {
+                    options.directives.push(DirectiveRule::new(name, &forms));
+                }
             }
             ("fold_lines", Some(on)) => options.fold_lines = on,
             ("bullets", Some(on)) => options.bullets = on,
@@ -353,13 +436,29 @@ fn press(
     line: &str,
 ) -> Result<(), String> {
     let line = line.trim_end();
-    if let Some(typed) = line.strip_prefix("type ") {
-        let typed = typed
+    let unquote = |typed: &'_ str| -> String {
+        typed
             .strip_prefix('"')
             .and_then(|inner| inner.strip_suffix('"'))
-            .unwrap_or(typed);
+            .unwrap_or(typed)
+            .to_owned()
+    };
+    if let Some(rest) = line.strip_prefix("mark ") {
+        let mut words = rest.splitn(3, ' ');
+        let (Some(id), Some(kind), Some(inserted)) = (words.next(), words.next(), words.next())
+        else {
+            return Err(format!("a mark to insert it can't read: {line}"));
+        };
+        let inserted = unquote(inserted);
+        let range = document.widen(*selection);
+        document.insert_mark(*selection, id, kind, &inserted);
+        replace(text, selection, range, &inserted);
+        return in_step(text, document);
+    }
+    if let Some(typed) = line.strip_prefix("type ") {
+        let typed = unquote(typed);
         for char in typed.chars() {
-            let range = *selection;
+            let range = document.widen(*selection);
             document.replace(range, char.encode_utf8(&mut [0; 4]));
             replace(text, selection, range, char.encode_utf8(&mut [0; 4]));
         }
@@ -370,6 +469,9 @@ fn press(
         "Tab" => Key::Tab,
         "Shift-Tab" => Key::ShiftTab,
         "Backspace" => Key::Backspace,
+        "Delete" => Key::Delete,
+        "Left" => Key::Left,
+        "Right" => Key::Right,
         "Toggle" => {
             let edit = toggle_task(text, selection.from);
             let ticked = document.toggle_task(selection.from);
@@ -386,8 +488,14 @@ fn press(
         }
         _ => return Err(format!("a key it doesn't know: {line}")),
     };
-    let edit = key(text, *selection, pressed);
     let pressed_in = document.key(*selection, pressed);
+    // Only the document knows the marks, so with any the whole text has
+    // nothing to agree with.
+    let edit = if document.marks().is_empty() {
+        key(text, *selection, pressed)
+    } else {
+        pressed_in.clone()
+    };
     if pressed_in != edit {
         return Err(format!(
             "the document's {line} gives {pressed_in:?} where the whole text's gives {edit:?}"
@@ -399,19 +507,141 @@ fn press(
         return in_step(text, document);
     }
     // What a plain text view does with the key.
+    let before = text[..selection.from].char_indices().next_back();
+    let after = text[selection.to..].chars().next();
     let (range, insert) = match pressed {
         Key::Enter => (*selection, "\n"),
         Key::Tab => (*selection, "\t"),
         Key::ShiftTab => return Ok(()),
-        Key::Backspace if !selection.is_empty() => (*selection, ""),
-        Key::Backspace => match text[..selection.from].char_indices().next_back() {
+        Key::Backspace | Key::Delete if !selection.is_empty() => (*selection, ""),
+        Key::Backspace => match before {
             Some((before, _)) => (Range::new(before, selection.from), ""),
             None => return Ok(()),
         },
+        Key::Delete => match after {
+            Some(char) => (Range::new(selection.to, selection.to + char.len_utf8()), ""),
+            None => return Ok(()),
+        },
+        Key::Left => {
+            *selection = match before {
+                Some(_) if !selection.is_empty() => Range::caret(selection.from),
+                Some((before, _)) => Range::caret(before),
+                None => Range::caret(selection.from),
+            };
+            return Ok(());
+        }
+        Key::Right => {
+            *selection = match after {
+                Some(_) if !selection.is_empty() => Range::caret(selection.to),
+                Some(char) => Range::caret(selection.to + char.len_utf8()),
+                None => Range::caret(selection.to),
+            };
+            return Ok(());
+        }
     };
+    let range = document.widen(range);
     document.replace(range, insert);
     replace(text, selection, range, insert);
     in_step(text, document)
+}
+
+/// The marks a `marks` fence sets, one per line as `id from..to kind`,
+/// counting characters.
+fn read_marks(text: &str, body: &str) -> Result<Vec<Mark>, String> {
+    let byte = |at: usize| {
+        text.char_indices()
+            .map(|(at, _)| at)
+            .chain([text.len()])
+            .nth(at)
+            .ok_or_else(|| format!("a mark past the text's end: {at}"))
+    };
+    let mut marks = Vec::new();
+    for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [id, range, kind] = words[..] else {
+            return Err(format!("a mark it can't read: {line}"));
+        };
+        let Some((from, to)) = range.split_once("..") else {
+            return Err(format!("a mark's range it can't read: {line}"));
+        };
+        let number = |at: &str| {
+            at.parse::<usize>()
+                .map_err(|_| format!("not a number: {at}"))
+        };
+        marks.push(Mark {
+            id: id.to_owned(),
+            range: Range::new(byte(number(from)?)?, byte(number(to)?)?),
+            kind: kind.to_owned(),
+        });
+    }
+    Ok(marks)
+}
+
+/// The marks as a `marks` fence writes them.
+fn show_marks(text: &str, marks: &[Mark]) -> String {
+    let chars = |at: usize| text[..at].chars().count();
+    marks
+        .iter()
+        .map(|mark| {
+            let (from, to) = (chars(mark.range.from), chars(mark.range.to));
+            format!("{} {from}..{to} {}", mark.id, mark.kind)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The directives a look draws, one per line in text order, as a
+/// `directives` fence writes them: form, name, range in characters, then
+/// the label in brackets, `#id`, each `.class` and each `key="value"`.
+fn show_directives(text: &str, look: &Look) -> String {
+    let mut found: Vec<&Directive> = look
+        .markers
+        .iter()
+        .filter_map(|marker| match &marker.glyph {
+            Some(Glyph::Directive(directive)) => Some(directive),
+            Some(Glyph::Block(block)) => match &block.kind {
+                BlockKind::Directive(directive) => Some(directive),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    found.sort_by_key(|directive| directive.range.from);
+    found.dedup_by_key(|directive| directive.range);
+    let chars = |at: usize| text[..at].chars().count();
+    let quoted = |value: &str| {
+        value
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+    };
+    found
+        .iter()
+        .map(|directive| {
+            let form = match directive.form {
+                Form::Container => "container",
+                Form::Leaf => "leaf",
+                Form::Text => "text",
+            };
+            let Range { from, to } = directive.range;
+            let mut line = format!("{form} {} {}..{}", directive.name, chars(from), chars(to));
+            if let Some(label) = &directive.label {
+                let _ = write!(line, " [{}]", label.text);
+            }
+            let attributes = &directive.attributes;
+            if let Some(id) = &attributes.id {
+                let _ = write!(line, " #{id}");
+            }
+            for class in &attributes.classes {
+                let _ = write!(line, " .{class}");
+            }
+            for (key, value) in &attributes.pairs {
+                let _ = write!(line, " {key}=\"{}\"", quoted(value));
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Checks that the document's text kept up with the case's.

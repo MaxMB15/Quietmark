@@ -53,6 +53,10 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         clipsToBounds = true
         editor.editorDelegate = self
         editor.backgroundColor = .clear
+        // Text starts at the content inset's edge, as a React Native text
+        // does, so it lines up with a title above the editor whether the
+        // caret is in it or not. UITextView keeps 5 points more by default.
+        editor.textContainer.lineFragmentPadding = 0
         addSubview(editor)
         contentSizeObservation = editor.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.contentSizeChanged() }
@@ -305,7 +309,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         case .fence(let info):
             payload["kind"] = "fence"
             payload["info"] = info
-        case .directive(let name, let attributes):
+        case .directive(let name, let attributes, _):
             payload["kind"] = "directive"
             payload["name"] = name
             payload["attributes"] = attributes

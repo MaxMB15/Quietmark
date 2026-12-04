@@ -260,7 +260,7 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
                 ])
             UIGraphicsGetCurrentContext()?.restoreGState()
 
-        case .block:
+        case .block, .directive:
             break
         }
     }

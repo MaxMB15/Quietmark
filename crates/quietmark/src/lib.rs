@@ -25,8 +25,10 @@ mod parse;
 mod utf16;
 mod view;
 
-pub use document::{BlockLook, Changed, Document};
+pub use document::{BlockLook, Changed, Document, Mark};
 pub use edit::{Change, Edit, Key, key, toggle_task};
+#[doc(hidden)]
+pub use look::look_marked;
 pub use look::{look, look_with};
 pub use utf16::Utf16Map;
 pub use view::view;
@@ -87,6 +89,9 @@ pub struct Options {
     pub html: bool,
     /// Blocks the app draws itself, such as a Mermaid fence.
     pub blocks: Vec<BlockRule>,
+    /// Directives the app draws itself, by name and form. Any other
+    /// directive stays text, so `Note:this` or `10:30` never draws.
+    pub directives: Vec<DirectiveRule>,
     /// The longest block, in characters, that reads as Markdown. A block
     /// reads again on every change in it, so a longer one stays plain,
     /// all but a fence it starts with, which reads from its lines.
@@ -104,6 +109,7 @@ impl Options {
             images: true,
             html: true,
             blocks: vec![BlockRule::fence("mermaid")],
+            directives: Vec::new(),
             max_block: MAX_BLOCK,
         }
     }
@@ -118,8 +124,35 @@ impl Options {
             images: false,
             html: false,
             blocks: vec![BlockRule::fence("mermaid")],
+            directives: Vec::new(),
             max_block: MAX_BLOCK,
         }
+    }
+}
+
+impl Options {
+    /// Whether the app draws the directive `name` in `form`. A
+    /// [`BlockRule::Directive`] draws its name as a container.
+    pub(crate) fn draws(&self, name: &str, form: Form) -> bool {
+        self.directives
+            .iter()
+            .any(|rule| rule.name == name && rule.forms.contains(&form))
+            || (form == Form::Container
+                && self.blocks.iter().any(
+                    |rule| matches!(rule, BlockRule::Directive { name: wanted } if wanted == name),
+                ))
+    }
+
+    /// Whether the app draws any directive in `form`.
+    pub(crate) fn draws_any(&self, form: Form) -> bool {
+        self.directives
+            .iter()
+            .any(|rule| rule.forms.contains(&form))
+            || (form == Form::Container
+                && self
+                    .blocks
+                    .iter()
+                    .any(|rule| matches!(rule, BlockRule::Directive { .. })))
     }
 }
 
@@ -136,6 +169,7 @@ pub enum BlockRule {
     /// or `html visual`.
     Fence { info: String },
     /// A `:::name` container, as the generic directives proposal writes one.
+    /// It draws as [`DirectiveRule`] with only [`Form::Container`] does.
     Directive { name: String },
 }
 
@@ -150,6 +184,100 @@ impl BlockRule {
         Self::Directive {
             name: name.to_owned(),
         }
+    }
+}
+
+/// One of the three ways the generic directives proposal writes a
+/// directive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Form {
+    /// `:::name` on a line of its own, holding Markdown up to a line of
+    /// colons that closes it.
+    Container,
+    /// `::name[label]{attributes}` on a line of its own.
+    Leaf,
+    /// `:name[label]{attributes}` in a sentence.
+    Text,
+}
+
+/// A directive the app draws itself: its name, and the forms it draws in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectiveRule {
+    pub name: String,
+    pub forms: Vec<Form>,
+}
+
+impl DirectiveRule {
+    pub fn new(name: &str, forms: &[Form]) -> Self {
+        Self {
+            name: name.to_owned(),
+            forms: forms.to_vec(),
+        }
+    }
+}
+
+/// A directive the text holds, as remark-directive reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Directive {
+    pub name: String,
+    pub form: Form,
+    /// Its whole source, from its first colon to the end of its name, label
+    /// or attributes, whichever comes last. A leaf's takes in the white
+    /// space after it on its line, and a container's runs through its
+    /// closing line.
+    pub range: Range,
+    /// What its `[label]` holds, as written.
+    pub label: Option<Labelled>,
+    pub attributes: Attributes,
+    /// Its `{attributes}` as written, braces and all, or empty.
+    pub raw_attributes: String,
+    /// A container's lines between its opening and closing ones.
+    pub body: Option<Range>,
+    /// Where the caret goes to edit it.
+    pub caret: usize,
+}
+
+impl Directive {
+    /// Moves every offset in it by `by`, as a block's look placed in the
+    /// whole text needs.
+    pub(crate) fn shift(&mut self, by: usize) {
+        let moved = |range: Range| Range::new(range.from + by, range.to + by);
+        self.range = moved(self.range);
+        if let Some(label) = &mut self.label {
+            label.range = moved(label.range);
+        }
+        self.body = self.body.map(moved);
+        self.caret += by;
+    }
+}
+
+/// A directive's label: its Markdown as written, and where that is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Labelled {
+    pub text: String,
+    pub range: Range,
+}
+
+/// A directive's `{attributes}`, with character references decoded.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Attributes {
+    /// The last `#id` or `id=`.
+    pub id: Option<String>,
+    /// Each `.class`, and each word of each `class=`, in order.
+    pub classes: Vec<String>,
+    /// The other attributes in the order written, a bare `key` with an
+    /// empty value. A key can come more than once, and the last one wins.
+    pub pairs: Vec<(String, String)>,
+}
+
+impl Attributes {
+    /// The value of the last attribute named `key`.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.pairs
+            .iter()
+            .rev()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
     }
 }
 
@@ -268,6 +396,8 @@ pub enum Glyph {
     Footnote { id: String, number: u32 },
     /// A formula in a sentence, without its dollars.
     Formula { source: String },
+    /// A text directive the app registered, such as `:abbr[HTML]`.
+    Directive(Directive),
     /// A block on lines of its own, drawn whole.
     Block(Block),
 }
@@ -304,12 +434,8 @@ pub enum BlockKind {
     Fence {
         info: String,
     },
-    /// A container the app registered with [`BlockRule::Directive`].
-    Directive {
-        name: String,
-        /// What follows the name on its opening line, such as `[label]{#id}`.
-        attributes: String,
-    },
+    /// A container or leaf directive the app registered.
+    Directive(Directive),
 }
 
 /// A fence's lines, from the first through the last.

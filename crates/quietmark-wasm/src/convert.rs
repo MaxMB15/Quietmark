@@ -10,8 +10,9 @@
 //! JavaScript is impossible.
 
 use quietmark::{
-    Align, Block, BlockKind, BlockLook, BlockRule, Changed, Definitions, Edit, Glyph, LineLook,
-    Link, LinkTarget, Look, Marker, Options, Range, Span, SpanStyle, Table, Utf16Map,
+    Align, Block, BlockKind, BlockLook, BlockRule, Changed, Definitions, Directive, DirectiveRule,
+    Edit, Form, Glyph, LineLook, Link, LinkTarget, Look, Mark, Marker, Options, Range, Span,
+    SpanStyle, Table, Utf16Map,
 };
 use serde::{Deserialize, Serialize};
 
@@ -224,7 +225,8 @@ pub enum GlyphJs {
     LineBreak,
     Footnote { id: String, number: u32 },
     Formula { source: String },
-    Block { block: BlockJs },
+    Block { block: Box<BlockJs> },
+    Directive { directive: Box<DirectiveJs> },
 }
 
 impl GlyphJs {
@@ -243,7 +245,10 @@ impl GlyphJs {
                 source: source.clone(),
             },
             Glyph::Block(block) => Self::Block {
-                block: BlockJs::new(block, units),
+                block: Box::new(BlockJs::new(block, units)),
+            },
+            Glyph::Directive(directive) => Self::Directive {
+                directive: Box::new(DirectiveJs::new(directive, units)),
             },
         }
     }
@@ -271,6 +276,8 @@ pub struct BlockJs {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attributes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directive: Option<DirectiveJs>,
 }
 
 impl BlockJs {
@@ -308,13 +315,86 @@ impl BlockJs {
                 info: Some(info.clone()),
                 ..base
             },
-            BlockKind::Directive { name, attributes } => Self {
+            // `name` and `attributes` keep the 0.1 shape for one version:
+            // `attributes` is what followed the name on the opening line.
+            BlockKind::Directive(directive) => Self {
                 kind: "directive",
-                name: Some(name.clone()),
-                attributes: Some(attributes.clone()),
+                name: Some(directive.name.clone()),
+                attributes: Some(after_name(directive)),
+                directive: Some(DirectiveJs::new(directive, units)),
                 ..base
             },
         }
+    }
+}
+
+/// What followed a directive's name in the source, as 0.1 gave it.
+fn after_name(directive: &Directive) -> String {
+    let label = directive
+        .label
+        .as_ref()
+        .map(|label| format!("[{}]", label.text))
+        .unwrap_or_default();
+    label + &directive.raw_attributes
+}
+
+/// A directive the app registered: `:name[label]{attributes}` in a line,
+/// `::name` on a line of its own, or a `:::name` container. A label, body
+/// or id it lacks crosses as null, as the types say.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectiveJs {
+    pub name: String,
+    pub form: &'static str,
+    pub range: RangeJs,
+    pub label: Option<LabelledJs>,
+    pub attributes: AttributesJs,
+    pub raw_attributes: String,
+    pub body: Option<RangeJs>,
+    pub caret: usize,
+}
+
+impl DirectiveJs {
+    fn new(directive: &Directive, units: &Units) -> Self {
+        Self {
+            name: directive.name.clone(),
+            form: form_name(directive.form),
+            range: units.range(directive.range),
+            label: directive.label.as_ref().map(|label| LabelledJs {
+                text: label.text.clone(),
+                range: units.range(label.range),
+            }),
+            attributes: AttributesJs {
+                id: directive.attributes.id.clone(),
+                classes: directive.attributes.classes.clone(),
+                pairs: directive.attributes.pairs.clone(),
+            },
+            raw_attributes: directive.raw_attributes.clone(),
+            body: directive.body.map(|body| units.range(body)),
+            caret: units.at(directive.caret),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct LabelledJs {
+    pub text: String,
+    pub range: RangeJs,
+}
+
+/// `{#id .class key=value}`, read the way remark-directive reads it.
+#[derive(Debug, Serialize)]
+pub struct AttributesJs {
+    pub id: Option<String>,
+    pub classes: Vec<String>,
+    pub pairs: Vec<(String, String)>,
+}
+
+fn form_name(form: Form) -> &'static str {
+    match form {
+        Form::Container => "container",
+        Form::Leaf => "leaf",
+        Form::Text => "text",
     }
 }
 
@@ -553,7 +633,70 @@ pub struct OptionsJs {
     pub images: bool,
     pub html: bool,
     pub blocks: Vec<BlockRuleJs>,
+    pub directives: Vec<DirectiveRuleJs>,
     pub max_block: usize,
+}
+
+/// A directive the app draws, written `{ name: "file", forms: ["text"] }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectiveRuleJs {
+    pub name: String,
+    pub forms: Vec<FormJs>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FormJs {
+    Container,
+    Leaf,
+    Text,
+}
+
+impl From<FormJs> for Form {
+    fn from(form: FormJs) -> Self {
+        match form {
+            FormJs::Container => Form::Container,
+            FormJs::Leaf => Form::Leaf,
+            FormJs::Text => Form::Text,
+        }
+    }
+}
+
+impl From<Form> for FormJs {
+    fn from(form: Form) -> Self {
+        match form {
+            Form::Container => FormJs::Container,
+            Form::Leaf => FormJs::Leaf,
+            Form::Text => FormJs::Text,
+        }
+    }
+}
+
+/// A run of text the app owns, which the reader sees as plain characters
+/// and the caret steps over whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkJs {
+    pub id: String,
+    pub range: RangeJs,
+    pub kind: String,
+}
+
+impl MarkJs {
+    pub fn new(mark: &Mark, map: &Utf16Map) -> Self {
+        Self {
+            id: mark.id.clone(),
+            range: Units::whole(map).range(mark.range),
+            kind: mark.kind.clone(),
+        }
+    }
+
+    pub fn to_mark(&self, map: &Utf16Map) -> Mark {
+        Mark {
+            id: self.id.clone(),
+            range: Range::new(map.to_byte(self.range.from), map.to_byte(self.range.to)),
+            kind: self.kind.clone(),
+        }
+    }
 }
 
 /// A registered block, written `{ fence: "mermaid" }` or
@@ -588,6 +731,14 @@ impl From<&Options> for OptionsJs {
                     BlockRule::Directive { name } => BlockRuleJs::Directive(name.clone()),
                 })
                 .collect(),
+            directives: options
+                .directives
+                .iter()
+                .map(|rule| DirectiveRuleJs {
+                    name: rule.name.clone(),
+                    forms: rule.forms.iter().map(|&form| form.into()).collect(),
+                })
+                .collect(),
             max_block: options.max_block,
         }
     }
@@ -608,6 +759,14 @@ impl From<&OptionsJs> for Options {
                 .map(|rule| match rule {
                     BlockRuleJs::Fence(info) => BlockRule::fence(info),
                     BlockRuleJs::Directive(name) => BlockRule::directive(name),
+                })
+                .collect(),
+            directives: options
+                .directives
+                .iter()
+                .map(|rule| DirectiveRule {
+                    name: rule.name.clone(),
+                    forms: rule.forms.iter().map(|&form| form.into()).collect(),
                 })
                 .collect(),
             max_block: options.max_block,

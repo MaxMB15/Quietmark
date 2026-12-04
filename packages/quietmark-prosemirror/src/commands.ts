@@ -48,7 +48,7 @@ export function insertText(text: string): Command {
 /**
  * Presses a key that means something in Markdown. Where the core gives it
  * no meaning, Enter starts a new line, Tab types a tab, Shift-Tab does
- * nothing, and Backspace is left to the editor.
+ * nothing, and Backspace, Delete and the arrows are left to the editor.
  */
 export function pressKey(pressed: Key): Command {
   return (state, dispatch) => {
@@ -67,6 +67,9 @@ export function pressKey(pressed: Key): Command {
       case "ShiftTab":
         return true;
       case "Backspace":
+      case "Delete":
+      case "Left":
+      case "Right":
         return false;
     }
   };

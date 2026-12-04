@@ -23,6 +23,7 @@ rustup +1.100.0 target add wasm32-unknown-unknown \
   aarch64-apple-ios aarch64-apple-ios-sim \
   aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo install wasm-opt --version 0.133.0 --locked
 cargo install cargo-ndk --locked
 ```
 
@@ -154,5 +155,5 @@ The Rust crates aren't on crates.io, and each sets `publish = false`, so
 `cargo publish` refuses them. The workspace swaps in a patched markdown
 1.0.0 from `vendor/` through `[patch.crates-io]`, and Cargo applies that
 patch only inside this workspace. A published `quietmark` crate would
-build against the unpatched markdown and lose the three fixes that
-`vendor/README.md` describes.
+build against the unpatched markdown, which lacks the directives and the
+three fixes that `vendor/README.md` describes, and wouldn't compile.

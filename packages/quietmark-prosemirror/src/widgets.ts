@@ -109,6 +109,9 @@ export function glyphWidget(
       );
     case "rule":
     case "block":
+    // A view draws a registered directive's pill through its own hook,
+    // which the next release adds.
+    case "directive":
       return null;
   }
 }

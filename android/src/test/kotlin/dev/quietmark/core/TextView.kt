@@ -4,6 +4,7 @@
 package dev.quietmark.core
 
 import dev.quietmark.ffi.BlockKind
+import dev.quietmark.ffi.Form
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.Marker
 
@@ -83,6 +84,7 @@ private fun glyphText(glyph: Glyph): String = when (glyph) {
         is BlockKind.Callout -> "⟦${kind.kind}⟧"
         is BlockKind.Html -> "⟦html⟧"
         is BlockKind.Fence -> "⟦${kind.info}⟧"
-        is BlockKind.Directive -> "⟦:::${kind.name}⟧"
+        is BlockKind.Directive -> if (kind.directive.form == Form.LEAF) "⟦::${kind.name}⟧" else "⟦:::${kind.name}⟧"
     }
+    is Glyph.Directive -> "⟦:${glyph.directive.name}⟧"
 }

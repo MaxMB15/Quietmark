@@ -323,7 +323,7 @@ final class Styler {
         switch glyph {
         case .bullet: return (font.pointSize * 0.6).rounded()
         case .taskBox: return (font.pointSize * 1.1).rounded()
-        case .rule, .block: return 0
+        case .rule, .block, .directive: return 0
         case .cellBorder: return Self.gutter(context)
         case .lineBreak: return measure("↵", context.small) + 2
         case .footnote(_, let number): return measure(String(number), context.small) + 3

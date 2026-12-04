@@ -68,25 +68,42 @@ const KEY_EVENTS: Record<Key, { key: string; shiftKey?: boolean }> = {
   Tab: { key: "Tab" },
   ShiftTab: { key: "Tab", shiftKey: true },
   Backspace: { key: "Backspace" },
+  Delete: { key: "Delete" },
+  Left: { key: "ArrowLeft" },
+  Right: { key: "ArrowRight" },
 };
+
+// A surrogate pair is one character, two units.
+const isLow = (text: string, at: number) => {
+  const unit = text.charCodeAt(at);
+  return unit >= 0xdc00 && unit <= 0xdfff;
+};
+const before = (text: string, at: number) => (at >= 2 && isLow(text, at - 1) ? at - 2 : Math.max(at - 1, 0));
+const after = (text: string, at: number) => Math.min(isLow(text, at + 1) ? at + 2 : at + 1, text.length);
 
 /**
  * Presses a key as the browser would: the editor's handlers first, and
  * where they let it through, what a text box does with it. jsdom edits
- * nothing on its own, so a Backspace the editor leaves alone is done here.
+ * and moves nothing on its own, so a key the editor leaves alone is done
+ * here.
  */
 export function press(view: EditorView, pressed: Key): void {
   const event = new KeyboardEvent("keydown", { ...KEY_EVENTS[pressed], bubbles: true, cancelable: true });
   const handled = view.someProp("handleKeyDown", (handle) => handle(view, event));
-  if (handled || pressed !== "Backspace") return;
+  if (handled) return;
   const { state } = view;
   const { text, selection } = textAndSelection(view);
   let { from, to } = selection;
+  if (pressed === "Left" || pressed === "Right") {
+    const at = from !== to ? (pressed === "Left" ? from : to) : pressed === "Left" ? before(text, from) : after(text, to);
+    select(view, { from: at, to: at });
+    return;
+  }
+  if (pressed !== "Backspace" && pressed !== "Delete") return;
   if (from === to) {
-    if (from === 0) return;
-    // A surrogate pair is one character, two units.
-    const low = text.charCodeAt(from - 1);
-    from -= low >= 0xdc00 && low <= 0xdfff && from >= 2 ? 2 : 1;
+    if (pressed === "Backspace") from = before(text, from);
+    else to = after(text, to);
+    if (from === to) return;
   }
   const tr = state.tr.replace(posAt(state.doc, from), posAt(state.doc, to), Slice.empty);
   view.dispatch(tr.setSelection(TextSelection.create(tr.doc, posAt(tr.doc, from))));

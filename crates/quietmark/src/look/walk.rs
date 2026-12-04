@@ -5,7 +5,7 @@
 
 use markdown::mdast::{self, Node};
 
-use super::{Builder, Call, callout, lines};
+use super::{Builder, Call, callout, lines, masked};
 use crate::{
     BlockKind, BlockRule, CodeLine, Fence, FenceCode, Glyph, Link, LinkDefinition, LinkTarget,
     NoteDefinition, Range, SpanStyle,
@@ -57,10 +57,13 @@ impl Builder<'_> {
                     && !definition.identifier.is_empty()
                     && self.link_ids.insert(definition.identifier.clone())
                 {
+                    // Its label comes before its URL. The identifier stays as
+                    // it reads, since references match on it.
+                    let url = self.restore(&definition.url);
                     let link = LinkDefinition {
                         id: self.restore(&definition.identifier),
-                        label: self.restore(label),
-                        url: self.restore(&definition.url),
+                        label: self.unmasked(self.restore(label), range, 0),
+                        url: self.unmasked(url, range, masked(label)),
                     };
                     self.defines.links.push(link);
                 }
@@ -87,7 +90,7 @@ impl Builder<'_> {
                 {
                     let note = NoteDefinition {
                         id: self.restore(&definition.identifier),
-                        label: self.restore(label),
+                        label: self.unmasked(self.restore(label), range, 0),
                     };
                     self.defines.notes.push(note);
                 }
@@ -108,7 +111,19 @@ impl Builder<'_> {
             Node::Link(link) => {
                 self.wrapped(node, range, Some(SpanStyle::Link));
                 if !link.url.is_empty() {
-                    let target = LinkTarget::Url(self.restore(&link.url));
+                    // Its URL comes after its text, or is its text, as an
+                    // autolink's is.
+                    let text_end = (link.children.last())
+                        .and_then(|child| self.range_of(child))
+                        .map_or(range.from, |child| child.to);
+                    let url = self.restore(&link.url);
+                    let after = Range::new(text_end, range.to);
+                    let from = match self.text.get(after.from..after.to) {
+                        Some(after_text) if masked(after_text) >= masked(&url) => after,
+                        _ => range,
+                    };
+                    let url = self.unmasked(url, from, 0);
+                    let target = LinkTarget::Url(url);
                     self.links.push(Link { range, target });
                 }
             }
@@ -128,6 +143,10 @@ impl Builder<'_> {
                 return self.code_block(range, top, Code::Math { value: &math.value });
             }
             Node::InlineMath(math) => return self.formula(range, &math.value),
+            // One the app draws hides whole, children and all. Any other
+            // reads as the text it is.
+            Node::TextDirective(directive) if self.text_directive(directive, range) => return,
+            Node::LeafDirective(directive) if self.leaf_directive(directive, range, top) => return,
             Node::Paragraph(paragraph) if self.options.images && top => {
                 self.picture(paragraph, range);
             }
@@ -232,6 +251,7 @@ impl Builder<'_> {
         if source.trim().is_empty() {
             return;
         }
+        let source = self.unmasked(source, range, 0);
         let glyph = Glyph::Formula { source };
         self.marker_with(range.from, range.to, Some(range), Some(glyph), None);
     }
@@ -267,6 +287,10 @@ impl Builder<'_> {
         let value = match code {
             Code::Fence { value, .. } | Code::Math { value } => self.restore(value),
         };
+        // The opening line holds the info, and the lines after it the code.
+        let info_end = self.lines.content_end(first);
+        let info_from = (range.from + length).min(info_end);
+        let code_lines = Range::new(self.lines.start(first + 1).min(range.to), range.to);
         // Its code, when its lines hold it as written, with no indent or
         // marks taken off.
         if let Code::Fence {
@@ -279,7 +303,7 @@ impl Builder<'_> {
             if self.slice(inside) == value {
                 let lang = self.restore(lang);
                 self.code.push(FenceCode {
-                    lang,
+                    lang: self.unmasked(lang, Range::new(info_from, info_end), 0),
                     range: inside,
                 });
             }
@@ -289,17 +313,19 @@ impl Builder<'_> {
         } else if math {
             Some(BlockKind::Math)
         } else {
-            let info_end = self.lines.content_end(first);
-            let info_from = (range.from + length).min(info_end);
-            let info = self.text.get(info_from..info_end).unwrap_or("").trim();
+            let line = self.slice(Range::new(info_from, info_end));
+            let lead = line.len() - line.trim_start().len();
+            let info = line.trim();
+            let from = info_from + lead;
             self.registered_fence(info).then(|| BlockKind::Fence {
-                info: info.to_owned(),
+                info: self.written(Range::new(from, from + info.len())),
             })
         };
         let caret = self.lines.start(first + 1);
         // A block that draws covers its fence lines, which then stay put
         // rather than folding, so the lines around it keep their places.
-        let drawn = kind.is_some_and(|kind| self.block(top, kind, value, (first, last), caret));
+        let drawn = kind
+            .is_some_and(|kind| self.block(top, kind, (value, code_lines), (first, last), caret));
         if drawn || !self.options.fold_lines || !top {
             return;
         }
@@ -381,13 +407,17 @@ impl Builder<'_> {
         if self.lines.of(range.to) != line {
             return;
         }
+        // Its alt text comes before its URL.
+        let alt = self.restore(&image.alt);
+        let url = self.restore(&image.url);
         let kind = BlockKind::Image {
-            url: self.restore(&image.url),
-            alt: self.restore(&image.alt),
+            url: self.unmasked(url, range, masked(&alt)),
+            alt: self.unmasked(alt, range, 0),
         };
         let source = self.lines.content(line).to_owned();
+        let from = Range::new(self.lines.start(line), self.lines.content_end(line));
         let caret = self.lines.start(line);
-        self.block(true, kind, source, (line, line), caret);
+        self.block(true, kind, (source, from), (line, line), caret);
     }
 
     fn heading(&mut self, node: &Node, heading: &mdast::Heading, range: Range, top: bool) {
@@ -456,7 +486,7 @@ impl Builder<'_> {
         let kind = BlockKind::Callout {
             kind: alert.kind.to_owned(),
         };
-        self.block(top, kind, source, (first, last), caret);
+        self.block(top, kind, (source, range), (first, last), caret);
     }
 }
 
@@ -472,5 +502,7 @@ fn phrasing(node: &Node) -> bool {
             | Node::Link(_)
             | Node::LinkReference(_)
             | Node::TableCell(_)
+            | Node::TextDirective(_)
+            | Node::LeafDirective(_)
     )
 }

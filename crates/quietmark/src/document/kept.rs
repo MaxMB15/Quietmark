@@ -10,6 +10,10 @@
 //! before it, so the reads the fence took away are still good, and the
 //! blocks read from here instead of being parsed again.
 //!
+//! A block's text is what reads, with its marks masked, and a read's
+//! strings come from the block as written, so a read with marks keeps that
+//! too.
+//!
 //! The definitions are the one input kept apart from the rest: the blocks
 //! the fence holds back define nothing while it's open, so a block that
 //! comes back finds the definitions it read with gone until the reading
@@ -37,6 +41,7 @@ pub(super) struct Kept {
 /// A read kept, with what it read after besides its own text.
 #[derive(Clone)]
 pub(super) struct Entry {
+    written: Option<Box<str>>,
     after: Box<str>,
     after_held: bool,
     dollar: Option<u8>,
@@ -57,6 +62,8 @@ pub(super) struct KeptRead {
 /// A block to keep the read of.
 pub(super) struct Keep {
     pub text: String,
+    /// The block as written, when its marks make it differ from its text.
+    pub written: Option<String>,
     pub after: String,
     pub after_held: bool,
     pub dollar: Option<u8>,
@@ -78,24 +85,28 @@ impl Kept {
         self.reads.len()
     }
 
-    /// Takes a read of `text` made with the same inputs, but for the
-    /// definitions, if there is one.
+    /// Takes a read of `text`, written as `written` says, made with the
+    /// same inputs but for the definitions, if there is one.
     pub fn take(
         &mut self,
         text: &str,
+        written: Option<&str>,
         after: &str,
         after_held: bool,
         dollar: Option<u8>,
     ) -> Option<KeptRead> {
         let list = self.reads.get_mut(text)?;
         let index = list.iter().rposition(|kept| {
-            kept.after_held == after_held && kept.dollar == dollar && *kept.after == *after
+            kept.after_held == after_held
+                && kept.dollar == dollar
+                && *kept.after == *after
+                && kept.written.as_deref() == written
         })?;
         let kept = list.swap_remove(index);
         if list.is_empty() {
             self.reads.remove(text);
         }
-        let held = text.len() + kept.after.len();
+        let held = text.len() + kept.after.len() + written.map_or(0, str::len);
         self.bytes -= held;
         if let Some(at) = self.changes.iter().position(|(id, _)| *id == kept.change) {
             self.changes[at].1 -= held;
@@ -117,11 +128,14 @@ impl Kept {
         self.next += 1;
         let mut bytes = 0;
         for block in blocks {
-            bytes += block.text.len() + block.after.len();
+            bytes += block.text.len()
+                + block.after.len()
+                + block.written.as_ref().map_or(0, String::len);
             self.reads
                 .entry(block.text.into_boxed_str())
                 .or_default()
                 .push(Entry {
+                    written: block.written.map(String::into_boxed_str),
                     after: block.after.into_boxed_str(),
                     after_held: block.after_held,
                     dollar: block.dollar,
@@ -160,6 +174,7 @@ mod tests {
     fn block(text: &str, after: &str, after_held: bool, dollar: Option<u8>) -> Keep {
         Keep {
             text: text.to_owned(),
+            written: None,
             after: after.to_owned(),
             after_held,
             dollar,
@@ -176,14 +191,31 @@ mod tests {
     fn a_read_is_taken_once_and_only_with_the_same_inputs() {
         let mut kept = Kept::default();
         kept.keep(vec![block("a", "\n", false, None)], 100);
-        assert!(kept.take("b", "\n", false, None).is_none());
-        assert!(kept.take("a", "", false, None).is_none());
-        assert!(kept.take("a", "\n", true, None).is_none());
-        assert!(kept.take("a", "\n", false, Some(b'%')).is_none());
-        let taken = kept.take("a", "\n", false, None).map(|read| read.prefix);
+        assert!(kept.take("b", None, "\n", false, None).is_none());
+        assert!(kept.take("a", None, "", false, None).is_none());
+        assert!(kept.take("a", None, "\n", true, None).is_none());
+        assert!(kept.take("a", None, "\n", false, Some(b'%')).is_none());
+        let taken = kept
+            .take("a", None, "\n", false, None)
+            .map(|read| read.prefix);
         assert_eq!(taken.as_deref(), Some("A"));
-        assert!(kept.take("a", "\n", false, None).is_none());
+        assert!(kept.take("a", None, "\n", false, None).is_none());
         assert!(kept.is_empty());
+        assert_eq!(kept.bytes, 0);
+    }
+
+    #[test]
+    fn a_read_with_marks_is_taken_only_as_written() {
+        let mut kept = Kept::default();
+        let marked = Keep {
+            written: Some("ab".to_owned()),
+            ..block("a\u{1}", "\n", false, None)
+        };
+        kept.keep(vec![marked], 100);
+        assert_eq!(kept.bytes, 5);
+        assert!(kept.take("a\u{1}", None, "\n", false, None).is_none());
+        assert!(kept.take("a\u{1}", Some("ac"), "\n", false, None).is_none());
+        assert!(kept.take("a\u{1}", Some("ab"), "\n", false, None).is_some());
         assert_eq!(kept.bytes, 0);
     }
 
@@ -194,8 +226,8 @@ mod tests {
             vec![block("a", "\n", false, None), block("a", "\n", true, None)],
             100,
         );
-        assert!(kept.take("a", "\n", true, None).is_some());
-        assert!(kept.take("a", "\n", false, None).is_some());
+        assert!(kept.take("a", None, "\n", true, None).is_some());
+        assert!(kept.take("a", None, "\n", false, None).is_some());
         assert!(kept.is_empty());
     }
 
@@ -217,7 +249,7 @@ mod tests {
         assert_eq!(kept.bytes, 12);
         // A read taken from an older change counts against it no more.
         kept.keep(vec![block("b", "\n", false, None)], 100);
-        assert!(kept.take("a long text", "\n", false, None).is_some());
+        assert!(kept.take("a long text", None, "\n", false, None).is_some());
         assert_eq!(kept.bytes, 2);
         assert_eq!(kept.changes, [(4, 2)]);
     }

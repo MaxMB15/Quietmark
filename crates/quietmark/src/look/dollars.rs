@@ -9,12 +9,13 @@
 
 use std::borrow::Cow;
 
-/// Characters that mean nothing to GFM or to math, tried in turn as the
-/// stand-in, and one byte each as the `$` is, so every offset still holds.
-/// ASCII punctuation goes first, since a `$` is punctuation too, which
-/// keeps how `*` and `_` pair around it. A text that holds them all falls
-/// back to a control character.
-const STAND_INS: &[u8] = b"%{}\x01\x02\x03\x04\x05\x06\x07\x08\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f";
+/// Characters that mean nothing to GFM, math or directives, tried in turn
+/// as the stand-in, and one byte each as the `$` is, so every offset still
+/// holds. ASCII punctuation goes first, since a `$` is punctuation too,
+/// which keeps how `*` and `_` pair around it. A text that holds them all
+/// falls back to a control character, though not `\x01`, which masks a
+/// mark's bytes.
+const STAND_INS: &[u8] = b"%,\x02\x03\x04\x05\x06\x07\x08\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f";
 
 /// A stand-in that none of `texts` hold, or `None` when they hold no `$`
 /// or every candidate.
