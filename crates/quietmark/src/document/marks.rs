@@ -64,13 +64,17 @@ impl Document {
             .map(|range| (*range, reads[range.from..range.to].to_owned()))
             .collect();
         // Each part reads as an edit that puts back the same text, masked
-        // anew, while the rest of the text reads as it did.
+        // anew, while the rest of the text reads as it did. With one part,
+        // its change is the answer, trimmed to the blocks that start or end
+        // elsewhere. With more, comparing the blocks gives the answer, so
+        // no part pays for trimming that finely.
         self.masked.get_or_insert_with(|| self.text.clone());
         let before = (parts.len() > 1).then(|| self.blocks.clone());
+        let one = before.is_none();
         let mut changed = Changed::default();
         for (range, reads) in parts {
             let insert = self.text[range.from..range.to].to_owned();
-            changed = self.splice_read(range, &insert, Some(reads), true);
+            changed = self.splice_read(range, &insert, Some(reads), one);
         }
         self.masked = masked;
         match before {
