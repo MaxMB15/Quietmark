@@ -196,6 +196,7 @@ pins:
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo install wasm-opt --version 0.133.0 --locked  # optional; shrinks the module
 ```
 
 Then, from the repository root:

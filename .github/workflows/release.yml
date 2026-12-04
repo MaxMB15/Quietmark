@@ -41,6 +41,7 @@ jobs:
           targets: wasm32-unknown-unknown, aarch64-apple-ios, aarch64-apple-ios-sim, aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
       # The glue's version must match the crate's pinned wasm-bindgen.
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: cargo install wasm-opt --version 0.133.0 --locked
       - run: cargo install cargo-ndk --version 4.1.2 --locked
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
