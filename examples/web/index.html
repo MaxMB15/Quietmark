@@ -26,7 +26,7 @@
       </div>
       <div class="intro-facts">
         <div class="install">
-          <code id="install-command">npm install quietmark-prosemirror</code>
+          <code id="install-command">npm install quietmark-prosemirror%QUIETMARK_NPM_TAG%</code>
           <button type="button" id="copy-install" class="quiet-button">Copy</button>
           <span id="copy-status" class="copy-status" role="status"></span>
         </div>
@@ -88,7 +88,7 @@
           <code>quietmark-prosemirror</code> is a plugin for ProseMirror, with an extension for TipTap. Install it with
           ProseMirror, load the core, and start an editor over your Markdown:
         </p>
-        <pre class="code" data-lang="sh" tabindex="0"><code>npm install quietmark-prosemirror \
+        <pre class="code" data-lang="sh" tabindex="0"><code>npm install quietmark-prosemirror%QUIETMARK_NPM_TAG% \
   prosemirror-model prosemirror-state prosemirror-transform prosemirror-view</code></pre>
         <pre class="code" data-lang="ts" tabindex="0"><code>import { init } from "quietmark";
 import wasmUrl from "quietmark/quietmark_bg.wasm?url";
@@ -118,7 +118,7 @@ const view = new EditorView(document.querySelector("#editor"), {
           <code>expo-quietmark</code> is a native editor for React Native, on the same Rust core. It needs an Expo
           app with a development build, since Expo Go can’t load native code:
         </p>
-        <pre class="code" data-lang="sh" tabindex="0"><code>npx expo install expo-quietmark
+        <pre class="code" data-lang="sh" tabindex="0"><code>npx expo install expo-quietmark%QUIETMARK_NPM_TAG%
 npx expo run:ios        # or: npx expo run:android</code></pre>
         <pre class="code" data-lang="tsx" tabindex="0"><code>import { QuietmarkEditor } from "expo-quietmark";
 
@@ -136,8 +136,8 @@ export function Note({ initial, onChange }: Props) {
         <p>
           Without React Native, the same editor is a UIKit view in a Swift package and an <code>EditText</code> in
           an Android library. Both build from a checkout: see
-          <a href="https://github.com/MaxMB15/Quietmark/blob/main/apple/README.md">Quietmark for iOS</a> and
-          <a href="https://github.com/MaxMB15/Quietmark/blob/main/android/README.md">Quietmark for Android</a>.
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">Quietmark for iOS</a> and
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/android/README.md">Quietmark for Android</a>.
         </p>
       </section>
 
@@ -145,7 +145,7 @@ export function Note({ initial, onChange }: Props) {
         <h2 id="more-title"><span class="hash" aria-hidden="true">## </span>The rest</h2>
         <p>
           Undo, options, links, drawing your own blocks and directives, read-only editors and styling are in the
-          <a href="https://github.com/MaxMB15/Quietmark#readme">README</a> and each package’s own.
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/README.md">README</a> and each package’s own.
         </p>
       </section>
     </main>
@@ -153,7 +153,7 @@ export function Note({ initial, onChange }: Props) {
     <footer class="foot">
       <p>
         MIT licensed. This page is
-        <a href="https://github.com/MaxMB15/Quietmark/tree/main/examples/web">examples/web</a> in the repository.
+        <a href="https://github.com/MaxMB15/Quietmark/tree/v%QUIETMARK_VERSION%/examples/web">examples/web</a> in the repository.
       </p>
     </footer>
 

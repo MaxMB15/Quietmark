@@ -69,6 +69,24 @@ async function drive(browser, name) {
   const { context, page, problems } = await open(browser, name, { viewport: { width: 1280, height: 900 } });
   try {
     check((await page.locator(".version").textContent()) === version, `${name}: the version isn't ${version}`);
+    check(!(await page.content()).includes("%QUIETMARK_"), `${name}: a build-time placeholder is left on the page`);
+
+    // A prerelease installs from npm's `next` tag, and Copy copies just that.
+    const install = `npm install quietmark-prosemirror${version.includes("-") ? "@next" : ""}`;
+    check((await page.locator("#install-command").textContent()) === install, `${name}: the install line isn't "${install}"`);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: async (text) => void (window.copied = text) },
+      });
+    });
+    await page.getByRole("button", { name: "Copy" }).click();
+    check((await page.evaluate(() => window.copied)) === install, `${name}: Copy didn't copy "${install}"`);
+
+    // Links into the repository point at the tag this page was built from.
+    for (const href of await page.locator('a[href*="/Quietmark/blob/"], a[href*="/Quietmark/tree/"]').evaluateAll((links) => links.map((a) => a.href))) {
+      check(href.includes(`/v${version}/`), `${name}: ${href} isn't at v${version}`);
+    }
     check(
       await page.locator(".qm-editor img").first().evaluate((image) => image.complete && image.naturalWidth > 0),
       `${name}: the picture didn't load`,
