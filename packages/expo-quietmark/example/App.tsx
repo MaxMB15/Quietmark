@@ -19,7 +19,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { SAMPLE_NOTE } from "./sample";
-import { SlotsDemo } from "./SlotsDemo";
+import { DirectivesDemo } from "./DirectivesDemo";
 
 // Colors left out keep their defaults, which follow light and dark mode.
 // iOS has colors that change with the mode by themselves. On Android the
@@ -94,7 +94,7 @@ function Screen() {
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [log, setLog] = useState<string[]>([]);
   const [message, setMessage] = useState("");
-  const [slotsDemo, setSlotsDemo] = useState(false);
+  const [directivesDemo, setDirectivesDemo] = useState(false);
   const record = (line: string) => setLog((lines) => [line, ...lines].slice(0, 3));
 
   const send = () => {
@@ -111,11 +111,15 @@ function Screen() {
           <Text style={[styles.status, { color: colors.secondaryLabel }]}>
             {selection.start === selection.end ? `caret ${selection.start}` : `${selection.start}–${selection.end}`}
           </Text>
-          <Button colors={colors} title={slotsDemo ? "Note" : "Slots"} onPress={() => setSlotsDemo((on) => !on)} />
+          <Button
+            colors={colors}
+            title={directivesDemo ? "Note" : "Directives"}
+            onPress={() => setDirectivesDemo((on) => !on)}
+          />
         </View>
 
-        {slotsDemo ? (
-          <SlotsDemo colors={colors} theme={theme} record={record} />
+        {directivesDemo ? (
+          <DirectivesDemo colors={colors} theme={theme} record={record} />
         ) : (
           <>
             <QuietmarkEditor

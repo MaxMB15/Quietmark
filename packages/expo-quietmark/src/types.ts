@@ -5,6 +5,8 @@
 
 import type { ColorValue, ViewProps } from "react-native";
 
+import type { DirectiveSpec } from "./directives";
+
 /** A run of the text, from `start` up to but not including `end`. */
 export interface Selection {
   start: number;
@@ -148,6 +150,11 @@ export interface QuietmarkEditorProps
    * addresses. Only https images load otherwise.
    */
   allowedImageDirectories?: string[];
+  /**
+   * Directives the app draws with its own views, made with
+   * `defineDirective`. A name or form not listed stays source.
+   */
+  directives?: readonly DirectiveSpec[];
 
   onChangeText?: (text: string) => void;
   onSelectionChange?: (selection: Selection) => void;

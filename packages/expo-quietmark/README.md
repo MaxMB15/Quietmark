@@ -137,7 +137,8 @@ The editor also takes the usual view props, such as `style`.
 | `theme` | `QuietmarkTheme` | | Colors and sizes. See below. |
 | `editBlockOnPress` | `boolean` | `true` | Whether pressing a card puts the caret in it to edit its source. |
 | `imageBaseUrl` | `string` | | Where relative image addresses resolve from. |
-| `allowedImageDirectories` | `string[]` | | Folders images may load from as files, as paths or `file://` addresses. Only https images load otherwise. |
+| `allowedImageDirectories` | `string[]` | | Folders images may load from as files, as paths or `file://` addresses. Only https images load otherwise. A picture refused before loads once its folder is allowed. |
+| `directives` | `DirectiveSpec[]` | | Directives the app draws with its own views. See [Directives](#directives). |
 
 A controlled editor takes `value` and sets it from `onChangeText`. If the
 app keeps the old value, the editor goes back to it, so the app can turn a
@@ -219,6 +220,8 @@ fields of its own:
 | `"fence"` | a fence that matches a `{ fence }` rule | `info` |
 | `"directive"` | a `:::name` container that matches a `{ directive }` rule | `name`, `attributes` |
 
+A directive the app draws with its own view doesn't report `onBlockPress`.
+
 Only a block at the top level draws as a card. One inside a list or a
 quote stays as text.
 
@@ -235,6 +238,128 @@ Each method returns a promise that settles once the editor has done it.
 | `insertText(text)` | Inserts at the selection the way typing does, so it undoes. |
 | `setSelection(start, end?)` | Selects from `start` to `end`, or puts the caret at `start`. |
 
+## Directives
+
+A directive is `:::name` around lines, `::name` on a line of its own, or
+`:name` in a sentence, each with an optional `[label]` and
+`{attributes}`, as remark-directive reads them. Register the ones the app
+draws with `defineDirective` and pass them in `directives`. The editor lays
+each view in the text where its directive is. With the caret in a
+directive its source shows, and the view comes back when the caret leaves.
+
+```tsx
+import { defineDirective, QuietmarkEditor } from "expo-quietmark";
+import { useState } from "react";
+import { Button, Text, View } from "react-native";
+
+const note = defineDirective({
+  name: "note",
+  forms: ["container"],
+  estimatedHeight: 52,
+  render: (d) => (
+    <View style={{ padding: 12, borderRadius: 8, backgroundColor: "#fff6d6" }}>
+      <Text>{d.content}</Text>
+    </View>
+  ),
+});
+
+const counter = defineDirective({
+  name: "counter",
+  forms: ["leaf"],
+  press: "widget",
+  render: (d, ctx) => <Counter start={Number(d.attributes.pairs.find(([key]) => key === "start")?.[1] ?? 0)} onEdit={ctx.editSource} />,
+});
+
+const tag = defineDirective({
+  name: "tag",
+  forms: ["text"],
+  render: (d) => <Text style={{ paddingHorizontal: 6, borderRadius: 4, backgroundColor: "#e8e0ff" }}>{d.label?.text ?? d.name}</Text>,
+});
+
+function Counter({ start, onEdit }: { start: number; onEdit: () => void }) {
+  const [count, setCount] = useState(start);
+  return (
+    <View style={{ flexDirection: "row", gap: 8 }}>
+      <Button title={`Count ${count}`} onPress={() => setCount(count + 1)} />
+      <Button title="Edit" onPress={onEdit} />
+    </View>
+  );
+}
+
+export function Notes() {
+  return (
+    <QuietmarkEditor
+      style={{ flex: 1 }}
+      directives={[note, counter, tag]}
+      defaultValue={":::note\nRead this first.\n:::\n\n::counter{start=3}\n\nFiled under :tag[travel]."}
+    />
+  );
+}
+```
+
+| Field | What it does |
+| --- | --- |
+| `name` | The name after the colons. A later spec with the same name replaces an earlier one. |
+| `forms` | Any of `"container"`, `"leaf"` and `"text"`. A form left out stays source. |
+| `render(d, ctx)` | Draws the directive. |
+| `press` | `"edit-source"`, the default, puts the caret in the directive's source when its view is pressed. `"widget"` leaves presses to the view's own controls. |
+| `estimatedHeight` | The height a container or leaf keeps until its view lays out, so the text below moves less when it shows. One line's height without it. |
+
+A block's view is as wide as the text. A directive in a sentence keeps
+its label's width until its view lays out, and a view taller than its line
+makes the line taller.
+
+`render` gets the directive as `d`, in the same shape the web editor's
+directives read. Every offset counts UTF-16 code units from the
+directive's first character, so `d` stays the same while text before it
+changes.
+
+| Field | What it holds |
+| --- | --- |
+| `name`, `form` | Its name and form. |
+| `range` | All of it as `{ from, to }`. `from` is 0. |
+| `label` | Its `[label]` as `{ text, range }`, or null. |
+| `attributes` | `{ id, classes, pairs }`, where `pairs` is every other `[key, value]` in source order. |
+| `rawAttributes` | Its `{attributes}` as written, or `""`. |
+| `body`, `content` | A container's lines between its fences as `{ from, to }` and as written, or null. |
+| `source` | All of it as written. |
+| `caret` | Where the caret goes to edit it. |
+
+`ctx.editSource()` puts the caret in the directive's source, which a
+widget's own edit button can call. `ctx.readonly` is true while `editable`
+is false.
+
+A view mounts when its directive comes into the text. It renders again
+only when `d` changes or the editor turns read-only or back, never for
+typing elsewhere or for text before it moving it. So a view that shows
+other app state should read it from context or a store, not from the
+closure `render` was made in. Beyond that:
+
+- A widget keeps its React state while its directive is in the text,
+  including while the caret shows its source. It loses it when the
+  directive leaves the text or its name is no longer registered. An app
+  that needs the state to last keeps it itself.
+- After the whole text is replaced, by `setText` or a new `value`, a
+  directive keeps its view if the new text holds one with the same name,
+  form and source. They match in the order they come. The rest mount new
+  views.
+- A `:::name` with an empty body and no label or attributes stays text.
+- A name that isn't registered stays source, as does a registered name in
+  a form its spec leaves out.
+
+When a view above the first line on screen grows or shrinks, the text on
+screen stays where it is. That holds while the editor scrolls itself. Inside
+a `ScrollView` with `scrollEnabled={false}` on the editor, the text on screen
+moves by the change, and `maintainVisibleContentPosition` doesn't help: it
+keeps the `ScrollView`'s first child in place, and that child is the editor,
+whose top doesn't move. Let the editor scroll itself when its views can
+change height.
+
+`measure` on a view inside a directive reports where the text put it. On
+iOS this borrows two methods Expo keeps for its SwiftUI views. If a later
+Expo drops them, presses still work, but `measure` reports the place the
+view's own layout gave it.
+
 ## Platform differences
 
 Both editors run the same core against the same test corpus, so they hide,
@@ -250,6 +375,9 @@ show and edit the same Markdown. On Android:
   keys sit closer together.
 - Inside a `ScrollView`, a drag on an editor whose text can scroll moves
   the text. A drag on one whose text fits moves the `ScrollView`.
+- A directive's view is cut off where the text is. On Android that's inside
+  `contentInset`. On iOS the text scrolls through `contentInset` up to the
+  editor's edge, and so do the views.
 
 [android/README.md](https://github.com/MaxMB15/Quietmark/blob/main/android/README.md#differences-from-ios) has the
 full list for the native view.
