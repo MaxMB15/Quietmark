@@ -467,6 +467,22 @@ describe("undo and redo", () => {
     expect(marksOf()).toEqual([pill("bob", 4, 7)]);
   });
 
+  test("setMarks is not an undo step: undo takes back the edit before it", () => {
+    const { view } = open(TEXT, 14, []);
+    setMarks([ADA])(view.state, view.dispatch);
+    // Nothing to undo yet: the app's marks aren't the user's edit.
+    expect(undo(view.state, view.dispatch)).toBe(false);
+    expect(marksOf()).toEqual([ADA]);
+    type(view, "!");
+    setMarks([ADA, pill("bye", 11, 14)])(view.state, view.dispatch);
+    step(undo, "undone");
+    expect(textAndSelection(view).text).toBe(TEXT);
+    expect(marksOf()).toEqual([ADA, pill("bye", 11, 14)]);
+    step(redo, "redone");
+    expect(textAndSelection(view).text).toBe(`${TEXT}!`);
+    expect(marksOf()).toEqual([ADA, pill("bye", 11, 14)]);
+  });
+
   test("redo brings back a mark the app set on text an undo took", () => {
     const { view } = open("Hi ", 3, []);
     type(view, "Ada");
