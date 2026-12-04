@@ -88,7 +88,8 @@ pub struct BlockLook {
 /// [`Document::blocks`]. The blocks from `at` up to `at + removed` before
 /// the change are gone, and the ones from `at` up to `at + added` after it
 /// stand in their place. The blocks in `reread` kept their text but read
-/// differently, because a definition or a footnote's number moved.
+/// differently, because a definition or a footnote's number moved, or,
+/// from [`Document::set_marks`], a mark on them came or went.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Changed {
     pub at: usize,
@@ -245,16 +246,20 @@ impl Document {
             Some(marks::mask_part(insert, range.from, &marks))
         };
         self.marks = marks;
-        self.splice_read(range, insert, masked_insert)
+        self.splice_read(range, insert, masked_insert, false)
     }
 
     /// Replaces `range` with `insert`, which reads as `masked_insert`, or
-    /// as itself with no marks left, and reads the blocks it changed.
+    /// as itself with no marks left, and reads the blocks it changed. With
+    /// `same_text`, `insert` is the text it replaces and only its masking
+    /// changed, so a block that starts and ends as it did kept its text even
+    /// where the change touches it.
     fn splice_read(
         &mut self,
         range: Range,
         insert: &str,
         masked_insert: Option<String>,
+        same_text: bool,
     ) -> Changed {
         // A change on a block's first line can join it to the block before,
         // as an indent or a deleted blank line does, so the reading starts
@@ -332,7 +337,7 @@ impl Document {
         let mut keep = self.keepable(&old, &old_held, after_held, &shift, old_dollar);
         let run = at..at + added;
         let reread = self.settle(run.clone(), &old, &old_calls, old_dollar, &taken);
-        let changed = trim(&old, &self.blocks, run, &shift, reread);
+        let changed = trim(&old, &self.blocks, run, &shift, reread, same_text);
         for (index, block) in &mut keep {
             block.read.look = std::mem::take(&mut old[*index].look);
             block.read.calls = std::mem::take(&mut old_calls[*index]);
@@ -782,13 +787,16 @@ impl Shift {
 /// it whose text didn't change: those before the edit that it read again
 /// only because it starts a block early, and those after it that only
 /// moved. Such a block that now reads differently, as a reference whose
-/// definition came or went does, counts as read again.
+/// definition came or went does, counts as read again. With `same_text`,
+/// the edit put back the text it took, so any block at either end that
+/// starts and ends as it did kept its text.
 fn trim(
     old: &[BlockLook],
     blocks: &[BlockLook],
     run: Indexes<usize>,
     shift: &Shift,
     mut reread: Vec<usize>,
+    same_text: bool,
 ) -> Changed {
     let mut at = run.start;
     let mut removed = old.len();
@@ -796,7 +804,7 @@ fn trim(
     let mut skipped = 0;
     while removed > 0 && added > 0 {
         let (before, after) = (&old[skipped], &blocks[at]);
-        let kept = before.range.to <= shift.edit.from
+        let kept = (same_text || before.range.to <= shift.edit.from)
             && before.range == after.range
             && before.line == after.line;
         if !kept {
@@ -812,7 +820,12 @@ fn trim(
     }
     while removed > 0 && added > 0 {
         let (before, after) = (&old[skipped + removed - 1], &blocks[at + added - 1]);
-        if !shift.moved(before, after) {
+        let kept = if same_text {
+            before.range == after.range && before.line == after.line
+        } else {
+            shift.moved(before, after)
+        };
+        if !kept {
             break;
         }
         if before.look != after.look {

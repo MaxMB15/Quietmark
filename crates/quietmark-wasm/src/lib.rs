@@ -148,7 +148,8 @@ impl JsDocument {
     }
 
     /// Replaces every mark. An empty mark, or one that overlaps an earlier
-    /// one, is dropped.
+    /// one, is dropped. Each block a mark that came or went touches is in
+    /// the added run or in `reread`, even if it reads as it did.
     #[wasm_bindgen(js_name = setMarks)]
     pub fn set_marks(&mut self, marks: JsValue) -> Result<JsValue, JsError> {
         let marks: Vec<MarkJs> = serde_wasm_bindgen::from_value(marks)?;
