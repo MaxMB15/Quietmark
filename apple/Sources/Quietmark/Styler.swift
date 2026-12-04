@@ -32,6 +32,9 @@ final class Styler {
     /// no tables, cards or line decorations.
     let measuring: Bool
     let card: (DrawnBlock) -> CardMark
+    /// The size of an app's view drawn over an inline item, or nil to
+    /// draw the item itself.
+    let atom: (InlineAtom) -> CGSize?
 
     private struct LineInfo {
         var heading: Int?
@@ -51,7 +54,8 @@ final class Styler {
     init(
         context: StyleContext, model: EditorModel, text: NSString, target: NSMutableAttributedString,
         offset: Int = 0, width: CGFloat, measuring: Bool = false,
-        card: @escaping (DrawnBlock) -> CardMark
+        card: @escaping (DrawnBlock) -> CardMark,
+        atom: @escaping (InlineAtom) -> CGSize? = { _ in nil }
     ) {
         self.context = context
         self.model = model
@@ -61,6 +65,7 @@ final class Styler {
         self.width = width
         self.measuring = measuring
         self.card = card
+        self.atom = atom
     }
 
     private var theme: QuietmarkTheme { context.theme }
@@ -248,7 +253,7 @@ final class Styler {
                 if clipped.length > 1 {
                     hideCharacters(NSRange(location: clipped.location, length: clipped.length - 1))
                 }
-                keepGlyphSpace(glyph, at: last)
+                keepGlyphSpace(glyph, at: last, run: run.range)
             }
         }
         folds += plan.folds.filter { NSIntersectionRange($0, range).length > 0 || range.contains($0.location) }
@@ -265,21 +270,28 @@ final class Styler {
         }
     }
 
-    private func keepGlyphSpace(_ glyph: Glyph, at index: Int) {
+    private func keepGlyphSpace(_ glyph: Glyph, at index: Int, run: NSRange) {
         let at = index - offset
         let font = (target.attribute(.font, at: at, effectiveRange: nil) as? UIFont) ?? context.body
         let character = text.substring(with: NSRange(location: index, length: 1))
         let advance = (character as NSString).size(withAttributes: [.font: font]).width
-        let width = glyphWidth(glyph, font: font)
+        // An app's view drawn over the item takes its own width.
+        let hosted = inlineAtom(glyph, run: run).flatMap(atom)
+        let width = hosted.map { ceil($0.width) } ?? glyphWidth(glyph, font: font)
         target.addAttributes(
             [
                 .foregroundColor: UIColor.clear,
                 .kern: width - advance,
-                .quietmarkGlyph: GlyphMark(glyph: glyph, width: width, font: font, context: context),
+                .quietmarkGlyph: GlyphMark(glyph: glyph, width: width, font: font, context: context, hosted: hosted != nil),
             ], range: NSRange(location: at, length: 1))
         for key in [NSAttributedString.Key.strikethroughStyle, .underlineStyle, .backgroundColor, .quietmarkInline] {
             target.removeAttribute(key, range: NSRange(location: at, length: 1))
         }
+    }
+
+    private func inlineAtom(_ glyph: Glyph, run: NSRange) -> InlineAtom? {
+        guard case .formula(let source) = glyph else { return nil }
+        return InlineAtom(kind: .formula(source: source), range: run)
     }
 
     func glyphWidth(_ glyph: Glyph, font: UIFont) -> CGFloat {
@@ -338,7 +350,7 @@ final class Styler {
         let rest = NSMutableAttributedString(string: text.substring(with: lineRange))
         Styler(
             context: context, model: model, text: text, target: rest, offset: lineRange.location,
-            width: width, measuring: true, card: card
+            width: width, measuring: true, card: card, atom: atom
         ).style(lineRange, selection: nil)
         func measure(_ range: NSRange) -> CGFloat {
             guard range.length > 0 else { return 0 }

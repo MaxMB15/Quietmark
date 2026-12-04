@@ -22,11 +22,38 @@ public protocol QuietmarkTextViewDelegate: AnyObject {
     /// edit its source, which is the default.
     func quietmarkTextView(_ textView: QuietmarkTextView, didPressBlock block: DrawnBlock) -> Bool
     /// A view of the app's own to draw a block with, laid over its card.
-    /// Its height is its fitting height at the card's width.
+    /// Its height is its fitting height at the card's width. The editor
+    /// sets the view's frame, and hides it while its line isn't laid out.
     func quietmarkTextView(_ textView: QuietmarkTextView, viewFor block: DrawnBlock) -> UIView?
+    /// A view of the app's own to draw an inline item with, laid over its
+    /// place in the line. The line keeps the view's fitting width for it.
+    ///
+    /// Experimental: its shape may change in a minor version.
+    func quietmarkTextView(_ textView: QuietmarkTextView, viewFor atom: InlineAtom) -> UIView?
     /// Whether an image card may read a picture from this file. Only
     /// https pictures load otherwise; the default allows none.
     func quietmarkTextView(_ textView: QuietmarkTextView, allowsFileURL url: URL) -> Bool
+}
+
+/// An item drawn whole inside a line, such as a `$formula$`.
+///
+/// Experimental: its shape may change in a minor version.
+public struct InlineAtom: Hashable {
+    public enum Kind: Hashable {
+        case formula(source: String)
+    }
+
+    public var kind: Kind
+    /// Its source in the text, syntax included.
+    public var range: NSRange
+}
+
+/// A block or an inline item the delegate may draw with a view.
+///
+/// Experimental: its shape may change in a minor version.
+public enum HostedItem {
+    case block(DrawnBlock)
+    case atom(InlineAtom)
 }
 
 public extension QuietmarkTextViewDelegate {
@@ -41,6 +68,7 @@ public extension QuietmarkTextViewDelegate {
     }
     func quietmarkTextView(_ textView: QuietmarkTextView, didPressBlock block: DrawnBlock) -> Bool { true }
     func quietmarkTextView(_ textView: QuietmarkTextView, viewFor block: DrawnBlock) -> UIView? { nil }
+    func quietmarkTextView(_ textView: QuietmarkTextView, viewFor atom: InlineAtom) -> UIView? { nil }
     func quietmarkTextView(_ textView: QuietmarkTextView, allowsFileURL url: URL) -> Bool { false }
 }
 
@@ -111,11 +139,36 @@ open class QuietmarkTextView: UITextView {
     private var generation = 0
     private var lastWidth: CGFloat = 0
     private var hosted: [HostKey: UIView] = [:]
+    private var hostedAtoms: [AtomKey: UIView] = [:]
+    /// The hosted views in the view tree, by identity.
+    private var hostedSubviews: Set<ObjectIdentifier> = []
+    /// Each inline item view's height when it was last measured.
+    private var atomHeights: [ObjectIdentifier: CGFloat] = [:]
+    /// Where each inline item's view sits in its laid-out line, which
+    /// holds while that line's layout does.
+    private var atomPlaces: [AtomKey: AtomPlace] = [:]
+
+    private final class AtomPlace {
+        weak var line: NSTextLineFragment?
+        /// From the layout fragment's origin.
+        let rect: CGRect
+
+        init(line: NSTextLineFragment, rect: CGRect) {
+            self.line = line
+            self.rect = rect
+        }
+    }
 
     private struct HostKey: Hashable {
         var location: Int
         var kind: BlockKind
         var source: String
+    }
+
+    private struct AtomKey: Hashable {
+        var location: Int
+        var length: Int
+        var kind: InlineAtom.Kind
     }
 
     public init(markdown: String = "", options: Options = noteOptions(), theme: QuietmarkTheme = QuietmarkTheme()) {
@@ -315,7 +368,8 @@ open class QuietmarkTextView: UITextView {
         for range in Self.paragraphs(ranges, in: text, neighbours: wholeLines) {
             Styler(
                 context: styleContext, model: model, text: text, target: storage, width: width,
-                card: { [unowned self] in self.cardMark(for: $0, width: width) }
+                card: { [unowned self] in self.cardMark(for: $0, width: width) },
+                atom: { [unowned self] in self.hostedAtomSize(for: $0, width: width) }
             ).style(range, selection: selection)
         }
         typingAttributes = baseAttributes
@@ -542,16 +596,33 @@ open class QuietmarkTextView: UITextView {
     }
 
     fileprivate func canTap(_ recognizer: UIGestureRecognizer) -> Bool {
-        target(at: recognizer.location(in: self)) != nil
+        let point = recognizer.location(in: self)
+        return !hostedViewTakesTouch(at: point) && target(at: point) != nil
     }
 
     open override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        // A touch on an app's view that takes touches is the view's: only
+        // scrolling still starts from it.
+        if recognizer !== panGestureRecognizer, hostedViewTakesTouch(at: recognizer.location(in: self)) {
+            return false
+        }
         // A tap on a task box, a card or a link is ours, and doesn't also
         // place the caret.
         if recognizer !== tapRecognizer, recognizer is UITapGestureRecognizer, canTap(recognizer) {
             return false
         }
         return super.gestureRecognizerShouldBegin(recognizer)
+    }
+
+    /// Whether an app's view laid over a card or an inline item takes a
+    /// touch at `point`. A view that lets touches through, as one that
+    /// shows its block's source when pressed does, doesn't.
+    private func hostedViewTakesTouch(at point: CGPoint) -> Bool {
+        for view in Array(hosted.values) + Array(hostedAtoms.values) where view.superview === self && !view.isHidden {
+            guard view.frame.contains(point) else { continue }
+            if view.hitTest(convert(point, to: view), with: nil) != nil { return true }
+        }
+        return false
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
@@ -606,20 +677,47 @@ open class QuietmarkTextView: UITextView {
     /// whose block's first line the edit replaced goes; restyling that
     /// block asks for a new one.
     private func moveHostedViews(after old: NSRange, by delta: Int) {
-        guard !hosted.isEmpty, old.length > 0 || delta != 0 else { return }
-        var moved: [HostKey: UIView] = [:]
-        for (key, view) in hosted {
-            var key = key
-            if key.location >= old.end {
-                key.location += delta
-            } else if key.location >= old.location {
-                view.removeFromSuperview()
-                continue
+        guard old.length > 0 || delta != 0 else { return }
+        if !hosted.isEmpty {
+            var moved: [HostKey: UIView] = [:]
+            for (key, view) in hosted {
+                var key = key
+                if key.location >= old.end {
+                    key.location += delta
+                } else if key.location >= old.location {
+                    continue
+                }
+                moved[key] = view
             }
-            moved[key]?.removeFromSuperview()
-            moved[key] = view
+            hosted = moved
         }
-        hosted = moved
+        if !hostedAtoms.isEmpty {
+            // An inline item the edit reached into goes, as its source
+            // changed; restyling it asks for its view again.
+            var moved: [AtomKey: UIView] = [:]
+            for (key, view) in hostedAtoms {
+                var key = key
+                if key.location >= old.end {
+                    key.location += delta
+                } else if key.location + key.length > old.location {
+                    continue
+                }
+                moved[key] = view
+            }
+            hostedAtoms = moved
+        }
+        removeOrphanedHostedViews()
+    }
+
+    /// Takes out the views no key holds any more. The delegate may hand
+    /// back the same view for a block that moved or changed, so a view
+    /// leaves only once no key keeps it.
+    private func removeOrphanedHostedViews() {
+        let kept = Set((Array(hosted.values) + Array(hostedAtoms.values)).map(ObjectIdentifier.init))
+        for view in subviews where hostedSubviews.contains(ObjectIdentifier(view)) && !kept.contains(ObjectIdentifier(view)) {
+            view.removeFromSuperview()
+        }
+        hostedSubviews = kept
     }
 
     private func hostedView(for block: DrawnBlock) -> UIView? {
@@ -627,14 +725,84 @@ open class QuietmarkTextView: UITextView {
         if let view = hosted[key] { return view }
         guard let view = editorDelegate?.quietmarkTextView(self, viewFor: block) else { return nil }
         hosted[key] = view
-        addSubview(view)
-        setNeedsLayout()
+        host(view)
         return view
     }
 
+    private func host(_ view: UIView) {
+        hostedSubviews.insert(ObjectIdentifier(view))
+        if view.superview !== self {
+            // Out of sight until layout finds its place.
+            view.isHidden = true
+            addSubview(view)
+        }
+        setNeedsLayout()
+    }
+
     private func removeHostedViews() {
-        for view in hosted.values { view.removeFromSuperview() }
         hosted.removeAll()
+        hostedAtoms.removeAll()
+        removeOrphanedHostedViews()
+    }
+
+    /// The size an app's view takes in a line for an inline item, or nil
+    /// to draw the item itself.
+    private func hostedAtomSize(for atom: InlineAtom, width: CGFloat) -> CGSize? {
+        let key = AtomKey(location: atom.range.location, length: atom.range.length, kind: atom.kind)
+        var view = hostedAtoms[key]
+        if view == nil, let new = editorDelegate?.quietmarkTextView(self, viewFor: atom) {
+            hostedAtoms[key] = new
+            host(new)
+            view = new
+        }
+        guard let view else { return nil }
+        let size = view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        atomHeights[ObjectIdentifier(view)] = size.height
+        return CGSize(width: min(max(size.width, 1), max(width, 1)), height: size.height)
+    }
+
+    /// Measures the app's views again and lays the text out around their
+    /// new sizes, for the cards and inline items `matching` picks. A view
+    /// calls for this when what it shows changes size.
+    ///
+    /// Experimental: its shape may change in a minor version.
+    public func reloadHostedViews(where matching: (HostedItem) -> Bool) {
+        var ranges: [NSRange] = []
+        textStorage.enumerateAttribute(.quietmarkLine, in: NSRange(location: 0, length: textStorage.length)) {
+            value, run, _ in
+            guard let card = (value as? LineMark)?.card, card.hosted else { return }
+            let range = Self.range(of: card, lineAt: run.location)
+            guard matching(.block(card.block.moved(by: range.location - card.block.range.location))) else { return }
+            ranges.append(range)
+        }
+        for key in hostedAtoms.keys {
+            let range = NSRange(location: key.location, length: key.length)
+            guard range.end <= textStorage.length, matching(.atom(InlineAtom(kind: key.kind, range: range))) else { continue }
+            ranges.append(range)
+        }
+        guard !ranges.isEmpty else { return }
+        restyle(ranges, selection: currentSelection, wholeLines: true)
+        setNeedsLayout()
+    }
+
+    /// The views the delegate gave that the editor still holds, by where
+    /// their items start in the text. An edit moves them with their items;
+    /// an item the edit changed has none until it's restyled.
+    ///
+    /// Experimental: its shape may change in a minor version.
+    public func hostedViews() -> [(location: Int, inline: Bool, view: UIView)] {
+        hosted.map { (location: $0.key.location, inline: false, view: $0.value) }
+            + hostedAtoms.map { (location: $0.key.location, inline: true, view: $0.value) }
+    }
+
+    /// Lets go of every view the delegate gave and asks for them again, as
+    /// when which items it draws changed.
+    ///
+    /// Experimental: its shape may change in a minor version.
+    public func reloadAllHostedViews() {
+        removeHostedViews()
+        restyleAll()
+        setNeedsLayout()
     }
 
     /// An image's address as a URL it may load from: https, or a file the
@@ -708,9 +876,16 @@ open class QuietmarkTextView: UITextView {
     }
 
     private func layoutHostedViews() {
-        guard !hosted.isEmpty, let layout = textLayoutManager else { return }
+        guard !hosted.isEmpty || !hostedAtoms.isEmpty, let layout = textLayoutManager else { return }
+        // A card that changed height moves the lines after it, and the text
+        // view may lay those out only once it draws them. Lay out the lines
+        // on screen now, so the views go where the text will be.
+        layout.ensureLayout(for: CGRect(
+            x: 0, y: contentOffset.y - textContainerInset.top, width: textContainer.size.width,
+            height: bounds.height))
         let padding = textContainer.lineFragmentPadding
         let length = textStorage.length
+        var dropped = false
         for (key, view) in hosted {
             // A hosted view stays while its block is still drawn whole at
             // the same place.
@@ -721,15 +896,100 @@ open class QuietmarkTextView: UITextView {
                   let location = layout.location(layout.documentRange.location, offsetBy: key.location),
                   let fragment = layout.textLayoutFragment(for: location)
             else {
-                view.removeFromSuperview()
                 hosted[key] = nil
+                dropped = true
+                continue
+            }
+            // A line off screen may not be laid out yet, and has no place
+            // until it is.
+            guard fragment.state == .layoutAvailable else {
+                wait(view)
                 continue
             }
             let frame = fragment.layoutFragmentFrame
-            view.frame = CGRect(
+            place(view, at: CGRect(
                 x: textContainerInset.left + padding, y: textContainerInset.top + frame.minY + Cards.margin,
-                width: textContainer.size.width - padding * 2, height: frame.height - Cards.margin * 2)
+                width: textContainer.size.width - padding * 2, height: frame.height - Cards.margin * 2))
         }
+        var places: [AtomKey: AtomPlace] = [:]
+        for (key, view) in hostedAtoms {
+            switch placement(of: key, view: view, in: layout, length: length) {
+            case .gone:
+                hostedAtoms[key] = nil
+                dropped = true
+            case .waiting:
+                wait(view)
+            case .placed(let frame, let place):
+                places[key] = place
+                self.place(view, at: frame)
+            }
+        }
+        atomPlaces = places
+        if dropped {
+            removeOrphanedHostedViews()
+            atomHeights = atomHeights.filter { hostedSubviews.contains($0.key) }
+        }
+    }
+
+    private func place(_ view: UIView, at frame: CGRect) {
+        if view.superview !== self { addSubview(view) }
+        if view.frame != frame { view.frame = frame }
+        if view.isHidden { view.isHidden = false }
+    }
+
+    /// Keeps a view out of sight until its line is laid out.
+    private func wait(_ view: UIView) {
+        if view.superview !== self { addSubview(view) }
+        if !view.isHidden { view.isHidden = true }
+    }
+
+    private enum AtomPlacement {
+        /// The item is no longer drawn whole where the key says.
+        case gone
+        /// Its line isn't laid out yet.
+        case waiting
+        case placed(CGRect, AtomPlace)
+    }
+
+    /// Where an inline item's view goes: over the space its line keeps
+    /// for it, centred on the text's middle.
+    private func placement(
+        of key: AtomKey, view: UIView, in layout: NSTextLayoutManager, length: Int
+    ) -> AtomPlacement {
+        let last = key.location + key.length - 1
+        guard key.length > 0, last < length,
+              let mark = textStorage.attribute(.quietmarkGlyph, at: last, effectiveRange: nil) as? GlyphMark, mark.hosted,
+              case .formula(let source) = mark.glyph, key.kind == .formula(source: source),
+              let location = layout.location(layout.documentRange.location, offsetBy: last),
+              let fragment = layout.textLayoutFragment(for: location),
+              let paragraph = (fragment.textElement as? NSTextParagraph)
+        else { return .gone }
+        guard fragment.state == .layoutAvailable else { return .waiting }
+        let origin = fragment.layoutFragmentFrame.origin
+        func place(_ rect: CGRect) -> CGRect {
+            rect.offsetBy(dx: textContainerInset.left + origin.x, dy: textContainerInset.top + origin.y).integral
+        }
+        // Scrolling lays the views out on every frame, and a line keeps
+        // its layout until it changes.
+        if let cached = atomPlaces[key], let line = cached.line,
+           fragment.textLineFragments.contains(where: { $0 === line })
+        {
+            return .placed(place(cached.rect), cached)
+        }
+        let start = layout.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
+        let index = last - start
+        guard let line = fragment.textLineFragments.first(where: { $0.characterRange.contains(index) }),
+              paragraph.attributedString.length > index
+        else { return .waiting }
+        let x = line.glyphStarts([index])[index] ?? 0
+        let bounds = line.typographicBounds
+        let baseline = bounds.midY + (mark.font.ascender + mark.font.descender) / 2
+        let middle = baseline - mark.font.xHeight / 2
+        // A view taller than its line is cut to it for now.
+        let height = min(atomHeights[ObjectIdentifier(view)] ?? bounds.height, bounds.height)
+        let rect = CGRect(x: bounds.minX + x, y: middle - height / 2, width: mark.width, height: height)
+        let cached = AtomPlace(line: line, rect: rect)
+        return .placed(place(rect), cached)
     }
 
     private func updatePlaceholder() {
