@@ -14,8 +14,9 @@ import XCTest
 /// The bindings have no whole-text functions, so where the Rust test checks
 /// a document against them, this one checks it against a document read
 /// fresh from the same text. A case whose prose has a `Pending:` line
-/// naming `apple` is skipped. The model holds no marks yet, so every case
-/// with marks is.
+/// naming `apple` is skipped, as is one with an `Only: views` line, which
+/// needs what only a view keeps. The model holds no marks yet, so every
+/// case with marks is skipped too.
 final class CorpusTests: XCTestCase {
     private struct Failure: Error {
         let line: Int
@@ -32,6 +33,7 @@ final class CorpusTests: XCTestCase {
         let name: String
         var steps: [Step] = []
         var pending = false
+        var viewsOnly = false
     }
 
     /// The text, its selection, and a model whose document follows both.
@@ -81,7 +83,7 @@ final class CorpusTests: XCTestCase {
             }
             for item in cases {
                 if let only, !item.name.contains(only) { continue }
-                if item.pending { continue }
+                if item.pending || item.viewsOnly { continue }
                 count += 1
                 do {
                     try run(item)
@@ -97,9 +99,19 @@ final class CorpusTests: XCTestCase {
         )
     }
 
+    func testACaseOnlyViewsRunIsMarkedAndAnotherOnlyIsAMistake() throws {
+        let cases = try parse("## a\n\nOnly: views\n\n```text\nx\n```\n\n## b\n\n```text\ny\n```\n")
+        XCTAssertEqual(cases.map(\.name), ["a", "b"])
+        XCTAssertEqual(cases.map(\.viewsOnly), [true, false])
+        XCTAssertThrowsError(try parse("## a\n\nOnly: web\n")) { error in
+            XCTAssertEqual((error as? Failure)?.line, 3)
+        }
+    }
+
     /// Each `## name` starts a case, and the fences after it that name one
-    /// of the kinds are its steps. Any other fence, and all prose but a
-    /// `Pending:` line, is left alone.
+    /// of the kinds are its steps. An `Only:` line other than `Only: views`
+    /// is a mistake. Any other fence, and all prose but a `Pending:` or
+    /// `Only:` line, is left alone.
     private func parse(_ source: String) throws -> [Case] {
         var cases: [Case] = []
         let lines = source.components(separatedBy: "\n")
@@ -118,6 +130,14 @@ final class CorpusTests: XCTestCase {
                     throw Failure(line: opened + 1, message: "a view it doesn't know: \(unknown)")
                 }
                 if !cases.isEmpty, named.contains("apple") { cases[cases.count - 1].pending = true }
+                continue
+            }
+            if line.hasPrefix("Only:") {
+                let only = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if only != "views" {
+                    throw Failure(line: opened + 1, message: "an `Only:` it doesn't know: \(only)")
+                }
+                if !cases.isEmpty { cases[cases.count - 1].viewsOnly = true }
                 continue
             }
             let ticks = line.prefix(while: { $0 == "`" }).count
