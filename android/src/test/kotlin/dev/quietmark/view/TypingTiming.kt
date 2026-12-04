@@ -14,6 +14,7 @@ import dev.quietmark.QuietmarkEditText
 import dev.quietmark.core.EditorModel
 import dev.quietmark.core.Utf16Range
 import dev.quietmark.ffi.noteOptions
+import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
@@ -31,7 +32,8 @@ import java.lang.management.ManagementFactory
  * Robolectric. Also a fence opened and closed near the top of the core
  * bench's note, which changes how everything below it reads; the view
  * restyles near the caret and what it shows in the keystroke, and the
- * rest a piece at a time after, which is timed apart. Fence times are
+ * rest a piece at a time after, which is timed apart, and that fence
+ * taken off a note that was opened with it. Fence times are
  * also given as the time the thread ran, which is the steadier on a
  * machine busy with other work. Neither is a device's frame time; they
  * compare one build with another on the same machine.
@@ -239,6 +241,66 @@ class TypingTiming {
             QuietmarkEditText.backgroundReadThreshold = threshold
             view.model.close()
         }
+    }
+
+    /**
+     * The fence near the top taken off a note that was opened with it, so
+     * nothing read the text it holds before: the model's part, and the
+     * keystroke through the view as [aFenceThroughTheView] times it. Each
+     * round opens the note again, which isn't timed.
+     */
+    @Test
+    fun aFenceItOpenedWith() {
+        val held = fenceNote.substring(0, fenceLine) + "\n\n~~~" + fenceNote.substring(fenceLine)
+        val mark = fenceLine + 5
+        val model = Times(FENCE_KEYS)
+        for (round in -FENCE_WARMUP until FENCE_KEYS) {
+            EditorModel(held, noteOptions()).use { opened ->
+                val clock = Clock()
+                val dirty = opened.replace(Utf16Range(mark - 1, mark), "")
+                looks(opened, dirty, near = mark - 1)
+                model[round] = clock
+            }
+        }
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        activity.setContentView(ScrollView(activity).apply { addView(container) })
+        val threshold = QuietmarkEditText.backgroundReadThreshold
+        QuietmarkEditText.backgroundReadThreshold = Int.MAX_VALUE
+        val taken = Times(VIEW_KEYS)
+        val later = Times(VIEW_KEYS)
+        var blocks = 0
+        try {
+            for (round in -VIEW_WARMUP until VIEW_KEYS) {
+                val view = QuietmarkEditText(activity)
+                try {
+                    container.addView(view, ViewGroup.LayoutParams(WIDTH, HEIGHT))
+                    settle(view, HEIGHT)
+                    view.markdown = held
+                    view.requestFocus()
+                    view.setSelection(mark)
+                    settle(view, HEIGHT)
+                    val connection = view.onCreateInputConnection(EditorInfo())!!
+                    var clock = Clock()
+                    connection.deleteSurroundingText(1, 0)
+                    idle()
+                    view.restyleShownStale()
+                    taken[round] = clock
+                    clock = Clock()
+                    view.restyleStale()
+                    later[round] = clock
+                    assertEquals(fenceNote.substring(0, fenceLine) + "\n\n~~" + fenceNote.substring(fenceLine), view.markdown)
+                    blocks = view.model.blocks.size
+                } finally {
+                    container.removeView(view)
+                    view.model.close()
+                }
+            }
+        } finally {
+            QuietmarkEditText.backgroundReadThreshold = threshold
+        }
+        report("model", "opened with a fence", *model.named("taken off"), text = held)
+        report("view", "opened with a fence, $blocks blocks", *taken.named("taken off"), *later.named("taken off, later"), text = held)
     }
 
     private fun settle(view: View, height: Int? = null) {

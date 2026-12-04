@@ -33,38 +33,81 @@ impl Document {
     /// empty, off the text, splits a character or overlaps an earlier one
     /// is left out. The blocks around what the marks now cover differently
     /// read again, as an edit there would read them.
+    ///
+    /// Each block that a mark which came or went touches is in what this
+    /// returns, even if it reads as it did, as a mark over plain words
+    /// does: in the added run if it now starts or ends elsewhere, and in
+    /// `reread` if not. A mark came or went unless one with the same id,
+    /// range and kind was there before and is still. So a view that draws
+    /// marks can redraw only the blocks this names.
     pub fn set_marks(&mut self, marks: Vec<Mark>) -> Changed {
         let marks = self.cleaned(marks);
-        let same = marks.len() == self.marks.len()
-            && marks
-                .iter()
+        let old = std::mem::replace(&mut self.marks, marks);
+        let changed = self.mask_anew(&old);
+        self.reread_marked(&old, changed)
+    }
+
+    /// Reads again the blocks around what the marks, `old` before, now
+    /// mask differently.
+    fn mask_anew(&mut self, old: &[Mark]) -> Changed {
+        let same = old.len() == self.marks.len()
+            && (old.iter())
                 .zip(&self.marks)
-                .all(|(new, old)| new.range == old.range);
+                .all(|(old, new)| old.range == new.range);
         if same {
-            self.marks = marks;
             return Changed::default();
         }
-        let masked = (!marks.is_empty()).then(|| mask(&self.text, &marks));
+        let masked = (!self.marks.is_empty()).then(|| mask(&self.text, &self.marks));
         let reads = masked.as_deref().unwrap_or(&self.text);
         let groups = self.differing(self.source(), reads);
         let parts: Vec<(Range, String)> = (groups.iter())
             .map(|range| (*range, reads[range.from..range.to].to_owned()))
             .collect();
-        self.marks = marks;
         // Each part reads as an edit that puts back the same text, masked
-        // anew, while the rest of the text reads as it did.
+        // anew, while the rest of the text reads as it did. With one part,
+        // its change is the answer, trimmed to the blocks that start or end
+        // elsewhere. With more, comparing the blocks gives the answer, so
+        // no part pays for trimming that finely.
         self.masked.get_or_insert_with(|| self.text.clone());
         let before = (parts.len() > 1).then(|| self.blocks.clone());
+        let one = before.is_none();
         let mut changed = Changed::default();
         for (range, reads) in parts {
             let insert = self.text[range.from..range.to].to_owned();
-            changed = self.splice_read(range, &insert, Some(reads));
+            changed = self.splice_read(range, &insert, Some(reads), one);
         }
         self.masked = masked;
         match before {
             Some(before) => compare(&before, &self.blocks),
             None => changed,
         }
+    }
+
+    /// `changed` with each block outside its added run that a mark of
+    /// `old` or of the marks now, but not of both, touches added to
+    /// `reread`, and with `at` at 0 when nothing was added or removed, so
+    /// marks read in one part or in several give the same answer.
+    fn reread_marked(&self, old: &[Mark], mut changed: Changed) -> Changed {
+        let run = changed.at..changed.at + changed.added;
+        let kept = |mark: &Mark, marks: &[Mark]| {
+            (marks.binary_search_by_key(&mark.range.from, |other| other.range.from))
+                .is_ok_and(|index| marks[index] == *mark)
+        };
+        let gone = old.iter().filter(|mark| !kept(mark, &self.marks));
+        let came = self.marks.iter().filter(|mark| !kept(mark, old));
+        for mark in gone.chain(came) {
+            let first = (self.blocks).partition_point(|block| block.range.to <= mark.range.from);
+            let touched = (self.blocks[first..].iter())
+                .take_while(|block| block.range.from < mark.range.to)
+                .count();
+            (changed.reread).extend((first..first + touched).filter(|index| !run.contains(index)));
+        }
+        changed.reread.sort_unstable();
+        changed.reread.dedup();
+        if changed.removed == 0 && changed.added == 0 {
+            changed.at = 0;
+        }
+        changed
     }
 
     /// The marks of `marks` a document can hold, in text order: none empty,

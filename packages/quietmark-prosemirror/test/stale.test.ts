@@ -164,6 +164,10 @@ function lineWith(text: string, match: string, nth = 0): number {
   return text.lastIndexOf("\n", at) + 1;
 }
 
+// Tests that check every line after each of many edits, which take a few
+// seconds each on a busy machine, more than the default timeout.
+const SLOW = 30_000;
+
 describe("a long change draws the rest a piece at a time", () => {
   test("a fence opened near the top leaves the lines below stale, as they were", () => {
     editor = makeEditor(NOTE, { from: 0, to: 0 });
@@ -252,7 +256,7 @@ describe("a long change draws the rest a piece at a time", () => {
     drawAll(view);
     checkEditor(editor, "drawn");
     checkFresh(editor, "drawn");
-  });
+  }, SLOW);
 
   test("new options draw everything at once", () => {
     editor = makeEditor(NOTE, { from: 0, to: 0 });
@@ -555,7 +559,7 @@ describe("fences toggled at random, drawn at any pace", () => {
     drawAll(view);
     checkEditor(editor, `seed ${seed} drawn`);
     checkFresh(editor, `seed ${seed} drawn`);
-  });
+  }, SLOW);
 });
 
 describe("the plugin draws on its own", () => {

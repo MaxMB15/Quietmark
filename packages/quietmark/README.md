@@ -219,9 +219,10 @@ A `Changed` names blocks by index. The blocks from `at` up to
 `at + removed` before the change are gone, and the ones from `at` up to
 `at + added` after it stand in their place. `reread` lists blocks that kept
 their text but read differently, because a link definition or a footnote's
-number moved. The blocks after the change read as they did, but a kept
-copy's `range` and `line` are from before it, so they move by what the
-change added or removed.
+number moved, or, from `setMarks`, a mark on them came or went, even one
+that reads as the text did. The blocks after the change read as they did,
+but a kept copy's `range` and `line` are from before it, so they move by
+what the change added or removed.
 
 A document holds memory inside the module. `free()` releases it at once.
 Without it, the garbage collector releases it some time after the document

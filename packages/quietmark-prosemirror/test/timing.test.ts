@@ -3,10 +3,11 @@
 
 // Times keystrokes in a note of about 100 KB under jsdom: a letter typed in
 // a paragraph, and a fence opened and closed near the top, which changes
-// how everything below it reads. Each keystroke is split into the core's
-// part, reading the blocks' looks out of it, the plugin's drawing and the
-// view's update of the DOM. What such a keystroke leaves to draw later is
-// drawn a piece at a time before the next one, and each piece is timed too.
+// how everything below it reads, and that fence taken off a note that was
+// opened with it. Each keystroke is split into the core's part, reading the
+// blocks' looks out of it, the plugin's drawing and the view's update of the
+// DOM. What such a keystroke leaves to draw later is drawn a piece at a time
+// before the next one, and each piece is timed too.
 // jsdom lays nothing out, so this isn't a browser's frame time; it compares
 // one build with another on the same machine.
 //
@@ -71,11 +72,14 @@ interface Times {
 
 const asked = !!process.env.QUIETMARK_TIMING;
 
-test.runIf(asked)("keystrokes in a 100 KB note", () => {
-  let text = "";
-  while (text.length < 100 * 1024) text += SECTION;
+const fresh = (): Times => ({ core: [], looks: [], draw: [], view: [], cpu: [] });
+
+/**
+ * A view of `text` with the caret at `caret`, being edited, and the means to
+ * time what goes through it.
+ */
+function opened(text: string, caret: number) {
   const doc = docOf(text);
-  const caret = text.indexOf("Planning");
   const state = EditorState.create({
     schema,
     doc,
@@ -126,23 +130,35 @@ test.runIf(asked)("keystrokes in a 100 KB note", () => {
       into.view.push(done - drawn);
     }
   };
-  const fresh = (): Times => ({ core: [], looks: [], draw: [], view: [], cpu: [] });
-  const at = (offset: number) => posAt(view.state.doc, offset);
 
   // What a long change leaves stale, drawn a piece at a time as the plugin
-  // draws it once the typing rests. Each piece is timed on its own.
-  let piecesDrawn = 0;
+  // draws it once the typing rests. Each piece is timed on its own. Returns
+  // how many pieces it drew.
   const drain = (into: Times | null) => {
-    piecesDrawn = 0;
+    let pieces = 0;
     for (;;) {
       const drawn = quietmarkKey.getState(view.state)!;
       const { stale } = drawn.decorations;
-      if (stale.spans.length === 0) return;
+      if (stale.spans.length === 0) return pieces;
       const piece = nextPiece(view.state.doc, drawn.blocks, stale, view.state.selection.head);
       run(view.state.tr.setMeta(freshenKey, piece), into);
-      piecesDrawn++;
+      pieces++;
     }
   };
+
+  const at = (offset: number) => posAt(view.state.doc, offset);
+  const close = () => {
+    view.destroy();
+    place.remove();
+  };
+  return { view, run, drain, at, close };
+}
+
+test.runIf(asked)("keystrokes in a 100 KB note", () => {
+  let text = "";
+  while (text.length < 100 * 1024) text += SECTION;
+  const caret = text.indexOf("Planning");
+  const { view, run, drain, at, close } = opened(text, caret);
 
   // A letter typed in a paragraph halfway down, and taken off again.
   const paragraph = text.indexOf("Planning went well", text.length / 2) + "Planning".length;
@@ -156,32 +172,43 @@ test.runIf(asked)("keystrokes in a 100 KB note", () => {
   // mark taken off gives it back.
   const line = text.indexOf("Planning") - 1;
   run(view.state.tr.insertText("\n\n~~", at(line)), null);
-  const opened = fresh();
+  const opening = fresh();
   const closed = fresh();
   const pieces = fresh();
   let mostPieces = 0;
   for (let round = -WARMUP; round < ROUNDS; round++) {
-    run(view.state.tr.insertText("~", at(line + 4)), round >= 0 ? opened : null);
-    drain(round >= 0 ? pieces : null);
-    mostPieces = Math.max(mostPieces, piecesDrawn);
+    run(view.state.tr.insertText("~", at(line + 4)), round >= 0 ? opening : null);
+    mostPieces = Math.max(mostPieces, drain(round >= 0 ? pieces : null));
     run(view.state.tr.delete(at(line + 4), at(line + 5)), round >= 0 ? closed : null);
-    drain(round >= 0 ? pieces : null);
-    mostPieces = Math.max(mostPieces, piecesDrawn);
+    mostPieces = Math.max(mostPieces, drain(round >= 0 ? pieces : null));
   }
   run(view.state.tr.delete(at(line), at(line + 4)), null);
   expect(textOf(view.state.doc)).toBe(text);
+  const blockCount = quietmarkKey.getState(view.state)!.blocks.length;
+  close();
+
+  // The same fence taken off a note that was opened with it, so nothing
+  // read the text it holds before. Each round opens the note again.
+  const held = `${text.slice(0, line)}\n\n~~~${text.slice(line)}`;
+  const cold = fresh();
+  for (let round = -WARMUP; round < ROUNDS / 2; round++) {
+    const note = opened(held, line + 5);
+    note.run(note.view.state.tr.delete(note.at(line + 4), note.at(line + 5)), round >= 0 ? cold : null);
+    note.drain(null);
+    expect(textOf(note.view.state.doc)).toBe(`${text.slice(0, line)}\n\n~~${text.slice(line)}`);
+    note.close();
+  }
 
   const lines = [
-    `${text.length} characters, ${quietmarkKey.getState(view.state)!.blocks.length} blocks`,
+    `${text.length} characters, ${blockCount} blocks`,
     report("type in a paragraph", typed),
-    report("type a fence near the top", opened),
+    report("type a fence near the top", opening),
     report("take that fence off again", closed),
+    report("take off one it opened with", cold),
     report("draw a stale piece later", pieces),
     `${mostPieces} pieces at most after one change, the slowest ${Math.max(...totals(pieces)).toFixed(2)} ms`,
   ];
   console.log(lines.join("\n"));
-  view.destroy();
-  place.remove();
 }, 600_000);
 
 function median(times: number[]): number {

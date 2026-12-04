@@ -297,7 +297,8 @@ pub struct BlockInfo {
 /// Which blocks a change drew differently, by their index. The blocks from
 /// `at` up to `at + removed` before the change are gone, and the ones from
 /// `at` up to `at + added` stand in their place. The blocks in `reread`
-/// kept their text but read differently.
+/// kept their text but read differently, or, from `set_marks`, a mark on
+/// them came or went.
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct Changed {
     pub at: u32,

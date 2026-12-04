@@ -1,6 +1,6 @@
 {
   "name": "quietmark-prosemirror",
-  "version": "0.1.2",
+  "version": "0.2.0-next.0",
   "description": "Live-preview Markdown editing in ProseMirror and TipTap that never rewrites your text",
   "license": "MIT",
   "author": "Max Boksem",
