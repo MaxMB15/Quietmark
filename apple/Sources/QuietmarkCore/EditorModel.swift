@@ -34,7 +34,48 @@ public final class EditorModel {
         self.init(document: Document(text: text, options: options))
     }
 
+    /// A model for `text` with `marks`, read once.
+    public convenience init(text: String, options: Options, marks: [Mark]) {
+        self.init(document: marks.isEmpty
+            ? Document(text: text, options: options)
+            : Document.withMarks(text: text, options: options, marks: marks))
+    }
+
     public var options: Options { document.options() }
+
+    // MARK: Marks
+
+    /// The marks, in text order, where edits have moved them.
+    public var marks: [Mark] { document.marks() }
+
+    /// Replaces every mark. A mark that is empty, off the text, or overlaps
+    /// an earlier one is left out. Returns the ranges whose look may
+    /// differ: the blocks the marks changed.
+    @discardableResult
+    public func setMarks(_ marks: [Mark]) -> [NSRange] {
+        absorb(document.setMarks(marks: marks), dirty: .blocks)
+    }
+
+    /// Mirrors a replacement the view made in its own text as a mark of
+    /// `id` and `kind` over what it inserted. The view widened `range`
+    /// first. Returns the ranges whose look may differ.
+    @discardableResult
+    public func insertMark(_ range: NSRange, id: String, kind: String, text: String) -> [NSRange] {
+        let changed = document.insertMark(selection: TextRange(range), id: id, kind: kind, text: text)
+        let inserted = NSRange(location: range.location, length: (text as NSString).length)
+        return absorb(changed, dirty: .around(inserted))
+    }
+
+    /// The selection with each end inside a mark moved to its nearer edge.
+    public func snap(_ selection: NSRange) -> NSRange {
+        document.snap(selection: TextRange(selection)).nsRange
+    }
+
+    /// `range` widened over each mark whose inside it touches: what an edit
+    /// of `range` takes. A caret inside a mark widens to the whole mark.
+    public func widen(_ range: NSRange) -> NSRange {
+        document.widen(range: TextRange(range)).nsRange
+    }
 
     /// Block `index`'s look, counted from the block's start. It's read
     /// from the document the first time and kept until a change names the
@@ -88,18 +129,18 @@ public final class EditorModel {
     public func replace(_ range: NSRange, with string: String) -> [NSRange] {
         let changed = document.replace(range: TextRange(range), insert: string)
         let inserted = NSRange(location: range.location, length: (string as NSString).length)
-        return absorb(changed, edited: inserted)
+        return absorb(changed, dirty: .around(inserted))
     }
 
     /// Replaces the whole text. Everything draws again.
     @discardableResult
     public func setText(_ text: String) -> [NSRange] {
-        absorb(document.setText(text: text), edited: nil)
+        absorb(document.setText(text: text), dirty: .all)
     }
 
     @discardableResult
     public func setOptions(_ options: Options) -> [NSRange] {
-        absorb(document.setOptions(options: options), edited: nil)
+        absorb(document.setOptions(options: options), dirty: .all)
     }
 
     /// Applies an edit to the document alone, for a view that keeps no
@@ -107,23 +148,42 @@ public final class EditorModel {
     @discardableResult
     public func apply(_ edit: Edit) -> [NSRange] {
         let changed = document.apply(edit: edit)
-        return absorb(changed, edited: nil)
+        return absorb(changed, dirty: .all)
     }
 
-    private func absorb(_ changed: Changed, edited: NSRange?) -> [NSRange] {
+    /// What a change says may look different.
+    private enum Dirty {
+        /// The new blocks and the text an edit inserted.
+        case around(NSRange)
+        /// The new blocks alone.
+        case blocks
+        /// The whole text.
+        case all
+    }
+
+    /// Follows a change in the model's blocks and looks. Returns the ranges
+    /// whose look may differ, as `dirty` says, and the blocks it rereads.
+    private func absorb(_ changed: Changed, dirty kind: Dirty) -> [NSRange] {
         let before = length
         length = Int(document.utf16Len())
         part = nil
         let at = Int(changed.at), removed = Int(changed.removed), added = Int(changed.added)
+        var followed = true
         if !follow(at: at, removed: removed, added: added, moved: length - before) {
             blocks = document.blocks()
             looks = Array(repeating: nil, count: blocks.count)
+            followed = false
         }
         for index in changed.reread where Int(index) < looks.count {
             looks[Int(index)] = nil
         }
-        guard edited != nil else {
-            return [NSRange(location: 0, length: length)]
+        let edited: NSRange?
+        switch kind {
+        case .all: return [NSRange(location: 0, length: length)]
+        case .blocks:
+            guard followed else { return [NSRange(location: 0, length: length)] }
+            edited = nil
+        case .around(let range): edited = range
         }
         // What lies between the blocks either side of the new ones, which
         // covers what the old blocks held and any blank lines that took

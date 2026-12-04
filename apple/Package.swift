@@ -21,9 +21,12 @@ let package = Package(
         .target(name: "QuietmarkCore", dependencies: ["QuietmarkFFI"]),
         // The UIKit editor view.
         .target(name: "Quietmark", dependencies: ["QuietmarkCore"]),
-        .testTarget(name: "QuietmarkCoreTests", dependencies: ["QuietmarkCore"]),
+        // Reads the corpus for the tests that run it, through the model
+        // and through the view. No product ships it.
+        .target(name: "QuietmarkCorpus", dependencies: ["QuietmarkCore"], path: "Tests/QuietmarkCorpus"),
+        .testTarget(name: "QuietmarkCoreTests", dependencies: ["QuietmarkCore", "QuietmarkCorpus"]),
         // The view's own tests, which run where UIKit does: under Mac
         // Catalyst or on a simulator.
-        .testTarget(name: "QuietmarkTests", dependencies: ["Quietmark"]),
+        .testTarget(name: "QuietmarkTests", dependencies: ["Quietmark", "QuietmarkCorpus"]),
     ]
 )
