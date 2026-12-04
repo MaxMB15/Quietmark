@@ -11,7 +11,7 @@ plugins {
 }
 
 group = 'dev.quietmark'
-version = '0.1.2'
+version = '0.2.0-next.0'
 
 def vendor = file('Vendor')
 if (!new File(vendor, 'kotlin').isDirectory()) {
@@ -22,7 +22,7 @@ android {
   namespace 'dev.quietmark.expo'
   defaultConfig {
     versionCode 1
-    versionName '0.1.2'
+    versionName '0.2.0-next.0'
     consumerProguardFiles 'Vendor/consumer-rules.pro'
   }
   sourceSets {
