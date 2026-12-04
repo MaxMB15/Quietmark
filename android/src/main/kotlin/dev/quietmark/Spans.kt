@@ -24,9 +24,10 @@ import kotlin.math.roundToInt
 
 // What the styler leaves on the text. Each span is the editor's own, so a
 // restyle removes exactly what it set and nothing an app or the platform
-// added. None of them asks the layout to reflow by itself: the view reflows
-// the ranges it styled once, after setting all their spans, rather than
-// once per span and again for every span an edit moves along.
+// added. None of them asks the layout to reflow by itself, as EditedText
+// keeps them from it: the view reflows the ranges it styled once, after
+// setting all their spans, rather than once per span and again for every
+// span an edit moves along.
 
 /** A span the editor set. */
 internal interface QuietmarkSpan

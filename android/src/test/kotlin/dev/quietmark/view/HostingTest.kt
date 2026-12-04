@@ -7,10 +7,12 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Looper
 import android.os.SystemClock
 import android.text.Spanned
+import android.text.style.LineHeightSpan
 import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -604,6 +606,69 @@ class HostingTest {
         frames(view)
         assertEquals(onScreen, view.layout.getLineTop(view.layout.getLineForOffset(first)) - view.scrollY)
         assertTrue(view.scrollY > scrolled + 180)
+    }
+
+    /**
+     * Typing moves the glyphs after the caret along, and lays out again
+     * only the paragraph it typed in: not the whole text, nor each
+     * paragraph a glyph lies in. The text lays out as a fresh layout of it
+     * does.
+     */
+    @Test
+    fun typingLaysOutOnlyTheParagraphItTypedIn() {
+        val after = (1..6).joinToString("\n\n") { "Line $it" }
+        val view = editor(
+            "Start here\n\n$after\n\nSay :abbr[HT] here\n\n:::card\nbody\n:::\n\nend",
+            options = directiveOptions, block = { Box(activity, 0, 80) }, atom = { Box(activity, 40, 20) },
+        )
+        assertTrue(view.requestFocus())
+        view.setSelection("Start here".length)
+        frames(view)
+        val editable = view.text!!
+        val typed = LineProbe()
+        val below = LineProbe()
+        editable.setSpan(typed, 0, "Start here".length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        val say = editable.indexOf("Say")
+        editable.setSpan(below, say, editable.indexOf('\n', say), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        frames(view)
+        typed.lines = 0
+        below.lines = 0
+
+        editable.insert(view.selectionStart, "a")
+        frames(view)
+        assertTrue("the typed paragraph lays out", typed.lines > 0)
+        assertEquals("the paragraph below stays as it was laid out", 0, below.lines)
+
+        // With a placeholder too, which shows only while the text is empty.
+        view.placeholder = "Write here"
+        frames(view)
+        typed.lines = 0
+        below.lines = 0
+        for (letter in "bc") editable.insert(view.selectionStart, letter.toString())
+        frames(view)
+        assertTrue(typed.lines > 0)
+        assertEquals(0, below.lines)
+
+        val text = view.text as Spanned
+        val tops = listOf("Say", "body", "end").map { view.layout.getLineTop(view.layout.getLineForOffset(text.indexOf(it))) }
+        val height = view.layout.height
+        editable.removeSpan(typed)
+        editable.removeSpan(below)
+        view.restyleAll()
+        settle()
+        frames(view)
+        val fresh = view.text as Spanned
+        assertEquals(tops, listOf("Say", "body", "end").map { view.layout.getLineTop(view.layout.getLineForOffset(fresh.indexOf(it))) })
+        assertEquals(height, view.layout.height)
+    }
+
+    /** Counts the lines laid out in the paragraph it covers. */
+    private class LineProbe : LineHeightSpan {
+        var lines = 0
+
+        override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+            lines += 1
+        }
     }
 
     /** A view partly scrolled out of the text's area is cut to it, and not drawn over the padding. */

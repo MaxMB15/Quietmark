@@ -370,6 +370,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private var heldFrom = 0
 
     init {
+        setEditableFactory(EditedText.Factory)
         styleContext = makeContext()
         gravity = Gravity.TOP or Gravity.START
         includeFontPadding = false
@@ -955,7 +956,8 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private fun reflow(editable: Editable, range: Utf16Range) {
         val layout = layout ?: return
         val height = layout.height
-        val watcher = reflowWatcher?.takeIf { editable.getSpanStart(it) >= 0 }
+        val watcher = (editable as? EditedText)?.layoutWatcher
+            ?: reflowWatcher?.takeIf { editable.getSpanStart(it) >= 0 }
             ?: editable.getSpans(0, editable.length, SpanWatcher::class.java)
                 .firstOrNull { it.javaClass.name == "android.text.DynamicLayout\$ChangeWatcher" }
                 .also { reflowWatcher = it }
@@ -1068,14 +1070,19 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private fun updatePlaceholder() {
         if (!ready) return
         val shown = placeholderText?.takeIf { pendingText.isNullOrEmpty() }
+        // Setting a hint lays out the whole text again, even the hint it
+        // has, so a keystroke leaves it as it is.
         if (shown == null) {
-            hint = null
+            if (hint != null) hint = null
             return
         }
+        if (shown === placeholderShown && hint != null) return
+        placeholderShown = shown
         // The placeholder lays out as the empty text's line does, so the
         // space that line takes puts it where the first line's text will.
         hint = shown
     }
+    private var placeholderShown: CharSequence? = null
 
     private fun layoutWidth(): Int = max(width - totalPaddingLeft - totalPaddingRight, 0)
 
