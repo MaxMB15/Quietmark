@@ -74,6 +74,7 @@ final class Styler {
     /// selection; `nil` is a view that isn't being edited.
     func style(_ range: NSRange, selection: NSRange?) {
         guard range.length > 0 || text.length == 0 else { return }
+        let range = measuring ? range : wholeTables(range)
         target.setAttributes(baseAttributes(), range: t(range))
         var plans: [(look: Look, base: Int, plan: HidePlan)] = []
         for index in model.blocks(touching: range) {
@@ -89,6 +90,22 @@ final class Styler {
         guard !measuring else { return }
         for (look, base, _) in plans { tables(look, base: base, in: range, selection: selection) }
         paragraphs(range)
+    }
+
+    /// The range grown to the whole lines of each table it meets. A table
+    /// lays out all its rows at once, adding space to what each row has, so
+    /// a row styled again must start over with the rest.
+    private func wholeTables(_ range: NSRange) -> NSRange {
+        var grown = range
+        for index in model.blocks(touching: range) {
+            let base = model.base(ofBlock: index)
+            for table in model.look(ofBlock: index).tables {
+                let whole = table.range.absolute(base)
+                guard NSIntersectionRange(whole, range).length > 0 || range.contains(whole.location) else { continue }
+                grown = grown.covering(text.lineRange(for: whole))
+            }
+        }
+        return grown
     }
 
     func baseAttributes() -> [NSAttributedString.Key: Any] {
@@ -111,7 +128,12 @@ final class Styler {
     private func lineStyles(_ look: Look, base: Int, in range: NSRange) {
         for line in look.lines {
             let content = line.range.absolute(base)
-            guard content.location >= range.location, content.location <= range.end else { continue }
+            // The line after the range is outside it, and keeps its fonts:
+            // only an empty text's range holds the line that starts at its
+            // end.
+            guard content.location >= range.location,
+                  content.location < range.end || range.length == 0
+            else { continue }
             var info = lines[content.location] ?? LineInfo()
             if let level = line.heading {
                 info.heading = Int(level)
