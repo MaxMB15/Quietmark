@@ -3,11 +3,13 @@
 
 package dev.quietmark.view
 
+import android.text.DynamicLayout
 import android.text.Editable
 import android.text.SpanWatcher
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextPaint
 import android.text.TextWatcher
 import android.text.style.RelativeSizeSpan
 import dev.quietmark.HiddenSpan
@@ -15,6 +17,9 @@ import dev.quietmark.LayoutWatcher
 import dev.quietmark.ShiftSpan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -155,5 +160,115 @@ class LayoutWatcherTest {
     fun anEditOfTheSameLengthMovesNothing() {
         text.replace(6, 8, "xy")
         assertFalse(changed(layout.take()).any { it in listOf("past", "theirs past", "far past") })
+    }
+
+    // MARK: Standing in for the layout's own
+
+    /** A text layout over [text], which sets its own watcher on it. */
+    private fun layOut(text: CharSequence) =
+        DynamicLayout(text, TextPaint(), 200, android.text.Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false)
+
+    /** The watchers of the layout's own kind on [text]. */
+    private fun layoutsOwn(text: Spannable): List<Any> =
+        text.getSpans(0, text.length, SpanWatcher::class.java).filter { it.javaClass.name == LayoutWatcher.LAYOUTS_OWN }
+
+    /** Where [span] is on [text] and how it was set. */
+    private fun placed(text: Spannable, span: Any) = Triple(text.getSpanStart(span), text.getSpanEnd(span), text.getSpanFlags(span))
+
+    /**
+     * Ours goes where the layout's own was, set as it was, and the layout's
+     * own comes off, as does one of ours left from before.
+     */
+    @Test
+    fun standsInForTheLayoutsOwn() {
+        val text = SpannableStringBuilder("one\ntwo\nthree")
+        layOut(text)
+        text.setSpan(LayoutWatcher(Layout()), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        val own = layoutsOwn(text).single()
+        val where = placed(text, own)
+        val watcher = LayoutWatcher.wrap(text)
+        assertNotNull(watcher)
+        assertSame(own, watcher!!.layout)
+        assertEquals(emptyList<Any>(), layoutsOwn(text))
+        assertEquals(listOf(watcher), text.getSpans(0, text.length, LayoutWatcher::class.java).toList())
+        assertEquals(where, placed(text, watcher))
+    }
+
+    /** Text with no watcher of the layout's kind on it is left as it is. */
+    @Test
+    fun withoutTheLayoutsOwnNothingStandsIn() {
+        val text = SpannableStringBuilder("one\ntwo")
+        val other = Layout()
+        text.setSpan(other, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        assertNull(LayoutWatcher.wrap(text))
+        assertEquals(listOf<Any>(other), text.getSpans(0, text.length, SpanWatcher::class.java).toList())
+    }
+
+    /** If ours can't be set, the layout's own goes back where it was, as it was. */
+    @Test
+    fun theLayoutsOwnGoesBackIfOursCantBeSet() {
+        val text = object : SpannableStringBuilder("one\ntwo\nthree") {
+            override fun setSpan(what: Any?, start: Int, end: Int, flags: Int) {
+                if (what is LayoutWatcher) throw IllegalStateException("not this one")
+                super.setSpan(what, start, end, flags)
+            }
+        }
+        layOut(text)
+        val own = layoutsOwn(text).single()
+        val where = placed(text, own)
+        assertNull(LayoutWatcher.wrap(text))
+        assertEquals(listOf(own), layoutsOwn(text))
+        assertEquals(where, placed(text, own))
+        assertEquals(emptyList<Any>(), text.getSpans(0, text.length, LayoutWatcher::class.java).toList())
+    }
+
+    /** Switched off, ours stays off the text, and one left from before goes. */
+    @Test
+    fun switchedOffNothingStandsIn() {
+        val text = SpannableStringBuilder("one\ntwo")
+        layOut(text)
+        val own = layoutsOwn(text).single()
+        text.setSpan(LayoutWatcher(Layout()), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        LayoutWatcher.enabled = false
+        try {
+            assertNull(LayoutWatcher.wrap(text))
+        } finally {
+            LayoutWatcher.enabled = true
+        }
+        assertEquals(listOf(own), layoutsOwn(text))
+        assertEquals(emptyList<Any>(), text.getSpans(0, text.length, LayoutWatcher::class.java).toList())
+    }
+
+    /**
+     * A new layout puts its own watcher on the text, and takes the last
+     * one's off. Ours, in front of the last one's, goes then too, and
+     * standing in for the new one works as before.
+     */
+    @Test
+    fun aNewLayoutTakesOursOff() {
+        val text = SpannableStringBuilder("one\ntwo\nthree")
+        layOut(text)
+        assertNotNull(LayoutWatcher.wrap(text))
+        layOut(text)
+        assertEquals(emptyList<Any>(), text.getSpans(0, text.length, LayoutWatcher::class.java).toList())
+        assertEquals(1, layoutsOwn(text).size)
+        val second = LayoutWatcher.wrap(text)
+        assertNotNull(second)
+        assertEquals(listOf(second), text.getSpans(0, text.length, LayoutWatcher::class.java).toList())
+        assertEquals(emptyList<Any>(), layoutsOwn(text))
+    }
+
+    /** A copy of the text has neither ours nor the layout's own. */
+    @Test
+    fun aCopyLeavesOursBehind() {
+        val text = SpannableStringBuilder("one\ntwo\nthree")
+        layOut(text)
+        val watcher = LayoutWatcher.wrap(text)
+        assertNotNull(watcher)
+        for (copy in listOf<Spanned>(SpannableStringBuilder(text), text.subSequence(0, 7) as Spanned)) {
+            assertEquals(emptyList<Any>(), copy.getSpans(0, copy.length, LayoutWatcher::class.java).toList())
+            assertEquals(emptyList<Any>(), layoutsOwn(copy as Spannable))
+        }
+        assertEquals(listOf(watcher), text.getSpans(0, text.length, LayoutWatcher::class.java).toList())
     }
 }

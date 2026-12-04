@@ -9,8 +9,11 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import android.os.SystemClock
+import android.text.DynamicLayout
+import android.text.Editable
 import android.text.SpanWatcher
 import android.text.Spanned
+import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -99,7 +102,7 @@ class QuietmarkEditTextTest {
         val view = QuietmarkEditText(activity)
         views.add(view)
         setUp(view)
-        container.addView(view, ViewGroup.LayoutParams(WIDTH, ViewGroup.LayoutParams.WRAP_CONTENT))
+        container.addView(view, ViewGroup.LayoutParams(widths[view] ?: WIDTH, ViewGroup.LayoutParams.WRAP_CONTENT))
         view.markdown = text
         if (focus) {
             assertTrue(view.requestFocus())
@@ -111,21 +114,30 @@ class QuietmarkEditTextTest {
 
     private fun settle(view: View) {
         idle()
+        place(view)
+        idle()
+    }
+
+    /** Measures and lays [view] out at its width and height. */
+    private fun place(view: View) {
+        val width = widths[view] ?: WIDTH
         val height = heights[view]
         view.measure(
-            View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             if (height != null) {
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
             } else {
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
             },
         )
-        view.layout(0, 0, WIDTH, view.measuredHeight)
-        idle()
+        view.layout(0, 0, width, view.measuredHeight)
     }
 
     /** Views given a height of their own, which scroll their text. */
     private val heights = HashMap<View, Int>()
+
+    /** Views given a width other than [WIDTH]. */
+    private val widths = HashMap<View, Int>()
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
@@ -407,6 +419,120 @@ class QuietmarkEditTextTest {
         connection(view).commitText("\n\n~~~", 1)
         assertEquals(1 to 0, layoutWatchers(view))
         check(view, "opened a fence after a new layout")
+    }
+
+    /**
+     * The text layout made again between edits, and during one, as an app
+     * may in its own text watcher: for new Markdown, a new placeholder, a
+     * new width. The layout's own watcher hears every edit, by itself or
+     * behind the view's, which never stands for a layout the view no
+     * longer has; and the edits lay out as a fresh view does.
+     */
+    @Test
+    @Config(sdk = [24, 29, 33, 35])
+    fun newLayoutsBetweenAndDuringEdits() {
+        val view = editor(MIXED)
+        var during: (() -> Unit)? = null
+        var made = 0
+        view.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) = Unit
+
+            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) = Unit
+
+            override fun afterTextChanged(s: Editable) {
+                val change = during ?: return
+                // What the change sets reaches here too.
+                during = null
+                try {
+                    val layout = view.layout
+                    change()
+                    if (view.layout !== layout) made++
+                } finally {
+                    during = change
+                }
+            }
+        })
+        var placeholder: CharSequence = "Write something"
+        val newPlaceholder = {
+            placeholder = if (placeholder == "Write something") "Write" else "Write something"
+            view.placeholder = placeholder
+        }
+        val newWidth = {
+            val width = if ((widths[view] ?: WIDTH) == WIDTH) WIDTH - 120 else WIDTH
+            widths[view] = width
+            view.layoutParams.width = width
+            place(view)
+        }
+        val newMarkdown = { view.markdown = view.markdown }
+        val changes = listOf("new Markdown" to newMarkdown, "a new placeholder" to newPlaceholder, "a new width" to newWidth)
+        for ((name, change) in changes) {
+            val layout = view.layout
+            change()
+            settle(view)
+            assertNotSame(name, layout, view.layout)
+            fenceEdits(view, "$name between edits")
+        }
+        for ((name, change) in changes) {
+            made = 0
+            during = change
+            fenceEdits(view, "$name during an edit")
+            during = null
+            assertEquals(name, 3, made)
+        }
+    }
+
+    /** With its watcher switched off, the view leaves the layout's own on the text and lays out as before. */
+    @Test
+    fun withoutItsWatcherTheViewLaysOutAsBefore() {
+        LayoutWatcher.enabled = false
+        try {
+            val view = editor(MIXED)
+            assertEquals(0 to 1, layoutWatchers(view))
+            fenceEdits(view, "switched off", watchers = 0 to 1)
+        } finally {
+            LayoutWatcher.enabled = true
+        }
+    }
+
+    /**
+     * Opens a fence that runs to the end of the note, types inside it and
+     * takes it off again, checking each edit's watchers and layout. A
+     * layout made since the view last drew, or began an edit, has the
+     * layout's own watcher by itself until the view does.
+     */
+    private fun fenceEdits(view: QuietmarkEditText, step: String, watchers: Pair<Int, Int> = 1 to 0) {
+        val bitmap = Bitmap.createBitmap(WIDTH, 200, Bitmap.Config.ARGB_8888)
+        fun edit(name: String, start: Int, end: Int, insert: String) {
+            val at = "$step: $name"
+            view.setSelection(start, end)
+            connection(view).commitText(insert, 1)
+            assertTrue(at, layoutHears(view))
+            settle(view)
+            assertTrue(at, layoutHears(view))
+            view.draw(Canvas(bitmap))
+            view.restyleStale()
+            assertEquals(at, watchers, layoutWatchers(view))
+            assertTrue(at, layoutHears(view))
+            check(view, at)
+        }
+        val intro = view.markdown.indexOf("Intro paragraph")
+        edit("a fence opened", intro, intro, "~~~\n")
+        val quote = view.markdown.indexOf("A quote") + 2
+        edit("a letter in the fence", quote, quote, "x")
+        val fence = view.markdown.indexOf("~~~\nIntro paragraph")
+        edit("the fence taken off", fence, fence + 4, "")
+    }
+
+    /**
+     * Whether the text layout's own watcher is on the text, by itself or
+     * behind the view's, and nothing else of either kind is.
+     */
+    private fun layoutHears(view: QuietmarkEditText): Boolean {
+        val own = DynamicLayout::class.java.getDeclaredField("mWatcher").apply { isAccessible = true }.get(view.layout)
+        val text = view.text as Spanned
+        val standing = text.getSpans(0, text.length, SpanWatcher::class.java)
+            .filter { it is LayoutWatcher || it.javaClass.name == LayoutWatcher.LAYOUTS_OWN }
+        return own != null && standing.size == 1 && (standing[0] === own || (standing[0] as? LayoutWatcher)?.layout === own)
     }
 
     /** How many of the view's watchers stand on the text, and how many of the layout's own. */
@@ -693,6 +819,7 @@ class QuietmarkEditTextTest {
         val expected = snapshot(view)
         val fresh = wholeLooks {
             editor(text, focus = focused) {
+                widths[view]?.let { width -> widths[it] = width }
                 it.options = view.options
                 it.theme = view.theme
             }.also {

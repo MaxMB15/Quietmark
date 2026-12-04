@@ -21,7 +21,6 @@ import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
 import android.text.Layout
-import android.text.SpanWatcher
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -886,24 +885,15 @@ open class QuietmarkEditText @JvmOverloads constructor(
     /**
      * Puts a [LayoutWatcher] on the text in place of the text layout's own
      * watcher, once for each layout the view makes, and returns it: before
-     * an edit, and wherever a new layout may have come since one.
+     * an edit, and wherever a new layout may have come since one. Where it
+     * can't, the layout keeps its own, and this returns null.
      */
     private fun watchLayout(): LayoutWatcher? {
         val layout = layout ?: return null
         val editable = text ?: return null
         if (layout === watchedLayout) return layoutWatcher?.takeIf { editable.getSpanStart(it) >= 0 }
         watchedLayout = layout
-        // One put there for a layout before this one.
-        for (old in editable.getSpans(0, editable.length, LayoutWatcher::class.java)) editable.removeSpan(old)
-        val own = editable.getSpans(0, editable.length, SpanWatcher::class.java)
-            .firstOrNull { it.javaClass.name == LayoutWatcher.LAYOUTS_OWN && it is TextWatcher }
-        layoutWatcher = own?.let {
-            val start = editable.getSpanStart(it)
-            val end = editable.getSpanEnd(it)
-            val flags = editable.getSpanFlags(it)
-            editable.removeSpan(it)
-            LayoutWatcher(it).also { watcher -> editable.setSpan(watcher, start, end, flags) }
-        }
+        layoutWatcher = LayoutWatcher.wrap(editable)
         return layoutWatcher
     }
 

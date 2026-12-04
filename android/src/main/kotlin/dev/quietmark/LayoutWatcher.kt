@@ -22,9 +22,13 @@ import android.text.TextWatcher
  * the text changes.
  *
  * Only the editor's own spans are held back, and only while an edit is
- * reported. The view sets and removes them but never moves one, so a
- * change to one then that moves both its ends by what the edit added,
- * from past where the edit ended, is the edit moving it.
+ * reported. The view sets new ones and removes them but never moves one,
+ * so a change to one then that moves both its ends by what the edit
+ * added, from past where the edit ended, is the edit moving it.
+ *
+ * Like the layout's own, it stays with the text it was put on, not with a
+ * copy, as a watcher does, and goes when a new layout puts its own on the
+ * text, as that takes the last layout's own off.
  */
 internal class LayoutWatcher(val layout: SpanWatcher, private val edits: TextWatcher) : TextWatcher, SpanWatcher {
     constructor(layout: Any) : this(layout as SpanWatcher, layout as TextWatcher)
@@ -46,8 +50,10 @@ internal class LayoutWatcher(val layout: SpanWatcher, private val edits: TextWat
 
     override fun afterTextChanged(s: Editable) = edits.afterTextChanged(s)
 
-    override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) =
+    override fun onSpanAdded(text: Spannable, what: Any, start: Int, end: Int) {
         layout.onSpanAdded(text, what, start, end)
+        if (what.javaClass.name == LAYOUTS_OWN) text.removeSpan(this)
+    }
 
     override fun onSpanRemoved(text: Spannable, what: Any, start: Int, end: Int) =
         layout.onSpanRemoved(text, what, start, end)
@@ -66,5 +72,34 @@ internal class LayoutWatcher(val layout: SpanWatcher, private val edits: TextWat
     companion object {
         /** The class of a text layout's own watcher. */
         const val LAYOUTS_OWN = "android.text.DynamicLayout\$ChangeWatcher"
+
+        /** Off, [wrap] leaves the layout's own watcher as it is. */
+        internal var enabled = true
+
+        /**
+         * Puts a watcher on [text] in place of its layout's own, where and as
+         * that one was set, and returns it. One put there for an earlier
+         * layout goes. Without the layout's own, or if this one can't be
+         * set, the text keeps the layout's own and this returns null.
+         */
+        fun wrap(text: Spannable): LayoutWatcher? {
+            for (old in text.getSpans(0, text.length, LayoutWatcher::class.java)) text.removeSpan(old)
+            if (!enabled) return null
+            val own = text.getSpans(0, text.length, SpanWatcher::class.java)
+                .firstOrNull { it.javaClass.name == LAYOUTS_OWN && it is TextWatcher } ?: return null
+            val start = text.getSpanStart(own)
+            val end = text.getSpanEnd(own)
+            val flags = text.getSpanFlags(own)
+            val watcher = LayoutWatcher(own)
+            try {
+                text.setSpan(watcher, start, end, flags)
+                text.removeSpan(own)
+            } catch (e: RuntimeException) {
+                text.removeSpan(watcher)
+                if (text.getSpanStart(own) < 0) text.setSpan(own, start, end, flags)
+                return null
+            }
+            return watcher
+        }
     }
 }
