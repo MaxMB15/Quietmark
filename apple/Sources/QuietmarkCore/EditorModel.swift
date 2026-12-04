@@ -17,6 +17,9 @@ public final class EditorModel {
     /// The part of a long block's look read last: the block, the part's
     /// range from the block's start, and the look.
     private var part: (index: Int, range: NSRange, look: Look)?
+    /// What the last change did to the blocks, or nil after one that read
+    /// the whole text again, as a new text or new options do.
+    public private(set) var lastChange: BlockChange?
 
     /// A block longer than this reads only the part of its look a caller
     /// needs. A quarter of it more either side comes along, for the calls
@@ -68,6 +71,13 @@ public final class EditorModel {
     /// Where block `index` starts in the text.
     public func base(ofBlock index: Int) -> Int { blocks[index].range.location }
 
+    /// The directives the app registered that block `index` holds, in text
+    /// order, counted from the block's start. Unlike its look, this costs
+    /// little for a long block.
+    public func directives(ofBlock index: Int) -> [Directive] {
+        document.blockDirectives(index: UInt32(index))
+    }
+
     /// The blocks whose range meets `range`, ends included.
     public func blocks(touching range: NSRange) -> Range<Int> {
         // Blocks are in text order and don't overlap, so two searches find
@@ -88,7 +98,7 @@ public final class EditorModel {
     public func replace(_ range: NSRange, with string: String) -> [NSRange] {
         let changed = document.replace(range: TextRange(range), insert: string)
         let inserted = NSRange(location: range.location, length: (string as NSString).length)
-        return absorb(changed, edited: inserted)
+        return absorb(changed, edited: inserted, removed: range.length)
     }
 
     /// Replaces the whole text. Everything draws again.
@@ -110,19 +120,21 @@ public final class EditorModel {
         return absorb(changed, edited: nil)
     }
 
-    private func absorb(_ changed: Changed, edited: NSRange?) -> [NSRange] {
+    private func absorb(_ changed: Changed, edited: NSRange?, removed units: Int = 0) -> [NSRange] {
         let before = length
         length = Int(document.utf16Len())
         part = nil
         let at = Int(changed.at), removed = Int(changed.removed), added = Int(changed.added)
-        if !follow(at: at, removed: removed, added: added, moved: length - before) {
+        let followed = follow(at: at, removed: removed, added: added, moved: length - before)
+        if !followed {
             blocks = document.blocks()
             looks = Array(repeating: nil, count: blocks.count)
         }
         for index in changed.reread where Int(index) < looks.count {
             looks[Int(index)] = nil
         }
-        guard edited != nil else {
+        guard let edited else {
+            lastChange = nil
             return [NSRange(location: 0, length: length)]
         }
         // What lies between the blocks either side of the new ones, which
@@ -130,8 +142,13 @@ public final class EditorModel {
         // their place.
         let start = at > 0 ? blocks[at - 1].range.end : 0
         let stop = at + added < blocks.count ? blocks[at + added].range.location : length
-        var dirty = [NSRange(location: start, length: max(stop - start, 0))]
-        if let edited { dirty[0] = dirty[0].covering(edited) }
+        lastChange = followed ? BlockChange(
+            at: at, added: added, start: start,
+            oldStop: max(stop, start) - (length - before), stop: max(stop, start),
+            edit: NSRange(location: edited.location, length: units), inserted: edited.length,
+            reread: changed.reread.map { Int($0) }.filter { $0 < blocks.count }
+        ) : nil
+        var dirty = [NSRange(location: start, length: max(stop - start, 0)).covering(edited)]
         dirty += changed.reread.compactMap { index in
             Int(index) < blocks.count ? blocks[Int(index)].range.nsRange : nil
         }
@@ -216,6 +233,34 @@ public final class EditorModel {
         case .url(let url): return url
         case .ref(let id): return document.linkUrl(id: id)
         }
+    }
+}
+
+/// What a change did to the blocks. Blocks `at` up to `at + added` are new,
+/// and lie between `start` and `stop` in the text, which held what lies
+/// between `start` and `oldStop` in the text before. Everything after moved
+/// by `stop - oldStop`. The change replaced `edit`, counted in the text
+/// before, with `inserted` units. The blocks in `reread` kept their text
+/// but read differently.
+public struct BlockChange: Equatable {
+    public var at: Int
+    public var added: Int
+    public var start: Int
+    public var oldStop: Int
+    public var stop: Int
+    public var edit: NSRange
+    public var inserted: Int
+    public var reread: [Int]
+
+    /// How far the text after the change moved.
+    public var moved: Int { stop - oldStop }
+
+    /// Where `offset` in the text before the change is after it, or nil
+    /// where the change took that character away.
+    public func map(_ offset: Int) -> Int? {
+        if offset < edit.location { return offset }
+        if offset >= edit.end { return offset + inserted - edit.length }
+        return nil
     }
 }
 
