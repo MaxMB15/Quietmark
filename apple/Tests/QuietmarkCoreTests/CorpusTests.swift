@@ -444,13 +444,19 @@ private func after(_ text: NSString, _ at: Int) -> Int {
 /// of the text.
 private func textView(_ string: String, markers: [Marker], selection: NSRange) -> String {
     let text = Array(string.utf16)
-    let hidden = markers
-        .filter { !$0.shows(base: 0, selection: selection) && $0.range.length > 0 }
-        .map { marker in
-            (range: marker.fold ? withLineBreak(text, marker.range.nsRange) : marker.range.nsRange,
-             glyph: marker.glyph.map(glyphText) ?? "")
-        }
-        .sorted { $0.range.location != $1.range.location ? $0.range.location < $1.range.location : $0.range.end > $1.range.end }
+    // Typed in steps: as one chain, older Swift compilers give up on it.
+    let hiddenMarkers: [Marker] = markers.filter { marker in
+        !marker.shows(base: 0, selection: selection) && marker.range.length > 0
+    }
+    var hidden: [(range: NSRange, glyph: String)] = hiddenMarkers.map { marker -> (range: NSRange, glyph: String) in
+        let range: NSRange = marker.fold ? withLineBreak(text, marker.range.nsRange) : marker.range.nsRange
+        let glyph: String = marker.glyph.map(glyphText) ?? ""
+        return (range: range, glyph: glyph)
+    }
+    hidden.sort { a, b in
+        if a.range.location != b.range.location { return a.range.location < b.range.location }
+        return a.range.end > b.range.end
+    }
     var carets = selection.length == 0 ? [selection.location] : [selection.location, selection.end]
     let mark = Array(String(caret).utf16)
     var out: [UInt16] = []
