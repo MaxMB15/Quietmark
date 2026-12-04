@@ -164,7 +164,7 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
             guard range.length > 0 else { continue }
             var marks: [(index: Int, mark: GlyphMark)] = []
             paragraph.enumerateAttribute(.quietmarkGlyph, in: range) { value, run, _ in
-                if let mark = value as? GlyphMark { marks.append((run.location, mark)) }
+                if let mark = value as? GlyphMark, !mark.hosted { marks.append((run.location, mark)) }
             }
             guard !marks.isEmpty else { continue }
             let starts = line.glyphStarts(marks.map(\.index))

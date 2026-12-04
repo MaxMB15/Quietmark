@@ -18,6 +18,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     let onNativeFocus = EventDispatcher()
     let onNativeBlur = EventDispatcher()
     let onNativeContentSize = EventDispatcher()
+    let onNativeSlots = EventDispatcher()
 
     /// Props from the latest batch that apply together.
     struct PendingProps {
@@ -28,6 +29,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         var optionsChanged = false
         var theme: ThemeRecord?
         var themeChanged = false
+        var slotsChanged = false
     }
 
     var props = PendingProps()
@@ -48,6 +50,17 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     private var allowedImageDirectories: [String] = []
     private var contentSizeObservation: NSKeyValueObservation?
 
+    // Experimental slots: the app's React views laid in the text.
+    /// The directives whose blocks the app draws with a slot.
+    private var slotNames: Set<String> = []
+    /// Whether the app draws each `$formula$` with a slot.
+    private var inlineSlots = false
+    private var identity = SlotIdentity()
+    private var hosts: [String: SlotHost] = [:]
+    private var sentSlotWidth: CGFloat = -1
+    private var offsetObservation: NSKeyValueObservation?
+    let frames = FrameMonitor()
+
     required init(appContext: AppContext? = nil) {
         super.init(appContext: appContext)
         clipsToBounds = true
@@ -61,12 +74,19 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         contentSizeObservation = editor.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.contentSizeChanged() }
         }
+        // Scrolling moves the slots on screen without moving them in the
+        // text, so React Native hears where they are now.
+        offsetObservation = editor.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.publishOrigins() }
+        }
+        editor.panGestureRecognizer.addTarget(self, action: #selector(editorPanned(_:)))
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         editor.frame = bounds
         fitToText()
+        sendSlotsIfChanged()
     }
 
     override func didMoveToWindow() {
@@ -95,17 +115,25 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         if props.themeChanged {
             editor.theme = Self.theme(props.theme)
         }
+        var installed = false
         if props.valueChanged, let value = props.value {
             startedText = true
             if value.eventCount >= eventCount, value.text != editor.markdown {
                 editor.setMarkdown(value.text)
+                installed = true
                 sendSelectionIfMoved()
             }
         } else if !startedText {
             startedText = true
-            if let text = props.defaultValue, !text.isEmpty { editor.setMarkdown(text) }
+            if let text = props.defaultValue, !text.isEmpty {
+                editor.setMarkdown(text)
+                installed = true
+            }
         }
+        // New text asks for every view anyway.
+        if props.slotsChanged, !installed { editor.reloadAllHostedViews() }
         fitToText()
+        sendSlotsIfChanged()
     }
 
     static func options(_ record: OptionsRecord?) -> Options {
@@ -192,6 +220,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         sendChange()
         sendSelectionIfMoved()
         fitToText()
+        sendSlotsIfChanged()
     }
 
     /// Inserts at the selection as typing would, so it undoes.
@@ -202,6 +231,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         if eventCount == before { sendChange() }
         sendSelectionIfMoved()
         fitToText()
+        sendSlotsIfChanged()
     }
 
     func setSelection(start: Int, end: Int) {
@@ -250,6 +280,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         sendChange()
         sendSelectionIfMoved()
         fitToText()
+        sendSlotsIfChanged()
     }
 
     func quietmarkTextViewDidChangeSelection(_ textView: QuietmarkTextView) {
@@ -315,5 +346,247 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
             payload["attributes"] = attributes
         }
         return payload
+    }
+
+    // MARK: Slots (experimental)
+
+    /// Takes effect with the batch's other props.
+    func setSlots(names: [String], inline: Bool) {
+        let names = Set(names)
+        guard names != slotNames || inline != inlineSlots else { return }
+        slotNames = names
+        inlineSlots = inline
+        props.slotsChanged = true
+    }
+
+    /// The items the text holds now that the app draws with slots.
+    private func findSlots() -> [SlotIdentity.Found] {
+        guard !slotNames.isEmpty || inlineSlots else { return [] }
+        let model = editor.model
+        var found: [SlotIdentity.Found] = []
+        for index in model.blocks.indices {
+            let base = model.base(ofBlock: index)
+            for marker in model.look(ofBlock: index).markers {
+                switch marker.glyph {
+                case .block(let block)?:
+                    guard case .directive(let name, let attributes, _) = block.kind, slotNames.contains(name) else { continue }
+                    found.append(.init(
+                        inline: false, name: name, attributes: attributes, source: block.source,
+                        location: base + block.range.location, length: block.range.length))
+                case .formula(let source)?:
+                    guard inlineSlots else { continue }
+                    found.append(.init(
+                        inline: true, name: "formula", attributes: "", source: source,
+                        location: base + marker.range.location, length: marker.range.length))
+                default:
+                    continue
+                }
+            }
+        }
+        return found
+    }
+
+    /// Matches the items with the ones before and tells the app when what
+    /// it renders changed.
+    private func sendSlotsIfChanged() {
+        var held: [SlotIdentity.Place: String] = [:]
+        for hosted in editor.hostedViews() {
+            guard let host = hosted.view as? SlotHost else { continue }
+            held[.init(location: hosted.location, inline: hosted.inline)] = host.id
+        }
+        let changed = identity.update(findSlots(), held: held)
+        let width = editor.textContainer.size.width
+        guard changed || width != sentSlotWidth else { return }
+        sentSlotWidth = width
+        let ids = Set(identity.items.map(\.id))
+        for id in hosts.keys where !ids.contains(id) && hosts[id]?.slot == nil {
+            hosts[id] = nil
+        }
+        onNativeSlots(["width": width, "slots": identity.items.map(\.payload)])
+    }
+
+    /// The host for the item at `location` that reads as `source`.
+    private func host(at location: Int, inline: Bool, name: String, source: String) -> SlotHost? {
+        var item = identity.item(at: location, inline: inline)
+        if item?.name != name || item?.source != source {
+            // Styling ran ahead of the change's callback.
+            sendSlotsIfChanged()
+            item = identity.item(at: location, inline: inline)
+        }
+        return item.map { host(for: $0.id) }
+    }
+
+    private func host(for id: String) -> SlotHost {
+        if let host = hosts[id] { return host }
+        let host = SlotHost(id: id)
+        host.owner = self
+        hosts[id] = host
+        return host
+    }
+
+    func quietmarkTextView(_ textView: QuietmarkTextView, viewFor block: DrawnBlock) -> UIView? {
+        guard case .directive(let name, _, _) = block.kind, slotNames.contains(name) else { return nil }
+        return host(at: block.range.location, inline: false, name: name, source: block.source)
+    }
+
+    func quietmarkTextView(_ textView: QuietmarkTextView, viewFor atom: InlineAtom) -> UIView? {
+        guard inlineSlots, case .formula(let source) = atom.kind else { return nil }
+        return host(at: atom.range.location, inline: true, name: "formula", source: source)
+    }
+
+    override func mountChildComponentView(_ childComponentView: UIView, index: Int) {
+        guard let slot = childComponentView as? QuietmarkSlotView else {
+            super.mountChildComponentView(childComponentView, index: index)
+            return
+        }
+        slot.owner = self
+        let host = host(for: slot.slotId)
+        host.mount(slot)
+        publishOrigin(of: host)
+        reload(slotId: slot.slotId)
+    }
+
+    override func unmountChildComponentView(_ childComponentView: UIView, index: Int) {
+        guard let slot = childComponentView as? QuietmarkSlotView else {
+            super.unmountChildComponentView(childComponentView, index: index)
+            return
+        }
+        slot.clearContentOrigin()
+        slot.owner = nil
+        if let host = hosts[slot.slotId] {
+            host.unmount(slot)
+            if !identity.items.contains(where: { $0.id == slot.slotId }) { hosts[slot.slotId] = nil }
+        }
+        slot.removeFromSuperview()
+    }
+
+    func slotDidResize(_ slot: QuietmarkSlotView) {
+        guard hosts[slot.slotId]?.slot === slot else { return }
+        reload(slotId: slot.slotId)
+    }
+
+    /// Lays the text out again around the slot's current size.
+    private func reload(slotId: String) {
+        guard let item = identity.items.first(where: { $0.id == slotId }) else { return }
+        editor.reloadHostedViews { hosted in
+            switch hosted {
+            case .block(let block): return !item.inline && block.range.location == item.location
+            case .atom(let atom): return item.inline && atom.range.location == item.location
+            }
+        }
+        fitToText()
+    }
+
+    /// Tells React Native where the host's slot sits in this view, which
+    /// is where its React parent lays it out from.
+    func publishOrigin(of host: SlotHost) {
+        guard let slot = host.slot else { return }
+        guard host.superview === editor else { return }
+        slot.publishContentOrigin(editor.convert(host.frame.origin, to: self))
+    }
+
+    private func publishOrigins() {
+        for host in hosts.values where host.superview === editor { publishOrigin(of: host) }
+    }
+
+    /// Scrolling the text takes the touch from React Native, as a scroll
+    /// view does, so a pressable the drag started on doesn't press.
+    @objc private func editorPanned(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .began, hosts.values.contains(where: { $0.slot != nil }) else { return }
+        var view: UIView? = self
+        while let current = view {
+            for recognizer in current.gestureRecognizers ?? []
+            where NSStringFromClass(type(of: recognizer)).hasSuffix("TouchHandler") {
+                recognizer.isEnabled = false
+                recognizer.isEnabled = true
+            }
+            view = current.superview
+        }
+    }
+
+    // MARK: Measuring (experimental)
+
+    /// Scrolls the text from top to bottom and back on the display's
+    /// clock, or types into it, and reports frame times.
+    func benchmark(kind: String, seconds: Double, completion: @escaping ([String: Any]) -> Void) {
+        let runner = BenchmarkRunner(view: self, kind: kind, seconds: seconds, completion: completion)
+        runner.start()
+    }
+}
+
+/// Drives one measured run.
+private final class BenchmarkRunner: NSObject {
+    private weak var view: QuietmarkEditorView?
+    private let kind: String
+    private let seconds: Double
+    private let completion: ([String: Any]) -> Void
+    private var link: CADisplayLink?
+    private var started: CFTimeInterval = 0
+    private var typed = 0
+    private var retain: BenchmarkRunner?
+
+    init(view: QuietmarkEditorView, kind: String, seconds: Double, completion: @escaping ([String: Any]) -> Void) {
+        self.view = view
+        self.kind = kind
+        self.seconds = max(seconds, 0.5)
+        self.completion = completion
+    }
+
+    func start() {
+        guard let view else { return }
+        retain = self
+        if kind == "type" {
+            // Type in the middle of the text, where slots sit after it.
+            view.editor.becomeFirstResponder()
+            let length = (view.editor.markdown as NSString).length
+            view.editor.selectedRange = NSRange(location: length / 2, length: 0)
+            view.editor.insertText("\n\n")
+            view.editor.selectedRange = NSRange(location: length / 2 + 1, length: 0)
+        } else {
+            view.editor.setContentOffset(.zero, animated: false)
+        }
+        view.frames.start()
+        let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        guard let view else { return finish() }
+        if started == 0 { started = link.timestamp }
+        let elapsed = link.timestamp - started
+        guard elapsed < seconds else { return finish() }
+        let editor = view.editor
+        let begin = CACurrentMediaTime()
+        if kind == "type" {
+            // A key about every 60 ms, as fast typing goes.
+            let due = Int(elapsed / 0.06)
+            guard due > typed else { return }
+            typed += 1
+            let letters = Array("the quick brown fox $x^2$ jumps ")
+            editor.insertText(String(letters[(typed - 1) % letters.count]))
+        } else {
+            let range = max(editor.contentSize.height - editor.bounds.height + editor.adjustedContentInset.bottom, 0)
+            let half = seconds / 2
+            let progress = elapsed < half ? elapsed / half : 2 - elapsed / half
+            editor.contentOffset = CGPoint(x: 0, y: range * progress)
+        }
+        editor.layoutIfNeeded()
+        view.frames.record(work: (CACurrentMediaTime() - begin) * 1000)
+    }
+
+    private func finish() {
+        link?.invalidate()
+        link = nil
+        guard let view else {
+            retain = nil
+            return
+        }
+        view.frames.stop()
+        var report = view.frames.report()
+        report["kind"] = kind
+        report["typed"] = typed
+        completion(report)
+        retain = nil
     }
 }

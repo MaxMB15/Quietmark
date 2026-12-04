@@ -15,6 +15,7 @@ import android.text.style.MetricAffectingSpan
 import android.text.style.ReplacementSpan
 import android.text.style.UpdateAppearance
 import android.text.style.UpdateLayout
+import android.view.View
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.LinkTarget
 import kotlin.math.roundToInt
@@ -101,6 +102,8 @@ internal class GlyphSpan(
     val width: Float,
     val lead: Float = 0f,
     val trail: Float = 0f,
+    /** The listener's view drawn in the glyph's place, which the editor lays over it. */
+    val hosted: View? = null,
 ) : ReplacementSpan(), QuietmarkSpan {
     val size: Int = (lead + width + trail).roundToInt()
 
@@ -109,7 +112,10 @@ internal class GlyphSpan(
     override fun draw(
         canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int,
         paint: Paint,
-    ) = Glyphs.draw(canvas, this, context, x + lead, top.toFloat(), y.toFloat(), bottom.toFloat())
+    ) {
+        if (hosted != null) return
+        Glyphs.draw(canvas, this, context, x + lead, top.toFloat(), y.toFloat(), bottom.toFloat())
+    }
 }
 
 /** A table row's part of the grid. */

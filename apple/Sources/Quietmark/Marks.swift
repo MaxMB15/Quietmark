@@ -30,12 +30,15 @@ final class GlyphMark: NSObject {
     /// The font of the text around it, which sizes the glyph.
     let font: UIFont
     let context: StyleContext
+    /// An app's view is laid over the glyph's space, so nothing is drawn.
+    let hosted: Bool
 
-    init(glyph: Glyph, width: CGFloat, font: UIFont, context: StyleContext) {
+    init(glyph: Glyph, width: CGFloat, font: UIFont, context: StyleContext, hosted: Bool = false) {
         self.glyph = glyph
         self.width = width
         self.font = font
         self.context = context
+        self.hosted = hosted
     }
 }
 
