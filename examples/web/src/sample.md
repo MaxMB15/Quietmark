@@ -1,74 +1,82 @@
 # A quiet note
 
-Every character here is the **Markdown itself**. Put the caret in a word and its *markers* come back; move it away and they hide again. `Code`, ~~struck~~, <mark>marked</mark> and <kbd>Ctrl</kbd> text work too, and so does [a link](https://example.com), which opens with a Command-click.
+Every character here is the **Markdown itself**, and the pane beside it holds the same bytes. Put the caret in this note's title to see its `#`, then move it away and the marker hides again.
+
+## Emphasis and links
+
+Text can be **strong**, *emphasised*, ~~struck~~, `code`, <mark>marked</mark> or a key like <kbd>Ctrl</kbd>. Click into a word and only its markers come back. Type `**bold**` and step out of it.
+
+[A link](https://github.com/MaxMB15/Quietmark) opens with a Command-click, or Ctrl-click off a Mac. One line<br>and the next, after a break, with a footnote.[^1]
 
 ## Lists and tasks
 
-- [x] Read the text into blocks
-- [ ] Draw each block
+- [x] Click a box to tick it
+- [ ] Press Enter at the end of a task for the next one
   - [ ] Tab nests an item, Shift-Tab brings it back
-- A plain bullet
-- Enter continues the list
+- Backspace at the start of an item takes its box, then its bullet
+- Enter on an empty item ends the list
 
 1. Numbered lists
-2. count on
+2. count on as you press Enter
 
-> A quote stays a quote,
-> > and quotes nest.
+## Quotes and callouts
+
+> A line that starts with `>` is a quote,
+> > and another `>` nests one inside it.
 
 > [!TIP]
-> A callout draws as a panel until the caret steps in.
+> A callout draws in its own colour. Click it and change `TIP` to `WARNING`.
 
 ## A table
 
 | Feature | Shows | Done |
 | :-- | :-: | --: |
-| Reveal | per token | yes |
-| Grid | while off the row | yes |
+| Markers | per token | yes |
+| Tables | as a grid | yes |
 | Pictures | in place | yes |
+
+Click into a row to see its pipes. Type in a cell and watch the stored Markdown: the other rows keep their spacing.
 
 ## Code
 
+Three backticks start a fence and three more close it. The page colours this one with its own small highlighter:
+
 ```js
-// The page colours this with its own highlighter.
+// Totals the basket.
 const total = items.reduce((sum, item) => sum + item.price, 0);
 console.log(`total: ${total}`);
 ```
+
+A fence named `flow` is drawn by this page, not by Quietmark. Click the drawing to edit its steps:
 
 ```flow
 write -> read -> draw -> ship
 ```
 
-## Math and pictures
+## Pictures
 
-A formula like $E = mc^2$ sits in its sentence, and a block draws whole:
-
-$$
-\int_0^1 x^2 \, dx = \frac{1}{3}
-$$
+A picture on a line of its own draws in place. Click it to see its source:
 
 ![The quiet mark](./mark.svg)
 
-One line<br>and the next, after a break, with a footnote.[^1]
-
 ## Directives
 
-The page draws these itself, one in each form. A press on the panel puts the caret in its source:
+The page registers three directives and draws each its own way, one in each form. Click the panel to edit its source:
 
 :::panel[Heads up]{tone=info}
-A directive wraps lines the page draws its own way.
-Typing anywhere else never draws it again.
+A container directive wraps lines.
+Change info to warn or good, then step out.
 :::
 
-A card stands on its own line, and keeps presses for itself:
+A leaf directive stands on its own line. The card keeps clicks for itself, so its Edit button opens the source:
 
 ::card[The quiet mark]{src=./mark.svg}
 
-And a tag sits in a sentence: this note is :tag[draft]{tone=warn} for now.
+A text directive sits in a sentence: this note is :tag[draft]{tone=warn} for now.
 
 ## Pills
 
-Pills are marks the page keeps beside the text: Ada Lovelace wrote to Grace Hopper. The caret steps over each one, Backspace takes one whole, and typing inside one takes it away. Select some text and press **Add pill**.
+Pills are marks the page keeps beside the text, not in it: Ada Lovelace and Grace Hopper here are pills. The caret steps over a pill, Backspace takes it whole, and the stored Markdown holds only the names. Select a word and press **Add pill**.
 
 ---
 

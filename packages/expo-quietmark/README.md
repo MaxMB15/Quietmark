@@ -11,6 +11,9 @@ in [`android/`](https://github.com/MaxMB15/Quietmark/tree/main/android). The pro
 are the same on both. [Platform differences](#platform-differences) lists
 where the two behave differently.
 
+The same core runs the web editor you can try in your browser:
+<https://maxmb15.github.io/Quietmark/>
+
 ## Requirements
 
 - An Expo app with a development build. Expo Go can't load the native
