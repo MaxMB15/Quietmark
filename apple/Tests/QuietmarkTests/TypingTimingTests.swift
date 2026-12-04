@@ -19,6 +19,10 @@ import XCTest
 /// main thread ran, which is the steadier on a machine busy with other
 /// work.
 ///
+/// And a keystroke among marks: the model's part in a note of about 10 KB
+/// with 50 of them, and one through the view typed right before a mark in
+/// the note of 100 KB, beside the same letter typed with no marks.
+///
 /// UIKit runs on a Mac under Mac Catalyst, so this needs no simulator. It
 /// runs only when asked; `apple/build.sh` needs `QUIETMARK_CATALYST=1` for
 /// the framework to have a Catalyst slice. A release build needs
@@ -181,6 +185,12 @@ final class TypingTimingTests: XCTestCase {
     /// A keystroke anywhere else, for scale: a letter typed in a paragraph
     /// in the middle of the note and taken off again.
     func testTypingALetter() {
+        // The note is read at once, as the others read theirs; read in the
+        // background, it would wait for the main thread the test holds,
+        // and the letter would go into an empty view.
+        let threshold = QuietmarkTextView.backgroundReadThreshold
+        QuietmarkTextView.backgroundReadThreshold = .max
+        defer { QuietmarkTextView.backgroundReadThreshold = threshold }
         let view = QuietmarkTextView(markdown: note)
         view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         view.layoutIfNeeded()
@@ -201,6 +211,91 @@ final class TypingTimingTests: XCTestCase {
         let typed = Took.median(times)
         print("type a letter, for scale     " + Self.line(("total", typed.wall), ("cpu", typed.cpu)))
         XCTAssertEqual(view.markdown, note)
+    }
+
+    /// The same letter typed right before a mark, with 49 more across the
+    /// note: the view widens the edit over any mark it reaches, the core
+    /// moves the marks, and the caret settles. Set beside the letter
+    /// above, the difference is what the marks cost a keystroke.
+    func testTypingBesideAMark() {
+        let at = (note as NSString).range(of: "Planning", options: .backwards).location
+        let beside = Mark(id: "beside", range: TextRange(from: UInt32(at), to: UInt32(at + 8)), kind: "file")
+        let marks = (spread(note, 49, avoiding: at) + [beside]).sorted { $0.range.from < $1.range.from }
+        let threshold = QuietmarkTextView.backgroundReadThreshold
+        QuietmarkTextView.backgroundReadThreshold = .max
+        defer { QuietmarkTextView.backgroundReadThreshold = threshold }
+        let view = QuietmarkTextView(markdown: "")
+        view.markStyles = ["file": QuietmarkMarkStyle(background: .systemBlue.withAlphaComponent(0.2), cornerRadius: 4)]
+        view.setMarkdown(note, marks: marks)
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.marks, marks)
+        for _ in 0..<Self.warmup {
+            type("x", at: at, in: view)
+            delete(at: at + 1, in: view)
+        }
+        var times: [Took] = []
+        measure(metrics: [XCTClockMetric()], options: Self.options) {
+            let clock = Clock()
+            startMeasuring()
+            type("x", at: at, in: view)
+            stopMeasuring()
+            times.append(clock.took)
+            XCTAssertEqual(view.marks.first { $0.id == "beside" }?.range.from, UInt32(at + 1))
+            delete(at: at + 1, in: view)
+        }
+        let typed = Took.median(times)
+        print("type beside a mark, 50 marks " + Self.line(("total", typed.wall), ("cpu", typed.cpu)))
+        XCTAssertEqual(view.markdown, note)
+        XCTAssertEqual(view.marks, marks)
+    }
+
+    /// The model's part of a keystroke in a note of about 10 KB, with no
+    /// marks and with 50 across it: the change, which moves the marks
+    /// after it, and the looks of the blocks it names.
+    func testTypingAmongMarks() {
+        let at = (shortNote as NSString).range(
+            of: "Planning", range: NSRange(location: shortNote.utf16.count / 2, length: shortNote.utf16.count / 2)
+        ).location
+        let plain = modelKeystrokes(shortNote, at: at, marks: [])
+        let marked = modelKeystrokes(shortNote, at: at, marks: spread(shortNote, 50, avoiding: at))
+        let none = Took.median(plain), fifty = Took.median(marked)
+        print("model keystroke, \(shortNote.utf16.count) units")
+        print("  no marks                   " + Self.line(("total", none.wall), ("cpu", none.cpu)))
+        print("  50 marks                   " + Self.line(("total", fifty.wall), ("cpu", fifty.cpu)))
+    }
+
+    private func modelKeystrokes(_ text: String, at caret: Int, marks: [Mark]) -> [Took] {
+        let model = EditorModel(text: text, options: noteOptions(), marks: marks)
+        XCTAssertEqual(model.marks, marks)
+        for index in model.blocks.indices { _ = model.look(ofBlock: index) }
+        var at = caret, times: [Took] = []
+        for round in -50..<300 {
+            let clock = Clock()
+            let dirty = model.replace(NSRange(location: at, length: 0), with: "x")
+            for range in dirty {
+                for index in model.blocks(touching: range) { _ = model.look(ofBlock: index) }
+            }
+            let took = clock.took
+            if round >= 0 { times.append(took) }
+            at += 1
+        }
+        return times
+    }
+
+    /// `count` marks on plain words spread evenly across `text`, none
+    /// touching `avoiding`.
+    private func spread(_ text: String, _ count: Int, avoiding: Int) -> [Mark] {
+        let words = try! NSRegularExpression(pattern: "(?<= )[a-z]{4,}(?=[ ,.])")
+            .matches(in: text, range: NSRange(location: 0, length: text.utf16.count))
+            .map(\.range)
+            .filter { avoiding < $0.location || avoiding > $0.location + $0.length }
+        precondition(words.count >= count, "only \(words.count) words to mark")
+        return (0..<count).map { index in
+            let word = words[index * words.count / count]
+            let range = TextRange(from: UInt32(word.location), to: UInt32(word.location + word.length))
+            return Mark(id: "m\(index)", range: range, kind: "file")
+        }
     }
 
     private static var options: XCTMeasureOptions {
@@ -342,6 +437,13 @@ private let section = """
 private let note: String = {
     var text = ""
     while (text as NSString).length < 100 * 1024 { text += section }
+    return text
+}()
+
+/// The same sections, to about 10 KB.
+private let shortNote: String = {
+    var text = ""
+    while (text as NSString).length < 10 * 1024 { text += section }
     return text
 }()
 
