@@ -2,9 +2,15 @@
 // Copyright (c) 2026 Max Boksem
 
 import { requireNativeView } from "expo";
-import { type ComponentType, type Ref, useImperativeHandle, useReducer, useRef } from "react";
+import { type ComponentType, type Ref, useImperativeHandle, useReducer, useRef, useState } from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 
+import {
+  type NativeSlotsEvent,
+  SlotView,
+  type Unstable_BenchmarkReport,
+  type Unstable_Slots,
+} from "./slots";
 import type {
   BlockRule,
   ContentInset,
@@ -49,6 +55,8 @@ interface NativeProps extends ViewProps {
   onNativeFocus: () => void;
   onNativeBlur: () => void;
   onNativeContentSize: (event: NativeSyntheticEvent<ContentSize>) => void;
+  unstable_slots?: { names: string[]; inline: boolean };
+  onNativeSlots: (event: NativeSyntheticEvent<NativeSlotsEvent>) => void;
 }
 
 interface NativeMethods {
@@ -58,6 +66,7 @@ interface NativeMethods {
   setText(text: string): Promise<void>;
   insertText(text: string): Promise<void>;
   setSelection(start: number, end: number): Promise<void>;
+  unstable_benchmark(kind: "scroll" | "type", seconds: number): Promise<Unstable_BenchmarkReport>;
 }
 
 const NativeEditor = requireNativeView("ExpoQuietmark") as ComponentType<
@@ -84,8 +93,13 @@ export function QuietmarkEditor({
   onFocus,
   onBlur,
   onContentSizeChange,
+  unstable_slots: slots,
   ...rest
-}: QuietmarkEditorProps & { ref?: Ref<QuietmarkEditorRef> }) {
+}: QuietmarkEditorProps & {
+  ref?: Ref<QuietmarkEditorRef> | Ref<QuietmarkEditorRef & Unstable_EditorMethods>;
+  /** Experimental: the app's views for items in the text. */
+  unstable_slots?: Unstable_Slots;
+}) {
   const native = useRef<NativeMethods>(null);
   // The number of the latest change the editor reported. A controlled
   // value goes back with it, so the editor can tell a value that answers
@@ -95,9 +109,11 @@ export function QuietmarkEditor({
   // app keeps its value, so a change the app turned down is undone.
   const [, rerender] = useReducer((count: number) => count + 1, 0);
   const controlled = value !== undefined;
+  // The items the app draws, as the editor last listed them.
+  const [hosted, setHosted] = useState<NativeSlotsEvent>({ width: 0, slots: [] });
 
   useImperativeHandle(
-    ref,
+    ref as Ref<QuietmarkEditorRef & Unstable_EditorMethods> | undefined,
     () => ({
       focus: () => native.current?.focus() ?? Promise.resolve(),
       blur: () => native.current?.blur() ?? Promise.resolve(),
@@ -105,6 +121,8 @@ export function QuietmarkEditor({
       setText: (text) => native.current?.setText(text) ?? Promise.resolve(),
       insertText: (text) => native.current?.insertText(text) ?? Promise.resolve(),
       setSelection: (start, end = start) => native.current?.setSelection(start, end) ?? Promise.resolve(),
+      unstable_benchmark: (kind, seconds) =>
+        native.current?.unstable_benchmark(kind, seconds) ?? Promise.reject(new Error("The editor isn't mounted")),
     }),
     [],
   );
@@ -133,6 +151,18 @@ export function QuietmarkEditor({
         const { width, height } = event.nativeEvent;
         onContentSizeChange?.({ width, height });
       }}
-    />
+      unstable_slots={slots ? { names: slots.names ?? [], inline: slots.inline ?? false } : undefined}
+      onNativeSlots={(event) => setHosted(event.nativeEvent)}
+    >
+      {slots
+        ? hosted.slots.map((slot) => <SlotView key={slot.id} slot={slot} width={hosted.width} slots={slots} />)
+        : null}
+    </NativeEditor>
   );
+}
+
+/** Experimental methods, for measuring. */
+export interface Unstable_EditorMethods {
+  /** Scrolls the text top to bottom and back, or types into it, and reports frame times. */
+  unstable_benchmark(kind: "scroll" | "type", seconds: number): Promise<Unstable_BenchmarkReport>;
 }

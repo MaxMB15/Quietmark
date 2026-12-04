@@ -5,15 +5,24 @@ package dev.quietmark.expo
 
 import android.content.Context
 import android.content.res.Configuration
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import com.facebook.react.bridge.ColorPropConverter
-import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.uimanager.events.NativeGestureUtil
+import dev.quietmark.HostedItem
+import dev.quietmark.InlineAtom
 import dev.quietmark.QuietmarkEditText
 import dev.quietmark.QuietmarkPalette
 import dev.quietmark.QuietmarkTheme
 import dev.quietmark.ffi.BlockKind
 import dev.quietmark.ffi.BlockRule
 import dev.quietmark.ffi.DrawnBlock
+import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.Options
 import dev.quietmark.ffi.messageOptions
 import dev.quietmark.ffi.noteOptions
@@ -46,6 +55,7 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
     private val onNativeFocus by EventDispatcher()
     private val onNativeBlur by EventDispatcher()
     private val onNativeContentSize by EventDispatcher()
+    private val onNativeSlots by EventDispatcher()
 
     /** Props from the latest batch that apply together. */
     class PendingProps {
@@ -56,6 +66,7 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
         var optionsChanged = false
         var theme: ThemeRecord? = null
         var themeChanged = false
+        var slotsChanged = false
     }
 
     var props = PendingProps()
@@ -81,6 +92,36 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
     private var themeRecord: ThemeRecord? = null
     private var themeNight: Boolean? = null
 
+    // Experimental slots: the app's React views laid in the text.
+    /** The directives whose blocks the app draws with a slot. */
+    private var slotNames: Set<String> = emptySet()
+
+    /** Whether the app draws each `$formula$` with a slot. */
+    private var inlineSlots = false
+    private val identity = SlotIdentity()
+    private val hosts = HashMap<String, SlotHost>()
+    private var sentSlotWidth = -1.0
+
+    /**
+     * The views React Native gave this view, in its order. The editor
+     * holds the slots among them in their hosts, so React Native counts
+     * its children here rather than in the view itself.
+     */
+    private val reactChildren = ArrayList<View>()
+    val frames = FrameMonitor()
+
+    /** A press that started on an interactive slot, until it scrolls the text. */
+    private var slotDown: MotionEvent? = null
+    private var draggingText = false
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    // Scrolling and edits move the hosts without React Native knowing.
+    // Before each frame draws, it hears where they are now.
+    private val originPublisher = ViewTreeObserver.OnPreDrawListener {
+        publishOrigins()
+        true
+    }
+
     // React Native lays out its own views only. The editor changes its
     // layout as it styles, which needs Android's layout to run.
     override val shouldUseAndroidLayout = true
@@ -92,15 +133,40 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
         editor.listener = this
         setContentInset(null)
         addView(editor, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        // The editor lays its hosted views in this view, over itself.
+        editor.hostLayer = this
+    }
+
+    // This view lays out the editor only: the editor places the slots'
+    // hosts, and React Native lays out the slots.
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val height = MeasureSpec.getSize(heightMeasureSpec)
+        editor.measure(
+            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
+        )
+        setMeasuredDimension(width, height)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        editor.layout(0, 0, r - l, b - t)
+        sendSlotsIfChanged()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        viewTreeObserver.addOnPreDrawListener(originPublisher)
         if (!autoFocus || focusedOnce) return
         focusedOnce = true
         // Focus and the keyboard take once the view is in a window that
         // has laid it out.
         post { if (isAttachedToWindow) editor.beginEditing() }
+    }
+
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(originPublisher)
+        super.onDetachedFromWindow()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -130,18 +196,26 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
             if (options != editor.options) editor.options = options
         }
         if (props.themeChanged) applyTheme(props.theme)
+        var installed = false
         val value = props.value
         if (props.valueChanged && value != null) {
             startedText = true
             if (value.eventCount >= eventCount && value.text != editor.markdown) {
                 editor.markdown = value.text
+                installed = true
                 sendSelectionIfMoved()
             }
         } else if (!startedText) {
             startedText = true
-            props.defaultValue?.takeIf { it.isNotEmpty() }?.let { editor.markdown = it }
+            props.defaultValue?.takeIf { it.isNotEmpty() }?.let {
+                editor.markdown = it
+                installed = true
+            }
         }
+        // New text asks for every view anyway.
+        if (props.slotsChanged && !installed) editor.reloadAllHostedViews()
         fitToText()
+        sendSlotsIfChanged()
     }
 
     private fun applyTheme(record: ThemeRecord?) {
@@ -200,6 +274,7 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
         sendChange()
         sendSelectionIfMoved()
         fitToText()
+        sendSlotsIfChanged()
     }
 
     /** Inserts at the selection as typing would, so it undoes. */
@@ -210,6 +285,7 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
         if (eventCount == before) sendChange()
         sendSelectionIfMoved()
         fitToText()
+        sendSlotsIfChanged()
     }
 
     fun setSelection(start: Int, end: Int) {
@@ -265,6 +341,7 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
         sendChange()
         sendSelectionIfMoved()
         fitToText()
+        sendSlotsIfChanged()
     }
 
     override fun onSelectionChanged(view: QuietmarkEditText) {
@@ -298,6 +375,300 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
             return false
         }
         return allowedImageDirectories.any { path.startsWith(it) }
+    }
+
+    // MARK: Slots
+
+    /**
+     * Which items the app draws with its own views. Set from the `slots`
+     * prop; the views follow in the same batch.
+     */
+    fun setSlots(names: List<String>, inline: Boolean) {
+        val set = names.toSet()
+        if (set == slotNames && inline == inlineSlots) return
+        slotNames = set
+        inlineSlots = inline
+        props.slotsChanged = true
+    }
+
+    val reactChildCount: Int get() = reactChildren.size
+
+    fun reactChild(index: Int): View? = reactChildren.getOrNull(index)
+
+    fun addSlotChild(child: View, index: Int) {
+        reactChildren.add(index.coerceIn(0, reactChildren.size), child)
+        if (child is QuietmarkSlotView) {
+            child.owner = this
+            val host = host(child.slotId)
+            host.mount(child)
+            host.publishedX = Double.NaN
+            host.publishedY = Double.NaN
+            publishOrigins()
+            reload(child.slotId)
+        } else {
+            addView(child)
+        }
+    }
+
+    fun removeSlotChildAt(index: Int) {
+        val child = reactChildren.getOrNull(index) ?: return
+        removeSlotChild(child)
+    }
+
+    fun removeSlotChild(child: View) {
+        reactChildren.remove(child)
+        if (child is QuietmarkSlotView) {
+            child.clearContentOrigin()
+            child.owner = null
+            val host = hosts[child.slotId]
+            if (host != null) {
+                host.unmount(child)
+                if (identity.items.none { it.id == host.id }) hosts.remove(host.id)
+            } else {
+                (child.parent as? ViewGroup)?.removeView(child)
+            }
+        } else {
+            removeView(child)
+        }
+    }
+
+    /** React gave the slot a new size: lay the text out around it. */
+    fun slotDidResize(slot: QuietmarkSlotView) {
+        if (hosts[slot.slotId]?.slot === slot) reload(slot.slotId)
+    }
+
+    private fun reload(slotId: String) {
+        val item = identity.items.firstOrNull { it.id == slotId } ?: return
+        editor.reloadHostedViews {
+            when (it) {
+                is HostedItem.Block -> !item.inline && it.block.range.from.toInt() == item.location
+                is HostedItem.Atom -> item.inline && it.atom.start == item.location
+            }
+        }
+        fitToText()
+    }
+
+    /** The items the text holds now that the app draws, in text order. */
+    private fun findSlots(): List<SlotIdentity.Found> {
+        if (slotNames.isEmpty() && !inlineSlots) return emptyList()
+        val model = editor.model
+        val found = ArrayList<SlotIdentity.Found>()
+        for (index in model.blocks.indices) {
+            val base = model.base(index)
+            for (marker in model.look(index).markers) {
+                when (val glyph = marker.glyph) {
+                    is Glyph.Block -> {
+                        val block = glyph.block
+                        val kind = block.kind as? BlockKind.Directive ?: continue
+                        if (kind.name !in slotNames) continue
+                        val from = block.range.from.toInt()
+                        found.add(
+                            SlotIdentity.Found(
+                                false, kind.name, kind.attributes, block.source, base + from,
+                                block.range.to.toInt() - from,
+                            ),
+                        )
+                    }
+                    is Glyph.Formula -> {
+                        if (!inlineSlots) continue
+                        val from = marker.range.from.toInt()
+                        found.add(
+                            SlotIdentity.Found(
+                                true, "formula", "", glyph.source, base + from, marker.range.to.toInt() - from,
+                            ),
+                        )
+                    }
+                    else -> {}
+                }
+            }
+        }
+        return found
+    }
+
+    /**
+     * Matches the items with those the app knows and tells it when what it
+     * draws changed. Each keeps the id of the view the editor holds for it.
+     */
+    private fun sendSlotsIfChanged() {
+        if (slotNames.isEmpty() && !inlineSlots && identity.items.isEmpty()) return
+        val held = HashMap<SlotIdentity.Place, String>()
+        for (hosted in editor.hostedViews()) {
+            val host = hosted.view as? SlotHost ?: continue
+            held[SlotIdentity.Place(hosted.location, hosted.inline)] = host.id
+        }
+        val changed = identity.update(findSlots(), held)
+        val textWidth = maxOf(editor.width - editor.totalPaddingLeft - editor.totalPaddingRight, 0) / density
+        if (!changed && textWidth == sentSlotWidth) return
+        sentSlotWidth = textWidth
+        val ids = identity.items.mapTo(HashSet()) { it.id }
+        hosts.entries.removeAll { (id, host) -> id !in ids && host.slot == null }
+        onNativeSlots(mapOf("width" to textWidth, "slots" to identity.items.map { it.payload }))
+    }
+
+    /** The host for the item at [location], or none if the app doesn't draw it. */
+    private fun host(location: Int, inline: Boolean, name: String, source: String): SlotHost? {
+        fun matches(item: SlotItem?) = item != null && item.name == name && item.source == source
+        var item = identity.item(location, inline)
+        if (!matches(item)) {
+            // The editor asks while it styles an edit, before the app hears
+            // of it.
+            sendSlotsIfChanged()
+            item = identity.item(location, inline)
+        }
+        return item?.let { host(it.id) }
+    }
+
+    private fun host(id: String): SlotHost = hosts.getOrPut(id) { SlotHost(context, id) }
+
+    override fun viewForBlock(view: QuietmarkEditText, block: DrawnBlock): View? {
+        val kind = block.kind as? BlockKind.Directive ?: return null
+        if (kind.name !in slotNames) return null
+        return host(block.range.from.toInt(), false, kind.name, block.source)
+    }
+
+    override fun viewForAtom(view: QuietmarkEditText, atom: InlineAtom): View? {
+        if (!inlineSlots) return null
+        val kind = atom.kind as? InlineAtom.Kind.Formula ?: return null
+        return host(atom.start, true, "formula", kind.source)
+    }
+
+    /**
+     * Tells React Native where each slot is now, so a press lands on the
+     * view where the text shows it.
+     */
+    private fun publishOrigins() {
+        for (host in hosts.values) {
+            val slot = host.slot ?: continue
+            if (host.parent !== this) continue
+            val x = (host.left + host.translationX) / density
+            val y = (host.top + host.translationY) / density
+            if (x == host.publishedX && y == host.publishedY) continue
+            host.publishedX = x
+            host.publishedY = y
+            slot.publishContentOrigin(x, y)
+        }
+    }
+
+    // A drag that starts on an interactive slot scrolls the text, as on
+    // iOS: the press on the slot is cancelled and the editor takes the
+    // touch from its start.
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                slotDown?.recycle()
+                slotDown = if (overInteractiveSlot(event.x, event.y)) MotionEvent.obtain(event) else null
+                draggingText = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val down = slotDown ?: return false
+                val dx = event.x - down.x
+                val dy = event.y - down.y
+                if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {
+                    NativeGestureUtil.notifyNativeGestureStarted(this, event)
+                    draggingText = true
+                    forward(down)
+                    forward(event)
+                    down.recycle()
+                    slotDown = null
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                slotDown?.recycle()
+                slotDown = null
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!draggingText) return super.onTouchEvent(event)
+        forward(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            draggingText = false
+            NativeGestureUtil.notifyNativeGestureEnded(this, event)
+        }
+        return true
+    }
+
+    private fun forward(event: MotionEvent) {
+        val copy = MotionEvent.obtain(event)
+        copy.offsetLocation(-editor.left.toFloat(), -editor.top.toFloat())
+        editor.dispatchTouchEvent(copy)
+        copy.recycle()
+    }
+
+    private fun overInteractiveSlot(x: Float, y: Float): Boolean = hosts.values.any { host ->
+        if (host.parent !== this || host.visibility != View.VISIBLE || !host.interactive) return@any false
+        val left = host.left + host.translationX
+        val top = host.top + host.translationY
+        x >= left && x < left + host.width && y >= top && y < top + host.height
+    }
+
+    // MARK: Benchmark
+
+    /**
+     * Measures frames while the text scrolls end to end and back, or while
+     * keys type into the middle of it, and reports the frame times.
+     */
+    fun benchmark(kind: String, seconds: Double, completion: (Map<String, Any>) -> Unit) {
+        val duration = (seconds.coerceIn(0.5, 60.0) * 1_000_000_000).toLong()
+        val choreographer = Choreographer.getInstance()
+        val phrase = "the quick brown fox \$x^2\$ jumps "
+        var typed = 0
+        var start = 0L
+        var lastKey = 0L
+        if (kind == "type") {
+            editor.beginEditing()
+            val middle = editor.length() / 2
+            editor.setSelection(middle)
+            editor.text?.replace(middle, middle, "\n\n")
+            editor.setSelection(minOf(editor.length() / 2 + 1, editor.length()))
+        } else {
+            editor.scrollTo(0, 0)
+        }
+        frames.start()
+        val step = object : Choreographer.FrameCallback {
+            override fun doFrame(now: Long) {
+                if (start == 0L) start = now
+                val elapsed = now - start
+                if (elapsed >= duration) {
+                    frames.stop()
+                    val report = frames.report(this@QuietmarkEditorView)
+                    report["kind"] = kind
+                    report["typed"] = typed
+                    completion(report)
+                    return
+                }
+                if (kind == "type") {
+                    if (now - lastKey >= 60_000_000L) {
+                        lastKey = now
+                        val editable = editor.text
+                        if (editable != null) {
+                            val letter = phrase[typed % phrase.length].toString()
+                            val began = System.nanoTime()
+                            val from = minOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+                            val to = maxOf(editor.selectionStart, editor.selectionEnd).coerceAtLeast(0)
+                            editable.replace(from, to, letter)
+                            frames.record((System.nanoTime() - began) / 1_000_000.0)
+                            typed += 1
+                        }
+                    }
+                } else {
+                    val layout = editor.layout
+                    val range = if (layout == null) 0 else maxOf(
+                        layout.height + editor.totalPaddingTop + editor.totalPaddingBottom - editor.height, 0,
+                    )
+                    val half = duration / 2.0
+                    val progress = if (elapsed < half) elapsed / half else 2 - elapsed / half
+                    val began = System.nanoTime()
+                    editor.scrollTo(0, (range * progress).roundToInt())
+                    frames.record((System.nanoTime() - began) / 1_000_000.0)
+                }
+                choreographer.postFrameCallback(this)
+            }
+        }
+        choreographer.postFrameCallback(step)
     }
 
     // MARK: Conversions

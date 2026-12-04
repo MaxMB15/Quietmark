@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import android.util.LruCache
+import android.view.View
 import dev.quietmark.ffi.BlockKind
 import dev.quietmark.ffi.DrawnBlock
 import java.io.ByteArrayOutputStream
@@ -26,8 +27,11 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
-/** A block that draws whole on its line, and the picture it shows, if any. */
-internal class CardMark(val block: DrawnBlock, val height: Int, val image: Bitmap?)
+/**
+ * A block that draws whole on its line, and the picture it shows, if any.
+ * A block the listener draws with a view of its own holds it in [hosted].
+ */
+internal class CardMark(val block: DrawnBlock, val height: Int, val image: Bitmap?, val hosted: View? = null)
 
 /**
  * How a block drawn whole looks while the caret is off it: a card that
@@ -60,6 +64,9 @@ internal object Cards {
         val body = if (lines > 0) context.dp(GAP) + lines * context.lineHeightOf(previewFont(block, context)) else 0f
         return (ceil(context.dp(PADDING) * 2 + context.lineHeightOf(context.small) + body) + margin).toInt()
     }
+
+    /** The height a hosted view's card line takes, its margins included. */
+    fun hostedHeight(height: Int, context: StyleContext): Int = ceil(height + context.dp(MARGIN) * 2).toInt()
 
     fun label(block: DrawnBlock): String = when (val kind = block.kind) {
         is BlockKind.Math -> "Math"

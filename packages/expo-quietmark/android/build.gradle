@@ -31,6 +31,11 @@ android {
       jniLibs.srcDirs += 'Vendor/jniLibs'
     }
   }
+  testOptions {
+    unitTests {
+      includeAndroidResources = true
+    }
+  }
 }
 
 dependencies {
@@ -39,4 +44,6 @@ dependencies {
   // for each ABI.
   implementation 'net.java.dev.jna:jna:5.19.1@aar'
   implementation 'androidx.annotation:annotation:1.9.1'
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.robolectric:robolectric:4.18.1'
 }

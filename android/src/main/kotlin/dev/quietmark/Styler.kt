@@ -3,6 +3,7 @@
 
 package dev.quietmark
 
+import android.view.View
 import dev.quietmark.core.EditorModel
 import dev.quietmark.core.HidePlan
 import dev.quietmark.core.Utf16Range
@@ -44,6 +45,8 @@ internal class Styler(
     private val card: (DrawnBlock) -> CardMark = { CardMark(it, 0, null) },
     /** The line of the paragraph holding a character outside [range], as styled before. */
     private val lineAt: (Int) -> LineMark? = { null },
+    /** The listener's view for an inline item, if it draws one. */
+    private val atom: (InlineAtom) -> HostedAtom? = { null },
 ) {
     private class LineInfo {
         var heading: Int? = null
@@ -53,7 +56,14 @@ internal class Styler(
         var table: TableRowMark? = null
     }
 
-    private class GlyphRun(val start: Int, val end: Int, val glyph: Glyph, val font: Font, val width: Float) {
+    private class GlyphRun(
+        val start: Int,
+        val end: Int,
+        val glyph: Glyph,
+        val font: Font,
+        val width: Float,
+        val hosted: View?,
+    ) {
         var lead = 0f
         var trail = 0f
     }
@@ -267,9 +277,12 @@ internal class Styler(
         // The glyph is sized by the font its last character has, as the
         // line around it set it.
         val font = fonts[range.end - 1 - origin] ?: context.body
-        val width = context.glyphWidth(glyph, font.size, context.width)
+        val hosted = (glyph as? Glyph.Formula)?.let {
+            atom(InlineAtom(InlineAtom.Kind.Formula(it.source), range.start, range.end))
+        }
+        val width = hosted?.width ?: context.glyphWidth(glyph, font.size, context.width)
         val id = glyphRuns.size
-        glyphRuns.add(GlyphRun(range.start, range.end, glyph, font, width))
+        glyphRuns.add(GlyphRun(range.start, range.end, glyph, font, width, hosted?.view))
         for (i in local(range)) {
             glyphAt[i] = id
             flags[i] = GLYPH
@@ -350,7 +363,8 @@ internal class Styler(
             range to segments(range, borders)
         }
         val lineRange = Paragraphs.covering(text, table.range.absolute(base))
-        val measure = Styler(context, model, text, lineRange, null, measuring = true)
+        // A hosted item takes the same width while measuring.
+        val measure = Styler(context, model, text, lineRange, null, measuring = true, atom = atom)
         val widths = rows.map { (_, segments) -> segments.map { measure.width(it.range.start, it.range.end) } }
         val columns = widths.maxOfOrNull { it.size } ?: 0
         val column = FloatArray(columns)
@@ -627,7 +641,7 @@ internal class Styler(
                 continue
             }
             val run = glyphRuns[id]
-            sink(GlyphSpan(run.glyph, context, run.font, run.width, run.lead, run.trail), run.start, run.end)
+            sink(GlyphSpan(run.glyph, context, run.font, run.width, run.lead, run.trail, run.hosted), run.start, run.end)
             k = run.end - origin
         }
     }

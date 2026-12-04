@@ -3,6 +3,9 @@
 
 package dev.quietmark.expo
 
+import android.view.View
+import com.facebook.react.uimanager.PointerEvents
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -16,7 +19,7 @@ class QuietmarkModule : Module() {
         View(QuietmarkEditorView::class) {
             Events(
                 "onNativeChange", "onNativeSelection", "onNativeBlockPress", "onNativeLinkPress", "onNativeFocus",
-                "onNativeBlur", "onNativeContentSize",
+                "onNativeBlur", "onNativeContentSize", "onNativeSlots",
             )
 
             // Props only record what they're given. The view applies them
@@ -64,6 +67,21 @@ class QuietmarkModule : Module() {
             Prop("allowedImageDirectories") { view: QuietmarkEditorView, paths: List<String>? ->
                 view.setAllowedImageDirectories(paths.orEmpty())
             }
+            // Experimental: which items the app draws with its own views.
+            Prop("unstable_slots") { view: QuietmarkEditorView, slots: SlotsRecord? ->
+                view.setSlots(slots?.names.orEmpty(), slots?.inline ?: false)
+            }
+
+            // The slots React Native mounts here live in the text, in hosts
+            // the editor places; the view keeps React Native's order of its
+            // children apart from its own.
+            GroupView<QuietmarkEditorView> {
+                AddChildView { parent, child: View, index -> parent.addSlotChild(child, index) }
+                GetChildCount { parent -> parent.reactChildCount }
+                GetChildViewAt { parent, index -> parent.reactChild(index) }
+                RemoveChildViewAt { parent, index -> parent.removeSlotChildAt(index) }
+                RemoveChildView { parent, child: View -> parent.removeSlotChild(child) }
+            }
 
             OnViewDidUpdateProps { view: QuietmarkEditorView ->
                 view.applyProps()
@@ -87,8 +105,28 @@ class QuietmarkModule : Module() {
             AsyncFunction("setSelection") { view: QuietmarkEditorView, start: Int, end: Int ->
                 view.setSelection(start, end)
             }.runOnQueue(Queues.MAIN)
+            AsyncFunction("unstable_benchmark") { view: QuietmarkEditorView, kind: String, seconds: Double, promise: Promise ->
+                view.benchmark(kind, seconds) { report -> promise.resolve(report) }
+            }.runOnQueue(Queues.MAIN)
+        }
+
+        // Experimental: a React view the app draws for one hosted item.
+        View(QuietmarkSlotView::class) {
+            Prop("slotId") { view: QuietmarkSlotView, id: String ->
+                view.slotId = id
+            }
+            Prop("pointerEvents") { view: QuietmarkSlotView, value: String? ->
+                view.pointerEvents = PointerEvents.parsePointerEvents(value)
+            }
         }
     }
+}
+
+/** Experimental: the items the app draws, by directive name, and whether it draws formulas. */
+class SlotsRecord : Record {
+    @Field val names: List<String> = emptyList()
+
+    @Field val inline: Boolean = false
 }
 
 /**
