@@ -174,9 +174,9 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private var placedScrollY = 0
 
     /**
-     * Set when the text lays out again for the listener's views, as when
-     * one grows, until it draws. The caret didn't move, so the text
-     * doesn't scroll to it.
+     * Set when cards lay out again with the caret where it was, as when a
+     * listener's view grows or a picture loads, until the text draws. The
+     * caret didn't move, so the text doesn't scroll to it.
      */
     private var keepScroll = false
 
@@ -817,7 +817,9 @@ open class QuietmarkEditText @JvmOverloads constructor(
             .mapNotNull { cardBlock(editable, it) }
             .filter(matching)
             .map { it.range.utf16 }
-        if (ranges.isNotEmpty()) restyle(ranges, currentSelection, wholeLines = true)
+        if (ranges.isEmpty()) return
+        keepScroll = true
+        restyle(ranges, currentSelection, wholeLines = true)
     }
 
     /**

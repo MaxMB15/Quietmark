@@ -5,12 +5,14 @@ package dev.quietmark.view
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import android.text.Spanned
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AnimationUtils
 import android.view.inputmethod.EditorInfo
 import android.widget.Scroller
 import dev.quietmark.Cards
@@ -26,7 +28,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
@@ -47,6 +51,9 @@ class HostingTest {
     private lateinit var activity: Activity
     private lateinit var layer: Layer
     private val views = ArrayList<QuietmarkEditText>()
+
+    @get:Rule
+    val files = TemporaryFolder()
 
     /** Lays out the editor only, as a host layer has to. */
     private class Layer(context: Context) : ViewGroup(context) {
@@ -82,6 +89,11 @@ class HostingTest {
 
     @Before
     fun setUp() {
+        // The animation clock keeps the last time it read on this thread,
+        // which a test before this one can leave ahead of this test's
+        // clock, and then an animated scroll never ends. Reading it here
+        // sets it back.
+        AnimationUtils.currentAnimationTimeMillis()
         activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         layer = Layer(activity)
         activity.setContentView(layer)
@@ -115,6 +127,8 @@ class HostingTest {
                 asked.pressed.add(block)
                 return true
             }
+
+            override fun allowsFileUrl(view: QuietmarkEditText, url: String): Boolean = true
         }
         layer.editor = view
         layer.addView(view)
@@ -299,6 +313,39 @@ class HostingTest {
         view.setSelection(view.text!!.length - 1)
         frames(view)
         assertTrue(view.scrollY > scrolled)
+    }
+
+    /**
+     * A picture that loads while the caret is out of sight makes its card
+     * taller, and the text keeps its scroll.
+     */
+    @Test
+    fun aLoadingPictureKeepsTheScroll() {
+        val picture = files.newFile("picture.png")
+        picture.outputStream().use { Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val before = (1..10).joinToString("\n\n") { "Line $it" }
+        val after = (11..60).joinToString("\n\n") { "Line $it" }
+        // A relative address loads nothing until the base is set.
+        val view = editor("$before\n\n![A picture](picture.png)\n\n$after")
+        assertTrue(view.requestFocus())
+        view.setSelection(view.text!!.length)
+        frames(view)
+        val line = view.layout.getLineForOffset((view.text as Spanned).getSpanStart(card(view)))
+        view.scrollTo(0, view.layout.getLineTop(line) - 150)
+        frames(view)
+        val scrolled = view.scrollY
+        val waiting = card(view).mark.height
+        view.baseUrl = files.root.toURI().toString()
+        val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
+        while (card(view).mark.card?.image == null && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            idle()
+        }
+        assertTrue("the picture loads", card(view).mark.card?.image != null)
+        settle()
+        frames(view)
+        assertTrue(card(view).mark.height > waiting)
+        assertEquals(scrolled, view.scrollY)
     }
 
     /** Runs frames as the screen does, long enough for an animated scroll to end. */
