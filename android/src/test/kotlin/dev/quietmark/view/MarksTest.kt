@@ -482,7 +482,7 @@ class MarksTest {
         assertEquals(12, text.getSpanEnd(span))
         assertEquals(MarkStyle(Color.RED, Color.BLUE, 4f), span.style)
         // It changes how the text looks and nothing of its size.
-        assertFalse(span is MetricAffectingSpan || span is ReplacementSpan)
+        assertFalse(MetricAffectingSpan::class.java.isInstance(span) || ReplacementSpan::class.java.isInstance(span))
         assertEquals(listOf(Color.BLUE), text.getSpans(6, 7, ColorSpan::class.java).map { it.color })
         assertEquals(font, text.getSpans(6, 7, FontSpan::class.java).map { it.font })
         // A kind with no style draws as plain text.
