@@ -204,3 +204,110 @@ body {
 .flow-arrow {
   color: var(--page-muted);
 }
+
+/* The page's own directives. */
+:root {
+  --pill-bg: #ddf4ff;
+  --pill-text: #0550ae;
+  --tone-info: #0969da;
+  --tone-good: #1a7f37;
+  --tone-warn: #9a6700;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --pill-bg: #0c2d6b;
+    --pill-text: #a5d6ff;
+    --tone-info: #4493f8;
+    --tone-good: #3fb950;
+    --tone-warn: #d29922;
+  }
+}
+
+:root[data-theme="dark"] {
+  --pill-bg: #0c2d6b;
+  --pill-text: #a5d6ff;
+  --tone-info: #4493f8;
+  --tone-good: #3fb950;
+  --tone-warn: #d29922;
+}
+
+.panel {
+  --tone: var(--page-muted);
+  border-left: 3px solid var(--tone);
+  background: var(--page-panel);
+  border-radius: 0 6px 6px 0;
+  padding: 8px 12px;
+}
+
+.panel[data-tone="info"],
+.tag[data-tone="info"] { --tone: var(--tone-info); }
+.panel[data-tone="good"],
+.tag[data-tone="good"] { --tone: var(--tone-good); }
+.panel[data-tone="warn"],
+.tag[data-tone="warn"] { --tone: var(--tone-warn); }
+
+.panel-title {
+  color: var(--tone);
+  font-weight: 600;
+}
+
+.panel-body {
+  white-space: pre-wrap;
+}
+
+.card {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--page-border);
+  border-radius: 8px;
+  cursor: default;
+}
+
+.card-image {
+  max-width: 160px;
+  max-height: 120px;
+}
+
+.card-caption {
+  color: var(--page-muted);
+  font-size: 14px;
+}
+
+.card-edit {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--page-border);
+  border-radius: 6px;
+  background: var(--page-bg);
+  color: var(--page-text);
+  cursor: pointer;
+}
+
+.tag {
+  --tone: var(--page-muted);
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid var(--tone);
+  border-radius: 999px;
+  color: var(--tone);
+  font-size: 0.8em;
+  line-height: 1.5;
+  vertical-align: 1px;
+}
+
+#marks {
+  margin: 0;
+  padding: 12px;
+  font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+}

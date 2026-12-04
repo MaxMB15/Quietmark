@@ -220,6 +220,10 @@ pnpm typecheck
 pnpm --filter quietmark-example-web dev
 ```
 
+`pnpm --filter quietmark-example-web bench` opens a 100 KB note with 200
+directives in a headless browser, times typing in it, and prints a table
+in milliseconds. It needs Playwright's Chromium.
+
 ### iOS
 
 On a Mac with Xcode, after the Rust setup in

@@ -9,6 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "shots": "node scripts/shots.mjs",
+    "bench": "node scripts/bench.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -11,9 +11,19 @@ import { undo } from "prosemirror-history";
 import { EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { quietmark, quietmarkKey, selectionOf } from "../src/index.js";
+import type { Mark } from "quietmark";
+import {
+  defineDirective,
+  type DirectiveData,
+  type DirectiveSpec,
+  type QuietmarkOptions,
+  quietmark,
+  quietmarkKey,
+  selectionOf,
+} from "../src/index.js";
+import { LaterBlock } from "../src/draw.js";
 import { docOf, posAt, schema, textOf } from "../src/schema.js";
-import { freshenKey, nextPiece, pacing, type Stale } from "../src/stale.js";
+import { freshenKey, nextPiece, pacing, type Stale, staleAt } from "../src/stale.js";
 import { checkEditor, type Editor, makeEditor, press, select, type } from "./editor.js";
 
 const SECTION = `## Week notes
@@ -85,24 +95,29 @@ function drawAll(view: EditorView): number {
 const lines = (view: EditorView) => [...view.dom.children].filter((each) => each.nodeName === "P");
 
 /**
- * An element's HTML with each class list in order. The view adds and takes
- * off classes on a line it keeps, so their order differs from a fresh one's.
+ * An element's HTML with each class list, and each element's attributes, in
+ * order. The view adds and takes off classes and attributes on a line it
+ * keeps, so their order differs from a fresh one's.
  */
 function html(element: Element | undefined): string | undefined {
   if (!element) return undefined;
   const copy = element.cloneNode(true) as Element;
-  for (const each of [copy, ...copy.querySelectorAll("[class]")]) {
+  for (const each of [copy, ...copy.querySelectorAll("*")]) {
     const classes = each.getAttribute("class");
     if (classes !== null) each.setAttribute("class", classes.split(/\s+/).filter(Boolean).sort().join(" "));
+    const attributes = [...each.attributes].map(({ name, value }) => [name, value] as const).sort();
+    for (const [name] of attributes) each.removeAttribute(name);
+    for (const [name, value] of attributes) each.setAttribute(name, value);
   }
   return copy.outerHTML;
 }
 
 /**
  * Checks the stale lines are whole lines, in order, with their pieces on
- * them, and that every other line shows what a fresh editor shows.
+ * them, and that every other line shows what a fresh editor shows, one
+ * made with `extra` too.
  */
-function checkFresh(editor: Editor, where: string): void {
+function checkFresh(editor: Editor, where: string, extra: Omit<QuietmarkOptions, "options"> = {}): void {
   const { view } = editor;
   const { doc } = view.state;
   const { spans, pieces } = staleOf(view);
@@ -125,7 +140,7 @@ function checkFresh(editor: Editor, where: string): void {
     last = piece.to;
   }
 
-  const fresh = makeEditor(textOf(doc), selectionOf(view.state), editor.options);
+  const fresh = makeEditor(textOf(doc), selectionOf(view.state), editor.options, extra);
   try {
     const mine = lines(view);
     const theirs = lines(fresh.view);
@@ -247,6 +262,216 @@ describe("a long change draws the rest a piece at a time", () => {
     view.dispatch(view.state.tr.setMeta(quietmarkKey, { options: {} }));
     expect(staleOf(view).spans).toHaveLength(0);
     checkFresh(editor, "options");
+  });
+});
+
+/** A directive drawn by the app, writing down what it hears in `heard`. */
+function tag(heard: string[] = []): DirectiveSpec {
+  const label = (d: DirectiveData) => d.label?.text ?? "";
+  return defineDirective({
+    name: "tag",
+    forms: ["leaf", "text"],
+    render(d) {
+      heard.push(`render ${label(d)}`);
+      const dom = document.createElement(d.form === "text" ? "span" : "div");
+      dom.className = "app-tag";
+      dom.textContent = label(d);
+      return dom;
+    },
+    update(dom, d) {
+      heard.push(`update ${label(d)}`);
+      dom.textContent = label(d);
+      return true;
+    },
+    destroy(dom) {
+      heard.push(`destroy ${dom.textContent ?? ""}`);
+    },
+  });
+}
+
+describe("directives and marks on lines drawn later", () => {
+  // Any editor drawing the tag draws it the same; this one's own drawings
+  // go unheard.
+  const tags = { directives: [tag()] };
+  const widgets = (view: EditorView) => [...view.dom.querySelectorAll(".app-tag")];
+  const staleOn = (view: EditorView, offset: number) => staleAt(staleOf(view), posAt(view.state.doc, offset));
+
+  test("a directive far below a fence keeps its widget until a piece draws its line", () => {
+    const at = lineWith(NOTE, "## Week", 4);
+    const text = `${NOTE.slice(0, at)}::tag[far]\n\n${NOTE.slice(at)}`;
+    const heard: string[] = [];
+    editor = makeEditor(text, { from: 0, to: 0 }, {}, { directives: [tag(heard)] });
+    const { view } = editor;
+    expect(heard).toEqual(["render far"]);
+    const [first] = widgets(view);
+    const top = lineWith(text, "Planning");
+
+    // A short change near the top leaves it as it is.
+    select(view, { from: top, to: top });
+    type(view, "x");
+    expect(heard).toEqual(["render far"]);
+    expect(widgets(view)).toEqual([first]);
+
+    // A fence opened near the top takes it into the code. Its line is
+    // stale, so it shows its widget until a piece draws the line as code.
+    select(view, { from: top, to: top });
+    type(view, "~~~\n");
+    expect(staleOn(view, at + 6), "its line is stale").toBe(true);
+    expect(heard).toEqual(["render far"]);
+    expect(widgets(view)).toEqual([first]);
+    checkFresh(editor, "opened", tags);
+    drawAll(view);
+    expect(heard).toEqual(["render far", "destroy far"]);
+    expect(widgets(view)).toHaveLength(0);
+    checkEditor(editor, "opened and drawn");
+    checkFresh(editor, "opened and drawn", tags);
+
+    // Taking the fence off gives it back, drawn once when its line is.
+    for (let count = 0; count < 4; count++) press(view, "Backspace");
+    expect(staleOn(view, at + 7), "its line is stale").toBe(true);
+    expect(widgets(view)).toHaveLength(0);
+    checkFresh(editor, "closed", tags);
+    drawAll(view);
+    expect(heard).toEqual(["render far", "destroy far", "render far"]);
+    expect(widgets(view)).toHaveLength(1);
+    checkEditor(editor, "closed and drawn");
+    checkFresh(editor, "closed and drawn", tags);
+
+    // Opened and closed again before any piece is drawn, it left the text
+    // and came back: the old widget goes and a new one is drawn, once each,
+    // as when every line draws at once.
+    select(view, { from: top, to: top });
+    type(view, "~~~\n");
+    for (let count = 0; count < 4; count++) press(view, "Backspace");
+    checkFresh(editor, "opened and closed", tags);
+    drawAll(view);
+    expect(heard.slice(3).sort()).toEqual(["destroy far", "render far"]);
+    expect(widgets(view)).toHaveLength(1);
+    checkEditor(editor, "opened, closed and drawn");
+    checkFresh(editor, "opened, closed and drawn", tags);
+  });
+
+  test("a stale line in a block read again keeps its directive's widget, and brings it up to date once", () => {
+    const body = Array.from({ length: 12 }, (_, line) => `Line ${line} of a paragraph that runs on`).join("\n");
+    const text = `Intro\n\n:tag[deep] opens it\n${body}\n\nAfter\n`;
+    const heard: string[] = [];
+    editor = makeEditor(text, { from: 0, to: 0 }, {}, { directives: [tag(heard)] });
+    const { view } = editor;
+    expect(heard).toEqual(["render deep"]);
+    const [first] = widgets(view);
+    const paragraph = () => quietmarkKey.getState(view.state)!.blocks[1];
+
+    // A character put at the paragraph's end, away from the caret, reads
+    // the whole paragraph again: a long change. The lines near it draw, and
+    // the directive's line is left stale, showing its old widget.
+    const end = text.indexOf("\n\nAfter");
+    view.dispatch(view.state.tr.insertText("!", posAt(view.state.doc, end)));
+    expect(paragraph()).toBeInstanceOf(LaterBlock);
+    const tagAt = text.indexOf(":tag");
+    expect(staleOn(view, tagAt), "its line is stale").toBe(true);
+    checkFresh(editor, "typed", tags);
+    drawAll(view);
+    expect(heard, "the same widget, not drawn again").toEqual(["render deep"]);
+    expect(widgets(view)).toEqual([first]);
+    checkEditor(editor, "typed and drawn");
+    checkFresh(editor, "typed and drawn", tags);
+
+    // What it reads changes: the same widget hears of it once.
+    const label = text.indexOf("deep") + 4;
+    view.dispatch(view.state.tr.insertText("er", posAt(view.state.doc, label)));
+    expect(paragraph()).toBeInstanceOf(LaterBlock);
+    drawAll(view);
+    expect(heard).toEqual(["render deep", "update deeper"]);
+    expect(widgets(view)).toEqual([first]);
+    checkEditor(editor, "changed and drawn");
+    checkFresh(editor, "changed and drawn", tags);
+
+    // Taken out of the text, it goes once.
+    const doc = view.state.doc;
+    view.dispatch(view.state.tr.delete(posAt(doc, tagAt), posAt(doc, tagAt + ":tag[deeper]".length)));
+    drawAll(view);
+    expect(heard).toEqual(["render deep", "update deeper", "destroy deeper"]);
+    expect(widgets(view)).toHaveLength(0);
+    checkEditor(editor, "removed and drawn");
+  });
+
+  test("a block only a piece draws keeps its directive's widget", () => {
+    const body = Array.from({ length: 8 }, (_, line) => `Line ${line} of a paragraph that runs on`).join("\n");
+    const text = `[d]: https://example.com/doc\n\n${NOTE}See [the doc][d] and :tag[deep]\n${body}\n`;
+    const heard: string[] = [];
+    editor = makeEditor(text, { from: 0, to: 0 }, {}, { directives: [tag(heard)] });
+    const { view } = editor;
+    expect(heard).toEqual(["render deep"]);
+    const [first] = widgets(view);
+    const last = () => quietmarkKey.getState(view.state)!.blocks.at(-1);
+
+    // The definition at the top takes another label, so the link far below
+    // reads differently: a long change, which the core reads again in the
+    // paragraph. Nothing near the change is in it, so it isn't drawn yet.
+    const doc = view.state.doc;
+    view.dispatch(view.state.tr.insertText("e", posAt(doc, 1), posAt(doc, 2)));
+    const later = last();
+    expect(later).toBeInstanceOf(LaterBlock);
+    expect((later as LaterBlock).drawn, "not drawn yet").toBe(false);
+    expect(staleOn(view, text.indexOf(":tag")), "its line is stale").toBe(true);
+    expect(heard).toEqual(["render deep"]);
+    checkFresh(editor, "changed", tags);
+    drawAll(view);
+    expect((later as LaterBlock).drawn, "drawn by a piece").toBe(true);
+    expect(heard, "the same widget, not drawn again").toEqual(["render deep"]);
+    expect(widgets(view)).toEqual([first]);
+    checkEditor(editor, "changed and drawn");
+    checkFresh(editor, "changed and drawn", tags);
+  });
+
+  test("marks on stale lines keep their look, and new ones show at once", () => {
+    const styles = { pill: { background: "rgb(230, 230, 255)", radius: 6 } };
+    const near = (word: string) => NOTE.indexOf(word, lineWith(NOTE, "## Week", 4));
+    const markOn = (id: string, word: string): Mark => ({
+      id,
+      kind: "pill",
+      range: { from: near(word), to: near(word) + word.length },
+    });
+    editor = makeEditor(NOTE, { from: 0, to: 0 }, {}, { marks: [markOn("sum", "summary")], markStyles: styles });
+    const { view } = editor;
+    const extra = () => ({ markStyles: styles, marks: [...quietmarkKey.getState(view.state)!.marks] });
+    const shownMark = (id: string) => view.dom.querySelector<HTMLElement>(`[data-mark="${id}"]`);
+    const style = shownMark("sum")?.getAttribute("style");
+    expect(style).toContain("background-color");
+
+    // A fence opened near the top leaves the mark's line stale, showing it
+    // as it was, where the mark now is.
+    const top = lineWith(NOTE, "Planning");
+    select(view, { from: top, to: top });
+    type(view, "~~~\n");
+    const [sum] = quietmarkKey.getState(view.state)!.marks;
+    expect(sum?.range.from).toBe(near("summary") + 4);
+    expect(staleOn(view, sum!.range.from), "its line is stale").toBe(true);
+    expect(shownMark("sum")?.getAttribute("style")).toBe(style);
+    expect(shownMark("sum")?.textContent).toBe("summary");
+    checkEditor(editor, "opened");
+    checkFresh(editor, "opened", extra());
+
+    // A mark set on another stale line shows at once, styled; the lines
+    // around it stay stale.
+    const invites: Mark = { id: "inv", kind: "pill", range: { from: near("invites") + 4, to: near("invites") + 11 } };
+    view.dispatch(view.state.tr.setMeta(quietmarkKey, { marks: [sum!, invites] }));
+    expect(shownMark("inv")?.getAttribute("style")).toBe(style);
+    expect(shownMark("inv")?.textContent).toBe("invites");
+    expect(staleOf(view).spans.length, "lines are still left to draw").toBeGreaterThan(0);
+    checkEditor(editor, "marked");
+    checkFresh(editor, "marked", extra());
+
+    // One taken away goes at once.
+    view.dispatch(view.state.tr.setMeta(quietmarkKey, { marks: [invites] }));
+    expect(shownMark("sum")).toBeNull();
+    checkEditor(editor, "unmarked");
+    checkFresh(editor, "unmarked", extra());
+
+    drawAll(view);
+    expect(shownMark("inv")?.getAttribute("style")).toBe(style);
+    checkEditor(editor, "drawn");
+    checkFresh(editor, "drawn", extra());
   });
 });
 

@@ -57,7 +57,9 @@ fence of four backticks can hold one of three.
 
 A view that can't pass a case yet skips it when the case's prose has a line
 `Pending: android, apple` naming it, among `web`, `apple` and `android`.
-The core and its bindings run every case.
+The core and its bindings run every case but one whose prose has the line
+`Only: views`. Such a case needs what only a view keeps, such as its undo
+history.
 
 ## What a view shows
 
@@ -86,6 +88,7 @@ A view shows no styles, so `**bold**` with the caret off it shows as
 | `type milk` | Types each character in turn, replacing the selection. Quotes keep spaces at the ends: `type "- [ ] "`. A character typed over part of a mark replaces all of it. |
 | `mark file file @main.rs` | Inserts a mark with that id and kind, then its text, in place of the selection, as a view's `insertMark` does. The caret goes after it. |
 | `Toggle` | Ticks or unticks the task on the caret's line, as a click on its box does. |
+| `Undo`, `Redo` | Undoes or redoes a step, as the view's own undo does. Every other line of a `keys` fence is one undo step, so `type milk` is one and the line after it is another. Only views run these, so a case that uses them has an `Only: views` line. |
 
 ## Options
 
