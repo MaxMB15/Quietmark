@@ -21,8 +21,8 @@ import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
 import android.text.Layout
-import android.text.SpanWatcher
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -213,7 +213,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private var generation = 0
     private var placeholderText: CharSequence? = null
     private var lastContentHeight = -1
-    private var reflowWatcher: SpanWatcher? = null
+
+    /** What stands in for the text layout's own watcher, and the layout it was put there for. */
+    private var layoutWatcher: LayoutWatcher? = null
+    private var watchedLayout: Layout? = null
 
     /**
      * Text styled for what it was before an edit, still to restyle: in
@@ -254,7 +257,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         get() = placeholderText
         set(value) {
             placeholderText = value
-            updatePlaceholder()
+            updatePlaceholder(again = true)
         }
 
     /** Where relative image addresses resolve from. */
@@ -310,6 +313,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
     private val settle = Runnable {
         changing = false
+        layoutWatcher?.settled()
         selectionMoved()
     }
 
@@ -387,6 +391,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         val editable = this.text ?: return
         val start = max(0, min(selectionStart, selectionEnd))
         val end = max(0, max(selectionStart, selectionEnd))
+        watchLayout()
         applying = true
         try {
             editable.replace(start, end, text)
@@ -861,17 +866,11 @@ open class QuietmarkEditText @JvmOverloads constructor(
         return editable.getSpans(index, index + 1, LineSpan::class.java).firstOrNull()?.mark
     }
 
-    /**
-     * Lays out a styled range again. The view's spans don't ask the layout
-     * to by themselves, so a restyle that sets many spans reflows once.
-     */
+    /** Lays out a styled range again, once for all the spans just set. */
     private fun reflow(editable: Editable, range: Utf16Range) {
         val layout = layout ?: return
         val height = layout.height
-        val watcher = reflowWatcher?.takeIf { editable.getSpanStart(it) >= 0 }
-            ?: editable.getSpans(0, editable.length, SpanWatcher::class.java)
-                .firstOrNull { it.javaClass.name == "android.text.DynamicLayout\$ChangeWatcher" }
-                .also { reflowWatcher = it }
+        val watcher = watchLayout()
         if (watcher != null) {
             watcher.onSpanAdded(editable, ReflowMark, range.start, range.end)
         } else {
@@ -881,6 +880,26 @@ open class QuietmarkEditText @JvmOverloads constructor(
             editable.removeSpan(ReflowMark)
         }
         if (layout.height != height) requestLayout()
+    }
+
+    /**
+     * Puts a [LayoutWatcher] on the text in place of the text layout's own
+     * watcher, once for each layout the view makes, and returns it: before
+     * an edit, and wherever a new layout may have come since one. Where it
+     * can't, the layout keeps its own, and this returns null.
+     */
+    private fun watchLayout(): LayoutWatcher? {
+        val layout = layout ?: return null
+        val editable = text ?: return null
+        if (layout === watchedLayout) return layoutWatcher?.takeIf { editable.getSpanStart(it) >= 0 }
+        watchedLayout = layout
+        layoutWatcher = LayoutWatcher.wrap(editable)
+        return layoutWatcher
+    }
+
+    override fun onBeginBatchEdit() {
+        super.onBeginBatchEdit()
+        watchLayout()
     }
 
     /**
@@ -977,13 +996,12 @@ open class QuietmarkEditText @JvmOverloads constructor(
         }
     }
 
-    private fun updatePlaceholder() {
+    private fun updatePlaceholder(again: Boolean = false) {
         if (!ready) return
         val shown = placeholderText?.takeIf { pendingText.isNullOrEmpty() }
-        if (shown == null) {
-            hint = null
-            return
-        }
+        // Setting the hint lays all the text out again, even when it's the
+        // same, so it's set only when it changes.
+        if (!again && TextUtils.equals(hint, shown)) return
         // The placeholder lays out as the empty text's line does, so the
         // space that line takes puts it where the first line's text will.
         hint = shown
@@ -999,6 +1017,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         if (!ready) return
+        watchLayout()
         // New padding narrows the text without resizing the view.
         checkWidth()
         checkContentHeight()
@@ -1545,6 +1564,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         val start = selectionStart
         val end = selectionEnd
         if (start < 0 || end < 0) return
+        watchLayout()
         editable.replace(min(start, end), max(start, end), "\t")
     }
 
@@ -1787,6 +1807,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         // Holding the text still placed the views for its new scroll, as
         // the text draws this frame.
         if (ready && hostRectsDirty) placeHostedViews()
+        if (ready) watchLayout()
         val layout = layout
         val editable = text
         if (ready && layout != null && editable != null && editable.isNotEmpty()) {
