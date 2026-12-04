@@ -42,6 +42,7 @@ import android.widget.Scroller
 import dev.quietmark.ffi.Edit
 import dev.quietmark.core.EditorModel
 import dev.quietmark.core.Utf16Range
+import dev.quietmark.core.absolute
 import dev.quietmark.core.applyBackToFront
 import dev.quietmark.core.moved
 import dev.quietmark.core.selectedRange
@@ -215,6 +216,18 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private var reflowWatcher: SpanWatcher? = null
 
     /**
+     * Text styled for what it was before an edit, still to restyle: in
+     * order, apart, and moved along by edits as the text is.
+     */
+    internal var stale: List<Utf16Range> = emptyList()
+        private set
+    private var restyleScheduled = false
+    private val restyleLater = Runnable {
+        restyleScheduled = false
+        restyleSomeStale()
+    }
+
+    /**
      * The Markdown. Setting it replaces the text and clears undo. A long
      * text is read off the main thread, and the view shows it once it's
      * ready; this returns it meanwhile.
@@ -278,6 +291,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
             if (!ready || installing) return
             val inserted = s.subSequence(start, start + count).toString()
             remember(model.replace(Utf16Range(start, start + before), inserted))
+            moveStale(Utf16Range(start, start + before), count)
             editEnd = start + count
         }
 
@@ -287,7 +301,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
             // with the change restyles once they're done.
             main.post(settle)
             if (applying) return
-            flush(if (isFocused) Utf16Range.caret(editEnd) else null)
+            flush(if (isFocused) Utf16Range.caret(editEnd) else null, around = editEnd)
             updatePlaceholder()
             listener?.onMarkdownChanged(this@QuietmarkEditText)
         }
@@ -383,6 +397,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         this.text?.let { current -> for (entry in hostedEntries) poolHosted(current, entry.span) }
         val styled = StyledText(text)
         styleWhole(styled, text, selection)
+        stale = emptyList()
         installing = true
         try {
             setText(styled)
@@ -461,14 +476,17 @@ open class QuietmarkEditText @JvmOverloads constructor(
         }
     }
 
-    /** Restyles what changed while restyling waited. */
-    private fun flush(selection: Utf16Range?) {
+    /**
+     * Restyles what changed while restyling waited: at once if it's
+     * short, and otherwise what's near [around] now and the rest later.
+     */
+    private fun flush(selection: Utf16Range?, around: Int = max(selectionStart, 0)) {
         if (pendingStart < 0) return
         val length = text?.length ?: 0
         val start = min(pendingStart, length)
         val range = Utf16Range(start, max(length - pendingTail, start))
         pendingStart = -1
-        restyle(listOf(range), selection)
+        styleSoon(listOf(range), selection, around)
     }
 
     private fun restyle(ranges: List<Utf16Range>, selection: Utf16Range?, wholeLines: Boolean = false) {
@@ -489,11 +507,253 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 noteHosted(span)
             }
             reflow(editable, whole)
+            markFresh(whole)
         }
         styledSelection = selection
         refreshHostedViews()
         invalidate()
         checkContentHeight()
+    }
+
+    // MARK: Restyling a piece at a time
+
+    /**
+     * Restyles [ranges] at once if they're short. Otherwise only the part
+     * within half a step of [around] restyles now, and the rest is left
+     * stale, to restyle a piece at a time, or at once as it comes into
+     * view.
+     */
+    private fun styleSoon(ranges: List<Utf16Range>, selection: Utf16Range?, around: Int) {
+        val editable = text ?: return
+        val whole = paragraphs(ranges, editable, neighbours = false)
+        if (whole.sumOf { it.length } <= restyleLaterThreshold) {
+            restyle(whole, selection)
+            return
+        }
+        val nearStart = max(around - restyleStep / 2, 0)
+        val near = Utf16Range(nearStart, nearStart + restyleStep)
+        val now = ArrayList<Utf16Range>()
+        for (range in whole) {
+            markStale(range)
+            val inside = range.clip(near)
+            if (inside.isEmpty) continue
+            val start = cut(inside.start, forward = false, within = range, text = editable)
+            val end = cut(inside.end, forward = true, within = range, text = editable)
+            if (start < end) now.add(Utf16Range(start, end))
+        }
+        // Drawing restyles what's left on screen first.
+        restyle(now, selection)
+        scheduleRestyle()
+    }
+
+    /**
+     * A place at or next to [at], within [within], where styling can start
+     * or stop: the start of a line no syntax runs across, other than a
+     * block drawn whole, which hides whole and folds its lines either way,
+     * and no table, which lays out all its rows together. It goes back
+     * from [at], or on with [forward].
+     */
+    private fun cut(at: Int, forward: Boolean, within: Utf16Range, text: CharSequence): Int {
+        var place = at
+        while (place > within.start && place < within.end) {
+            val line = Paragraphs.at(text, place)
+            if (line.start == place && canCut(place)) return place
+            place = when {
+                forward -> line.end
+                line.start == place -> Paragraphs.start(text, place - 1)
+                else -> line.start
+            }
+        }
+        return place.coerceIn(within.start, within.end)
+    }
+
+    private fun canCut(at: Int): Boolean {
+        for (index in model.blocksTouching(Utf16Range.caret(at))) {
+            val base = model.base(index)
+            if (base >= at || at >= model.blocks[index].range.to.toInt()) continue
+            val look = model.look(index)
+            fun across(range: Utf16Range) = range.start < at && at < range.end
+            if (look.markers.any { it.glyph !is Glyph.Block && across(it.range.absolute(base)) } ||
+                look.tables.any { across(it.range.absolute(base)) }
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun markStale(range: Utf16Range) {
+        if (range.isEmpty) return
+        var merged = range
+        val kept = ArrayList<Utf16Range>()
+        for (other in stale) {
+            if (other.end < merged.start || other.start > merged.end) kept.add(other) else merged = merged.covering(other)
+        }
+        kept.add(merged)
+        kept.sortBy { it.start }
+        stale = kept
+    }
+
+    private fun markFresh(range: Utf16Range) {
+        if (stale.isEmpty()) return
+        val length = text?.length ?: 0
+        stale = stale.flatMap { other ->
+            if (other.clip(range).isEmpty) return@flatMap listOf(other)
+            val left = ArrayList<Utf16Range>(2)
+            if (other.start < range.start) left.add(Utf16Range(other.start, range.start))
+            if (other.end > range.end) left.add(Utf16Range(range.end, other.end))
+            left
+        }.mapNotNull { if (it.start < length) it.clamped(length) else null }.filter { !it.isEmpty }
+    }
+
+    private fun isStale(index: Int): Boolean = stale.any { index in it }
+
+    /**
+     * Moves what's stale along with an edit that replaced [old] with
+     * [added] units. A stale range the edit touches takes in what it
+     * added; one it deleted whole goes, and ranges that come to meet
+     * merge.
+     */
+    private fun moveStale(old: Utf16Range, added: Int) {
+        if (stale.isEmpty()) return
+        val delta = added - old.length
+        val moved = ArrayList<Utf16Range>(stale.size)
+        for (range in stale) {
+            val next = when {
+                range.end <= old.start -> range
+                range.start >= old.end -> Utf16Range(range.start + delta, range.end + delta)
+                else -> {
+                    val start = min(range.start, old.start)
+                    Utf16Range(start, max(max(range.end, old.end) + delta, start))
+                }
+            }
+            if (next.isEmpty) continue
+            val last = moved.lastOrNull()
+            if (last != null && next.start <= last.end) moved[moved.size - 1] = last.covering(next) else moved.add(next)
+        }
+        stale = moved
+    }
+
+    private fun scheduleRestyle(delay: Long = RESTYLE_DELAY) {
+        if (restyleScheduled || stale.isEmpty()) return
+        restyleScheduled = true
+        main.postDelayed(restyleLater, delay)
+    }
+
+    /**
+     * Restyles stale pieces for a few milliseconds, nearest the caret
+     * first, and comes back for the rest after the main thread's other
+     * work.
+     */
+    private fun restyleSomeStale() {
+        if (stale.isEmpty()) return
+        if (!ready || applying || installing || changing) {
+            scheduleRestyle(BUSY_DELAY)
+            return
+        }
+        val start = System.nanoTime()
+        while (restyleStalePiece() && System.nanoTime() - start < RESTYLE_BUDGET) Unit
+        scheduleRestyle()
+    }
+
+    /**
+     * Restyles up to [pieces] of the stale text at once, as the view does
+     * a few at a time while the main thread has nothing else to do.
+     */
+    internal fun restyleStale(pieces: Int = Int.MAX_VALUE) {
+        var left = pieces
+        while (left > 0 && restyleStalePiece()) left -= 1
+    }
+
+    /**
+     * Restyles about a step of the stale text nearest the caret, from the
+     * side nearest it, and the lines either side of it, whose look follows
+     * from it. Returns whether it restyled any.
+     */
+    private fun restyleStalePiece(): Boolean {
+        val editable = text ?: return false
+        if (stale.isEmpty()) return false
+        val caret = max(selectionStart, 0).coerceAtMost(editable.length)
+        fun distance(range: Utf16Range) = if (range.end <= caret) caret - range.end else max(range.start - caret, 0)
+        val range = stale.minBy(::distance)
+        val step = max(restyleStep, 1)
+        val piece = when {
+            range.start >= caret -> Utf16Range(range.start, cut(range.start + step, forward = true, within = range, text = editable))
+            range.end <= caret -> Utf16Range(cut(range.end - step, forward = false, within = range, text = editable), range.end)
+            else -> Utf16Range(
+                cut(caret - step / 2, forward = false, within = range, text = editable),
+                cut(caret + step / 2, forward = true, within = range, text = editable),
+            )
+        }
+        val before = stale
+        restyleFreshening(piece, editable)
+        // A piece always freshens some of the range; if it didn't, the
+        // range restyles whole rather than come up again.
+        if (stale == before) restyle(listOf(range), styledSelection)
+        if (stale == before) markFresh(range)
+        return true
+    }
+
+    /**
+     * Restyles [piece] with the line before it and the line after it if
+     * they're fresh: a code line's corners follow from whether the line
+     * next to it folds, which they read before [piece] was restyled.
+     */
+    private fun restyleFreshening(piece: Utf16Range, text: CharSequence) {
+        val whole = paragraphs(listOf(piece), text, neighbours = false)
+        val first = whole.firstOrNull() ?: return
+        val last = whole.last()
+        val ranges = ArrayList(whole)
+        if (first.start > 0 && !isStale(first.start - 1)) {
+            val line = Paragraphs.at(text, first.start - 1)
+            ranges.add(Utf16Range(cut(line.start, forward = false, within = Utf16Range(0, first.start), text = text), first.start))
+        }
+        if (last.end < text.length && !isStale(last.end)) {
+            val line = Paragraphs.at(text, last.end)
+            ranges.add(Utf16Range(last.end, cut(line.end, forward = true, within = Utf16Range(last.end, text.length), text = text)))
+        }
+        restyle(ranges, styledSelection)
+    }
+
+    /**
+     * The text on screen: the lines the view shows within its own edges
+     * and those of the views it's in, as a scroll view that holds it whole
+     * shows only part of it. Null if none of it is on screen.
+     */
+    internal val shownRange: Utf16Range?
+        get() {
+            val layout = layout ?: return null
+            val editable = text ?: return null
+            // The rect counts from the view's own scroll, as its text does.
+            if (!getLocalVisibleRect(shown)) return null
+            val top = max(shown.top - totalPaddingTop, 0)
+            val bottom = max(shown.bottom - totalPaddingTop, top)
+            val from = layout.getLineStart(layout.getLineForVertical(top))
+            val to = layout.getLineEnd(layout.getLineForVertical(bottom))
+            return Utf16Range(from, to).clamped(editable.length)
+        }
+    private val shown = Rect()
+
+    /**
+     * Restyles the stale text the view shows, before it draws, and again
+     * for what comes on screen if restyled lines take less room.
+     */
+    internal fun restyleShownStale() {
+        val editable = text ?: return
+        repeat(8) {
+            if (stale.isEmpty() || !ready || applying || installing) return
+            val shown = shownRange ?: return
+            val pieces = stale.mapNotNull { range ->
+                val inside = range.clip(shown)
+                if (inside.isEmpty) return@mapNotNull null
+                Utf16Range(
+                    cut(inside.start, forward = false, within = range, text = editable),
+                    cut(inside.end, forward = true, within = range, text = editable),
+                )
+            }
+            if (pieces.isEmpty()) return
+            for (piece in pieces) restyleFreshening(piece, editable)
+        }
     }
 
     /** A range grown until none of the view's spans crosses its ends. */
@@ -1419,6 +1679,9 @@ open class QuietmarkEditText @JvmOverloads constructor(
         // Native view does, and the text scrolls to the caret as it lays
         // out.
         if (!isLayoutRequested) keepScroll = false
+        // Stale text is restyled before it shows, and a fling moves the
+        // text while it draws, so this is the last place to catch it.
+        if (ready && stale.isNotEmpty()) restyleShownStale()
         if (ready && hostRectsDirty) placeHostedViews()
         val layout = layout
         val editable = text
@@ -1538,9 +1801,16 @@ open class QuietmarkEditText @JvmOverloads constructor(
         }
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (ready) scheduleRestyle()
+    }
+
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         main.removeCallbacks(settle)
+        main.removeCallbacks(restyleLater)
+        restyleScheduled = false
     }
 
     companion object {
@@ -1553,6 +1823,25 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
         /** How much text one styling pass takes while the whole text is set. */
         private const val CHUNK = 32_768
+
+        /**
+         * An edit that restyles more than this, in UTF-16 units, restyles
+         * the text near the caret and the text on screen at once, and the
+         * rest a piece at a time.
+         */
+        internal var restyleLaterThreshold = 8_192
+
+        /** About how much text restyles at once around the caret, and in each piece after. */
+        internal var restyleStep = 1_024
+
+        /** How long the rest waits after an edit, so the edit's frame draws first. */
+        private const val RESTYLE_DELAY = 16L
+
+        /** How long the rest waits while the view is busy with an edit. */
+        private const val BUSY_DELAY = 100L
+
+        /** How long each turn at the rest takes, in nanoseconds. */
+        private const val RESTYLE_BUDGET = 6_000_000L
 
         private val EDITING_ITEMS = setOf(
             android.R.id.cut, android.R.id.paste, android.R.id.pasteAsPlainText, android.R.id.replaceText,

@@ -487,6 +487,7 @@ open class QuietmarkTextView: UITextView {
             return left
         }
         .compactMap { $0.location < length ? $0.clamped(to: length) : nil }
+        .filter { $0.length > 0 }
     }
 
     private func isStale(_ location: Int) -> Bool {
@@ -494,17 +495,32 @@ open class QuietmarkTextView: UITextView {
     }
 
     /// Moves what's stale along with an edit that replaced `old` with
-    /// `added` units. What the edit touched restyles with the edit.
+    /// `added` units. What the edit touched restyles with the edit. A
+    /// stale range the edit takes in grows with what it added; one it
+    /// deleted whole goes, and ranges that come to meet merge.
     private func moveStale(replacing old: NSRange, with added: Int) {
         guard !stale.isEmpty else { return }
         let delta = added - old.length
-        stale = stale.map { range in
-            if range.end <= old.location { return range }
-            if range.location >= old.end { return NSRange(location: range.location + delta, length: range.length) }
-            let start = min(range.location, old.location)
-            let end = max(range.end, old.end) + delta
-            return NSRange(location: start, length: max(end - start, 0))
+        var moved: [NSRange] = []
+        for range in stale {
+            let next: NSRange
+            if range.end <= old.location {
+                next = range
+            } else if range.location >= old.end {
+                next = NSRange(location: range.location + delta, length: range.length)
+            } else {
+                let start = min(range.location, old.location)
+                let end = max(range.end, old.end) + delta
+                next = NSRange(location: start, length: max(end - start, 0))
+            }
+            guard next.length > 0 else { continue }
+            if let last = moved.last, next.location <= last.end {
+                moved[moved.count - 1] = last.covering(next)
+            } else {
+                moved.append(next)
+            }
         }
+        stale = moved
     }
 
     private func scheduleRestyle(after delay: TimeInterval = 0) {
@@ -580,7 +596,14 @@ open class QuietmarkTextView: UITextView {
             let end = cut(at: caret + step / 2, forward: true, within: range, in: text)
             piece = NSRange(location: start, length: end - start)
         }
-        return restyleFreshening(piece, in: text)
+        let before = stale
+        let restyled = restyleFreshening(piece, in: text)
+        guard stale == before else { return restyled }
+        // A piece always freshens some of the range; if it didn't, the
+        // range restyles whole rather than come up again.
+        style([range], selection: styledSelection, in: textStorage)
+        markFresh(range)
+        return restyled.covering(range)
     }
 
     /// Restyles `piece`, then the line before it and the line after it if
