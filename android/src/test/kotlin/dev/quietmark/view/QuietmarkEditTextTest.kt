@@ -351,6 +351,144 @@ class QuietmarkEditTextTest {
         }
     }
 
+    /**
+     * Pieces restyled above the screen leave the text on it where it was,
+     * though the lines they restyle change height: a fence opened near the
+     * top leaves the text below it styled for what it was.
+     */
+    @Test
+    fun piecesAboveTheScreenHoldTheTextStill() {
+        paced(Pace.IN_PIECES) {
+            val note = MIXED.repeat(3)
+            val view = scrollingEditor(note)
+            view.setSelection(note.indexOf("Intro paragraph") + "Intro paragraph".length)
+            connection(view).commitText("\n\n~~~", 1)
+            settle(view)
+            // The caret halfway down, in the middle of the screen, with
+            // stale text above the screen and below it.
+            val text = view.markdown
+            val caret = text.indexOf('\n', text.length / 2) + 1
+            view.setSelection(caret)
+            fun top(at: Int) = view.layout.let { it.getLineTop(it.getLineForOffset(at)) }
+            view.scrollTo(0, top(caret) + view.totalPaddingTop - HEIGHT / 2)
+            val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            var moving = 0
+            while (view.stale.isNotEmpty()) {
+                val first = view.shownRange!!.start
+                val above = top(first)
+                val shown = above - view.scrollY
+                view.restyleStale(pieces = 1)
+                if (top(first) != above) moving += 1
+                assertEquals("the first line on screen moved", shown, top(first) - view.scrollY)
+                view.draw(Canvas(bitmap))
+            }
+            assertTrue("no piece changed the height above the screen", moving > 0)
+            val shown = view.shownRange!!
+            assertTrue("the caret went off screen", caret in shown.start..shown.end)
+            check(view, "held still")
+        }
+    }
+
+    /**
+     * Drawing restyles the stale text it shows, which can take in lines
+     * above the screen, such as a table's first rows. They don't move the
+     * text in sight either, in the frame that restyles them or after.
+     */
+    @Test
+    fun drawingStaleTextHoldsTheTextStill() {
+        paced(Pace.IN_PIECES) {
+            val note = MIXED.repeat(3)
+            val view = scrollingEditor(note)
+            view.setSelection(note.indexOf("Intro paragraph") + "Intro paragraph".length)
+            connection(view).commitText("\n\n~~~", 1)
+            settle(view)
+            view.restyleStale()
+            // Closing the fence leaves all below it styled as code.
+            connection(view).deleteSurroundingText(1, 0)
+            settle(view)
+            assertTrue(view.stale.isNotEmpty())
+            fun top(at: Int) = view.layout.let { it.getLineTop(it.getLineForOffset(at)) }
+            fun frame(): Bitmap {
+                val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
+                view.draw(canvas)
+                return bitmap
+            }
+            // From the end up, a third of a screen at a time.
+            var held = 0
+            var scroll = Int.MAX_VALUE
+            while (view.stale.isNotEmpty() && scroll > 0) {
+                val most = view.layout.height + view.totalPaddingTop + view.totalPaddingBottom - HEIGHT
+                scroll = (minOf(scroll, most) - HEIGHT / 3).coerceAtLeast(0)
+                view.scrollTo(0, scroll)
+                val first = view.shownRange!!.start
+                val shown = top(first) - view.scrollY
+                val drawn = frame()
+                if (view.scrollY != scroll) held += 1
+                assertEquals("the first line on screen moved", shown, top(first) - view.scrollY)
+                assertTrue("the frame that restyled differs from the next", drawn.sameAs(frame()))
+                scroll = view.scrollY
+            }
+            assertTrue("no frame restyled lines above the screen to another height", held > 0)
+            view.restyleStale()
+            check(view, "drawn held still")
+        }
+    }
+
+    /**
+     * A fling sets the scroll each frame from where it started, and
+     * carries on from where holding the text still put it, rather than
+     * undo it.
+     */
+    @Test
+    fun aFlingCarriesOnFromWhereTheTextWasHeld() {
+        paced(Pace.IN_PIECES) {
+            val note = MIXED.repeat(3)
+            val view = scrollingEditor(note)
+            view.setSelection(note.indexOf("Intro paragraph") + "Intro paragraph".length)
+            connection(view).commitText("\n\n~~~", 1)
+            settle(view)
+            val text = view.markdown
+            val caret = text.indexOf('\n', text.length / 2) + 1
+            view.setSelection(caret)
+            fun top(at: Int) = view.layout.let { it.getLineTop(it.getLineForOffset(at)) }
+            view.scrollTo(0, top(caret) + view.totalPaddingTop - HEIGHT / 2)
+            view.draw(Canvas(Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)))
+            // A quick drag up the screen flings the text on down.
+            val time = SystemClock.uptimeMillis()
+            listOf(
+                MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, 100f, 1_000f, 0),
+                MotionEvent.obtain(time, time + 10, MotionEvent.ACTION_MOVE, 100f, 900f, 0),
+                MotionEvent.obtain(time, time + 20, MotionEvent.ACTION_MOVE, 100f, 750f, 0),
+                MotionEvent.obtain(time, time + 30, MotionEvent.ACTION_MOVE, 100f, 600f, 0),
+                MotionEvent.obtain(time, time + 31, MotionEvent.ACTION_UP, 100f, 600f, 0),
+            ).forEach {
+                view.dispatchTouchEvent(it)
+                it.recycle()
+            }
+            val lifted = view.scrollY
+            var moved = false
+            while (!moved && view.stale.isNotEmpty()) {
+                view.computeScroll()
+                val first = view.shownRange!!.start
+                val above = top(first)
+                val shown = above - view.scrollY
+                view.restyleStale(pieces = 1)
+                moved = top(first) != above
+                // The fling's next frame, at the same time.
+                view.computeScroll()
+                assertEquals("the fling undid holding the text still", shown, top(first) - view.scrollY)
+            }
+            assertTrue("no piece changed the height above the screen", moved)
+            val held = view.scrollY
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
+            view.computeScroll()
+            assertTrue("the fling stopped", view.scrollY > held && held != lifted)
+        }
+    }
+
     /** Runs [block] with restyling at [pace]'s sizes. */
     private fun paced(pace: Pace, block: () -> Unit) {
         val threshold = QuietmarkEditText.restyleLaterThreshold

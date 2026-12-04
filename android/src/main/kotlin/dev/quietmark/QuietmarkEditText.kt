@@ -245,6 +245,13 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private val minFling = ViewConfiguration.get(context).scaledMinimumFlingVelocity
     private val maxFling = ViewConfiguration.get(context).scaledMaximumFlingVelocity
 
+    // A fling, or the text view's own animated scroll, sets the scroll
+    // each frame from where it started, which would undo holding the text
+    // on screen still. What holding moved the scroll by while one ran, and
+    // where that one started, to tell it from the next.
+    private var heldShift = 0
+    private var heldFrom = 0
+
     init {
         styleContext = makeContext()
         gravity = Gravity.TOP or Gravity.START
@@ -602,12 +609,59 @@ open class QuietmarkEditText @JvmOverloads constructor(
             )
         }
         val before = stale
-        restyleFreshening(piece, editable)
-        // A piece always freshens some of the range; if it didn't, the
-        // range restyles whole rather than come up again.
-        if (stale == before) restyle(listOf(range), styledSelection)
+        holdingShown {
+            restyleFreshening(piece, editable)
+            // A piece always freshens some of the range; if it didn't, the
+            // range restyles whole rather than come up again.
+            if (stale == before) restyle(listOf(range), styledSelection)
+        }
         if (stale == before) markFresh(range)
         return true
+    }
+
+    /**
+     * Runs [restyle] with the first line on screen kept where it is. Lines
+     * above it that restyle to another height would otherwise move the
+     * text in sight, as an edit doesn't, and could take the caret off
+     * screen, which the view would then scroll back to. Only a view that
+     * scrolls its own text holds it: one a scroll view holds whole is
+     * scrolled by that.
+     */
+    private inline fun holdingShown(restyle: () -> Unit) {
+        val layout = layout
+        val top = scrollY - totalPaddingTop
+        if (layout == null || top <= 0) return restyle()
+        val line = layout.getLineForVertical(top)
+        val first = layout.getLineStart(line)
+        val was = layout.getLineTop(line)
+        restyle()
+        val now = this.layout ?: return
+        val moved = now.getLineTop(now.getLineForOffset(first)) - was
+        if (moved != 0) scrollHeld(moved)
+    }
+
+    /** Scrolls by [by] to hold the text on screen still, and moves a running fling along. */
+    private fun scrollHeld(by: Int) {
+        val to = (scrollY + by).coerceIn(0, mostScroll())
+        if (to == scrollY) return
+        if (!flinger.isFinished) {
+            if (heldShift != 0 && heldFrom != flinger.startY) heldShift = 0
+            heldFrom = flinger.startY
+            heldShift += to - scrollY
+        }
+        scrollTo(scrollX, to)
+    }
+
+    private fun mostScroll(): Int {
+        val layout = layout ?: return 0
+        return max(layout.height + totalPaddingTop + totalPaddingBottom - height, 0)
+    }
+
+    override fun computeScroll() {
+        val running = !flinger.isFinished
+        if (heldShift != 0 && (!running || heldFrom != flinger.startY)) heldShift = 0
+        super.computeScroll()
+        if (running && heldShift != 0) scrollTo(scrollX, (scrollY + heldShift).coerceIn(0, mostScroll()))
     }
 
     /**
@@ -668,7 +722,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 )
             }
             if (pieces.isEmpty()) return
-            for (piece in pieces) restyleFreshening(piece, editable)
+            holdingShown { for (piece in pieces) restyleFreshening(piece, editable) }
         }
     }
 
@@ -1284,7 +1338,15 @@ open class QuietmarkEditText @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         // Stale text is restyled before it shows, and a fling moves the
         // text while it draws, so this is the last place to catch it.
+        // Holding the text on screen still can scroll the view after the
+        // canvas was moved for the old scroll, so this frame moves it on.
+        val scrolled = scrollY
         if (ready && stale.isNotEmpty()) restyleShownStale()
+        val held = scrollY - scrolled
+        if (held != 0) {
+            canvas.save()
+            canvas.translate(0f, -held.toFloat())
+        }
         val layout = layout
         val editable = text
         if (ready && layout != null && editable != null && editable.isNotEmpty()) {
@@ -1294,6 +1356,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
             canvas.restore()
         }
         super.onDraw(canvas)
+        if (held != 0) canvas.restore()
     }
 
     /** Block backgrounds, cards, table grids and code pills, under the text. */
