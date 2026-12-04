@@ -219,8 +219,10 @@ impl DirectiveRule {
 pub struct Directive {
     pub name: String,
     pub form: Form,
-    /// Its whole source: from its first colon through its last bracket or
-    /// brace, or for a container through its closing line.
+    /// Its whole source, from its first colon to the end of its name, label
+    /// or attributes, whichever comes last. A leaf's takes in the white
+    /// space after it on its line, and a container's runs through its
+    /// closing line.
     pub range: Range,
     /// What its `[label]` holds, as written.
     pub label: Option<Labelled>,
