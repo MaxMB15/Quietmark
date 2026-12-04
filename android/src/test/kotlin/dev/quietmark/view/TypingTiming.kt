@@ -23,14 +23,18 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.lang.management.ManagementFactory
 
 /**
  * Times typing into a note of about 100 KB, on the JVM: the model's part
  * of a keystroke, and a whole keystroke through the view under
  * Robolectric. Also a fence opened and closed near the top of the core
- * bench's note, which changes how everything below it reads. Neither is a
- * device's frame time; they compare one build with another on the same
- * machine.
+ * bench's note, which changes how everything below it reads; the view
+ * restyles near the caret and what it shows in the keystroke, and the
+ * rest a piece at a time after, which is timed apart. Fence times are
+ * also given as the time the thread ran, which is the steadier on a
+ * machine busy with other work. Neither is a device's frame time; they
+ * compare one build with another on the same machine.
  *
  * It runs only when asked, and appends what it measured to
  * build/quietmark-timing.txt:
@@ -144,30 +148,47 @@ class TypingTiming {
         EditorModel(fenceNote, noteOptions()).use { model ->
             for (index in model.blocks.indices) model.look(index)
             model.replace(Utf16Range.caret(fenceLine), "\n\n~~")
-            val opened = LongArray(FENCE_KEYS)
-            val closed = LongArray(FENCE_KEYS)
+            val opened = Times(FENCE_KEYS)
+            val closed = Times(FENCE_KEYS)
             val mark = fenceLine + 4
             for (round in -FENCE_WARMUP until FENCE_KEYS) {
-                var start = System.nanoTime()
+                var clock = Clock()
                 var dirty = model.replace(Utf16Range.caret(mark), "~")
-                for (range in dirty) for (index in model.blocksTouching(range)) model.look(index)
-                if (round >= 0) opened[round] = System.nanoTime() - start
-                start = System.nanoTime()
+                looks(model, dirty, near = mark)
+                opened[round] = clock
+                clock = Clock()
                 dirty = model.replace(Utf16Range(mark, mark + 1), "")
-                for (range in dirty) for (index in model.blocksTouching(range)) model.look(index)
-                if (round >= 0) closed[round] = System.nanoTime() - start
+                looks(model, dirty, near = mark)
+                closed[round] = clock
             }
             report(
-                "model", "${model.blocks.size} blocks", "fence opened" to opened, "fence closed" to closed,
+                "model", "${model.blocks.size} blocks", *opened.named("fence opened"), *closed.named("fence closed"),
                 text = fenceNote,
             )
         }
     }
 
     /**
-     * Opening a fence near the top and closing it again through the view:
-     * the keyboard commits a `~` or deletes it, and everything below
-     * restyles, until the main thread is idle again.
+     * Reads the looks the view reads at once for a change: all it touches,
+     * or for a long change only those near the caret.
+     */
+    private fun looks(model: EditorModel, dirty: List<Utf16Range>, near: Int) {
+        val long = dirty.sumOf { it.length } > QuietmarkEditText.restyleLaterThreshold
+        val start = maxOf(near - QuietmarkEditText.restyleStep / 2, 0)
+        val window = Utf16Range(start, start + QuietmarkEditText.restyleStep)
+        for (range in dirty) {
+            val read = if (long) Utf16Range(maxOf(range.start, window.start), minOf(range.end, window.end)) else range
+            if (long && read.start >= read.end) continue
+            for (index in model.blocksTouching(read)) model.look(index)
+        }
+    }
+
+    /**
+     * Opening a fence near the top and closing it again through the view,
+     * the size of a phone's screen: the keyboard commits a `~` or deletes
+     * it, the view restyles near the caret, the main thread goes idle, and
+     * the view restyles what it shows, as it does before it draws. What's
+     * left restyles later, a piece at a time, timed apart and all at once.
      */
     @Test
     fun aFenceThroughTheView() {
@@ -178,31 +199,40 @@ class TypingTiming {
         QuietmarkEditText.backgroundReadThreshold = Int.MAX_VALUE
         val view = QuietmarkEditText(activity)
         try {
-            container.addView(view, ViewGroup.LayoutParams(WIDTH, ViewGroup.LayoutParams.WRAP_CONTENT))
-            settle(view)
+            container.addView(view, ViewGroup.LayoutParams(WIDTH, HEIGHT))
+            settle(view, HEIGHT)
             view.markdown = fenceNote
             view.requestFocus()
             view.setSelection(fenceLine)
-            settle(view)
+            settle(view, HEIGHT)
             val connection = view.onCreateInputConnection(EditorInfo())!!
             connection.commitText("\n\n~~", 1)
             idle()
-            val opened = LongArray(VIEW_KEYS)
-            val closed = LongArray(VIEW_KEYS)
+            view.restyleStale()
+            val opened = Times(VIEW_KEYS)
+            val closed = Times(VIEW_KEYS)
+            val openedLater = Times(VIEW_KEYS)
+            val closedLater = Times(VIEW_KEYS)
+            fun keystroke(times: Times, later: Times, round: Int, key: () -> Unit) {
+                var clock = Clock()
+                key()
+                idle()
+                view.restyleShownStale()
+                times[round] = clock
+                clock = Clock()
+                view.restyleStale()
+                later[round] = clock
+            }
             for (round in -VIEW_WARMUP until VIEW_KEYS) {
-                var start = System.nanoTime()
-                connection.commitText("~", 1)
-                idle()
-                if (round >= 0) opened[round] = System.nanoTime() - start
-                start = System.nanoTime()
-                connection.deleteSurroundingText(1, 0)
-                idle()
-                if (round >= 0) closed[round] = System.nanoTime() - start
+                keystroke(opened, openedLater, round) { connection.commitText("~", 1) }
+                keystroke(closed, closedLater, round) { connection.deleteSurroundingText(1, 0) }
             }
             val spans = view.text!!.let { it.getSpans(0, it.length, Any::class.java).size }
             report(
-                "view", "${view.model.blocks.size} blocks, $spans spans", "fence opened" to opened,
-                "fence closed" to closed, text = fenceNote,
+                "view", "${view.model.blocks.size} blocks, $spans spans",
+                *opened.named("fence opened"), *closed.named("fence closed"),
+                *openedLater.named("opened, later"), *closedLater.named("closed, later"),
+                text = fenceNote,
             )
         } finally {
             QuietmarkEditText.backgroundReadThreshold = threshold
@@ -210,14 +240,41 @@ class TypingTiming {
         }
     }
 
-    private fun settle(view: View) {
+    private fun settle(view: View, height: Int? = null) {
         idle()
         view.measure(
             View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            if (height != null) {
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+            } else {
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            },
         )
         view.layout(0, 0, WIDTH, view.measuredHeight)
         idle()
+    }
+
+    /** When something started, as the time that passed and the time this thread ran. */
+    private class Clock {
+        val wall = System.nanoTime()
+        val cpu = threads.currentThreadCpuTime
+    }
+
+    /** How long each round took, as the time that passed and the time the thread ran. */
+    private class Times(rounds: Int) {
+        val wall = LongArray(rounds)
+        val cpu = LongArray(rounds)
+
+        /** Stops [clock] for [round], kept unless it's a warmup round. */
+        operator fun set(round: Int, clock: Clock) {
+            val wallNow = System.nanoTime()
+            val cpuNow = threads.currentThreadCpuTime
+            if (round < 0) return
+            wall[round] = wallNow - clock.wall
+            cpu[round] = cpuNow - clock.cpu
+        }
+
+        fun named(name: String): Array<Pair<String, LongArray>> = arrayOf(name to wall, "$name cpu" to cpu)
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -249,6 +306,8 @@ class TypingTiming {
 
     companion object {
         private const val WIDTH = 720
+        private const val HEIGHT = 1_600
+        private val threads = ManagementFactory.getThreadMXBean()
         private const val FENCE_WARMUP = 3
         private const val FENCE_KEYS = 30
 
