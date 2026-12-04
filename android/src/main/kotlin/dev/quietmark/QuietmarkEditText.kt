@@ -487,7 +487,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         for (index in model.blocksTouching(Utf16Range.caret(at))) {
             val base = model.base(index)
             if (base >= at || at >= model.blocks[index].range.to.toInt()) continue
-            val look = model.look(index)
+            val look = model.look(index, Utf16Range.caret(at))
             fun across(range: Utf16Range) = range.start < at && at < range.end
             if (look.markers.any { it.glyph !is Glyph.Block && across(it.range.absolute(base)) } ||
                 look.tables.any { across(it.range.absolute(base)) }

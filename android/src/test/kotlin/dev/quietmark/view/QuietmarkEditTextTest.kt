@@ -32,6 +32,7 @@ import dev.quietmark.QuietmarkPalette
 import dev.quietmark.QuietmarkSpan
 import dev.quietmark.ShiftSpan
 import dev.quietmark.clip
+import dev.quietmark.core.EditorModel
 import dev.quietmark.core.Utf16Range
 import dev.quietmark.core.applyTo
 import dev.quietmark.ffi.BlockKind
@@ -265,6 +266,25 @@ class QuietmarkEditTextTest {
         )
     }
 
+    /**
+     * Typing into an empty note, a letter and back, then a heading and the
+     * empty lines after it, with the caret at the end of the text.
+     */
+    @Test
+    fun typingIntoAnEmptyNote() {
+        checkPaces(
+            "",
+            type("x", after = ""),
+            delete(after = "x"),
+            type("#", after = ""),
+            type(" A heading", after = "#"),
+            type("\n", after = "# A heading"),
+            type("\n", after = "# A heading\n"),
+            type("x", after = "# A heading\n\n"),
+            delete(after = "# A heading\n\nx"),
+        )
+    }
+
     /** A fence in a long note, at the default sizes. */
     @Test
     fun aFenceInALongNote() {
@@ -335,15 +355,18 @@ class QuietmarkEditTextTest {
     private fun paced(pace: Pace, block: () -> Unit) {
         val threshold = QuietmarkEditText.restyleLaterThreshold
         val step = QuietmarkEditText.restyleStep
+        val part = EditorModel.partLookThreshold
         if (pace != Pace.AT_ONCE) {
             QuietmarkEditText.restyleLaterThreshold = 64
             QuietmarkEditText.restyleStep = 96
+            EditorModel.partLookThreshold = 64
         }
         try {
             block()
         } finally {
             QuietmarkEditText.restyleLaterThreshold = threshold
             QuietmarkEditText.restyleStep = step
+            EditorModel.partLookThreshold = part
         }
     }
 
@@ -411,12 +434,15 @@ class QuietmarkEditTextTest {
         val start = view.selectionStart
         val end = view.selectionEnd
         val expected = snapshot(view)
-        val fresh = editor(text, focus = focused) {
-            it.options = view.options
-            it.theme = view.theme
+        val fresh = wholeLooks {
+            editor(text, focus = focused) {
+                it.options = view.options
+                it.theme = view.theme
+            }.also {
+                if (focused) it.setSelection(start, end)
+                settle(it)
+            }
         }
-        if (focused) fresh.setSelection(start, end)
-        settle(fresh)
         assertEquals(step, focused, fresh.isFocused)
         assertEquals("after: $step", snapshot(fresh), expected)
         container.removeView(fresh)
@@ -425,6 +451,17 @@ class QuietmarkEditTextTest {
             view.setSelection(start, end)
         }
         settle(view)
+    }
+
+    /** What [block] makes, styled from whole looks, as a view just opened is. */
+    private fun <T> wholeLooks(block: () -> T): T {
+        val part = EditorModel.partLookThreshold
+        EditorModel.partLookThreshold = Int.MAX_VALUE
+        try {
+            return block()
+        } finally {
+            EditorModel.partLookThreshold = part
+        }
     }
 
     private fun snapshot(view: QuietmarkEditText): String {

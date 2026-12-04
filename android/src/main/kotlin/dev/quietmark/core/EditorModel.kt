@@ -34,6 +34,11 @@ class EditorModel(val document: Document) : AutoCloseable {
     var length: Int = document.utf16Len().toInt()
         private set
 
+    /** The part of a long block's look read last. */
+    private var part: Part? = null
+
+    private class Part(val index: Int, val range: Utf16Range, val look: Look)
+
     constructor(text: String, options: Options) : this(Document(text, options))
 
     val options: Options get() = document.options()
@@ -46,6 +51,27 @@ class EditorModel(val document: Document) : AutoCloseable {
         looks[index]?.let { return it }
         val look = document.blockLook(index.toUInt()) ?: EMPTY_LOOK
         looks[index] = look
+        return look
+    }
+
+    /**
+     * Block [index]'s look, or of a long block at least what meets [range],
+     * ends included, with each part whole: all that styling or reading
+     * [range] needs. A fence that took in the rest of a long text is one
+     * long block, and a keystroke near it reads only the part of its look
+     * around the lines it styles.
+     */
+    fun look(index: Int, range: Utf16Range): Look {
+        looks[index]?.let { return it }
+        val block = blocks[index].range.utf16
+        if (block.length <= partLookThreshold) return look(index)
+        val from = (range.start - block.start).coerceIn(0, block.length)
+        val to = (range.end - block.start).coerceIn(from, block.length)
+        part?.let { if (it.index == index && it.range.start <= from && to <= it.range.end) return it.look }
+        val margin = partLookThreshold / 4
+        val wide = Utf16Range(maxOf(from - margin, 0), minOf(to + margin, block.length))
+        val look = document.blockLookIn(index.toUInt(), wide.toTextRange()) ?: EMPTY_LOOK
+        part = Part(index, wide, look)
         return look
     }
 
@@ -90,6 +116,7 @@ class EditorModel(val document: Document) : AutoCloseable {
     private fun absorb(changed: Changed, edited: Utf16Range?): List<Utf16Range> {
         val before = length
         length = document.utf16Len().toInt()
+        part = null
         val at = changed.at.toInt()
         val removed = changed.removed.toInt()
         val added = changed.added.toInt()
@@ -156,16 +183,22 @@ class EditorModel(val document: Document) : AutoCloseable {
         // A marker shows only while a selection touches what reveals it,
         // which lies in its block, so only the blocks either selection
         // touches can flip, going in or out of editing too.
+        val selections = listOfNotNull(old, new)
         val indexes = sortedSetOf<Int>()
-        for (selection in listOfNotNull(old, new)) indexes.addAll(blocksTouching(selection))
+        for (selection in selections) indexes.addAll(blocksTouching(selection))
         val flips = ArrayList<Flip>()
         for (index in indexes) {
-            val look = look(index)
             val base = base(index)
-            for (marker in look.markers) {
-                if (marker.reveal == null) continue
-                if (marker.shows(base, old) == marker.shows(base, new)) continue
-                flips.add(Flip.of(marker, look, base))
+            // So the markers that can flip are those whose reveal meets a
+            // selection, and a long block reads its look around each.
+            val seen = HashSet<Marker>()
+            for (selection in selections) {
+                for (marker in look(index, selection).markers) {
+                    if (marker.reveal == null) continue
+                    if (marker.shows(base, old) == marker.shows(base, new)) continue
+                    if (!seen.add(marker)) continue
+                    flips.add(Flip.of(marker, look(index, marker.range.absolute(base)), base))
+                }
             }
         }
         return flips
@@ -178,7 +211,7 @@ class EditorModel(val document: Document) : AutoCloseable {
     fun drawnBlockStartingAt(start: Int): DrawnBlock? {
         for (index in blocksTouching(Utf16Range.caret(start))) {
             val base = base(index)
-            for (marker in look(index).markers) {
+            for (marker in look(index, Utf16Range.caret(start)).markers) {
                 val block = (marker.glyph as? Glyph.Block)?.block ?: continue
                 if (base + block.range.from.toInt() == start) return block.absolute(base, blocks[index].line.toInt())
             }
@@ -196,6 +229,16 @@ class EditorModel(val document: Document) : AutoCloseable {
     }
 
     override fun close() = document.close()
+
+    companion object {
+        /**
+         * A block longer than this reads only the part of its look a caller
+         * needs. A quarter of it more either side comes along, for the calls
+         * that follow nearby.
+         */
+        @JvmStatic
+        var partLookThreshold = 8_192
+    }
 }
 
 /**

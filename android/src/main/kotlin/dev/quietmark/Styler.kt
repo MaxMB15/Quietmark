@@ -92,8 +92,8 @@ internal class Styler(
         styled = true
         if (size == 0) return
         val plans = model.blocksTouching(range).map { index ->
-            val look = model.look(index)
             val base = model.base(index)
+            val look = model.look(index, withTables(model.look(index, range), base))
             Triple(look, base, HidePlan.of(look, base, selection, model.blocks[index].line.toInt()))
         }
         for ((look, base) in plans) lineStyles(look, base)
@@ -309,6 +309,20 @@ internal class Styler(
     }
 
     // MARK: Tables
+
+    /**
+     * [range] grown to the whole of each table in [look] it meets: a table's
+     * columns line up from the borders of all its rows.
+     */
+    private fun withTables(look: Look, base: Int): Utf16Range {
+        var grown = range
+        for (table in look.tables) {
+            val whole = table.range.absolute(base)
+            if (whole.clip(range).isEmpty && whole.start !in range) continue
+            grown = grown.covering(whole)
+        }
+        return grown
+    }
 
     private fun tables(look: Look, base: Int) {
         for (table in look.tables) {
