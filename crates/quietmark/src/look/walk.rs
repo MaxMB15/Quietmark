@@ -128,6 +128,10 @@ impl Builder<'_> {
                 return self.code_block(range, top, Code::Math { value: &math.value });
             }
             Node::InlineMath(math) => return self.formula(range, &math.value),
+            // One the app draws hides whole, children and all. Any other
+            // reads as the text it is.
+            Node::TextDirective(directive) if self.text_directive(directive, range) => return,
+            Node::LeafDirective(directive) if self.leaf_directive(directive, range, top) => return,
             Node::Paragraph(paragraph) if self.options.images && top => {
                 self.picture(paragraph, range);
             }
@@ -472,5 +476,7 @@ fn phrasing(node: &Node) -> bool {
             | Node::Link(_)
             | Node::LinkReference(_)
             | Node::TableCell(_)
+            | Node::TextDirective(_)
+            | Node::LeafDirective(_)
     )
 }
