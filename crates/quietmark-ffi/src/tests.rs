@@ -145,6 +145,66 @@ fn block_look_matches_the_whole_look_for_one_block() {
     assert_eq!(document.block_look(1), None);
 }
 
+/// `look` with only what meets `range`, ends included, each part whole.
+fn clipped(look: &Look, range: TextRange) -> Look {
+    let meets = |part: &TextRange| part.from <= range.to && part.to >= range.from;
+    fn kept<T: Clone>(items: &[T], keep: impl Fn(&T) -> bool) -> Vec<T> {
+        items.iter().filter(|item| keep(item)).cloned().collect()
+    }
+    Look {
+        spans: kept(&look.spans, |span| meets(&span.range)),
+        lines: kept(&look.lines, |line| meets(&line.range)),
+        markers: kept(&look.markers, |marker| {
+            meets(&marker.range)
+                || marker.reveal.as_ref().is_some_and(meets)
+                || matches!(&marker.glyph, Some(Glyph::Block { block }) if meets(&block.range))
+        }),
+        fences: kept(&look.fences, meets),
+        code: kept(&look.code, |code| meets(&code.range)),
+        tables: kept(&look.tables, |table| meets(&table.range)),
+        links: kept(&look.links, |link| meets(&link.range)),
+        link_definitions: look.link_definitions.clone(),
+        note_definitions: look.note_definitions.clone(),
+    }
+}
+
+#[test]
+fn a_block_look_in_a_range_is_the_whole_look_clipped() {
+    // Wide characters throughout, so units and bytes part, and a fence
+    // left open at the end, which takes in the lines after it as a long
+    // block does.
+    let text = "# Notes 😀\n\n\
+        Some **bold é text** and a [link](https://example.com) here, *em 😀*.\n\n\
+        | a | b 😀 |\n|---|:-:|\n| 1 | **2** |\n\n\
+        $$\nx^2 + é\n$$\n\n\
+        - [ ] a task\n- an item with `code` and a note[^1]\n\n\
+        [^1]: The note.\n[ref]: https://example.com\n\n\
+        > [!NOTE]\n> a callout 😀\n\n\
+        ~~~rust\nfn main() {}\n# not a heading 😀\n| not | a table |\n\n**not bold**\n";
+    let document = Document::new(text.into(), note_options());
+    let blocks = document.blocks();
+    assert!(blocks.len() >= 8, "{blocks:?}");
+    let mut cut = 0;
+    for (index, block) in blocks.iter().enumerate() {
+        let index = unit(index);
+        let whole = document.block_look(index).expect("a block");
+        let length = block.range.to - block.range.from;
+        for from in 0..=length + 2 {
+            for to in [from, from + 1, from + 3, from + 11, length, length + 2] {
+                let range = range(from, to.max(from));
+                let part = document.block_look_in(index, range).expect("a block");
+                assert_eq!(part, clipped(&whole, range), "block {index}, {range:?}");
+                cut += usize::from(part != whole);
+            }
+        }
+        assert_eq!(document.block_look_in(index, range(0, length)), Some(whole));
+    }
+    // Most ranges leave something out, so the check isn't of whole looks.
+    assert!(cut > 1000, "{cut}");
+    let past = unit(blocks.len());
+    assert_eq!(document.block_look_in(past, range(0, 1)), None);
+}
+
 #[test]
 fn blocks_count_in_units_and_lines() {
     let document = Document::new("# 😀\n\n- [ ] task".into(), note_options());
