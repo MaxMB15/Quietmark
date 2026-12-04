@@ -170,7 +170,8 @@ class TypingTiming {
 
     /**
      * Reads the looks the view reads at once for a change: all it touches,
-     * or for a long change only those near the caret.
+     * or for a long change only those near the caret, and of a long block
+     * only the part around what it styles.
      */
     private fun looks(model: EditorModel, dirty: List<Utf16Range>, near: Int) {
         val long = dirty.sumOf { it.length } > QuietmarkEditText.restyleLaterThreshold
@@ -179,7 +180,7 @@ class TypingTiming {
         for (range in dirty) {
             val read = if (long) Utf16Range(maxOf(range.start, window.start), minOf(range.end, window.end)) else range
             if (long && read.start >= read.end) continue
-            for (index in model.blocksTouching(read)) model.look(index)
+            for (index in model.blocksTouching(read)) model.look(index, read)
         }
     }
 

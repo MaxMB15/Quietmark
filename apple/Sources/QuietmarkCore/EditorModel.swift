@@ -14,6 +14,14 @@ public final class EditorModel {
     public private(set) var blocks: [BlockInfo]
     private var looks: [Look?]
     public private(set) var length: Int
+    /// The part of a long block's look read last: the block, the part's
+    /// range from the block's start, and the look.
+    private var part: (index: Int, range: NSRange, look: Look)?
+
+    /// A block longer than this reads only the part of its look a caller
+    /// needs. A quarter of it more either side comes along, for the calls
+    /// that follow nearby.
+    public static var partLookThreshold = 8_192
 
     public init(document: Document) {
         self.document = document
@@ -35,6 +43,25 @@ public final class EditorModel {
         if let look = looks[index] { return look }
         let look = document.blockLook(index: UInt32(index)) ?? .empty
         looks[index] = look
+        return look
+    }
+
+    /// Block `index`'s look, or of a long block at least what meets
+    /// `range`, ends included, with each part whole: all that styling or
+    /// reading `range` needs. A fence that took in the rest of a long text
+    /// is one long block, and a keystroke near it reads only the part of
+    /// its look around the lines it styles.
+    public func look(ofBlock index: Int, in range: NSRange) -> Look {
+        if let look = looks[index] { return look }
+        let block = blocks[index].range.nsRange
+        guard block.length > Self.partLookThreshold else { return look(ofBlock: index) }
+        let from = min(max(range.location - block.location, 0), block.length)
+        let to = min(max(range.end - block.location, from), block.length)
+        if let part, part.index == index, part.range.location <= from, to <= part.range.end { return part.look }
+        let margin = Self.partLookThreshold / 4
+        let wide = TextRange(from: UInt32(max(from - margin, 0)), to: UInt32(min(to + margin, block.length)))
+        let look = document.blockLookIn(index: UInt32(index), range: wide) ?? .empty
+        part = (index, wide.nsRange, look)
         return look
     }
 
@@ -86,6 +113,7 @@ public final class EditorModel {
     private func absorb(_ changed: Changed, edited: NSRange?) -> [NSRange] {
         let before = length
         length = Int(document.utf16Len())
+        part = nil
         let at = Int(changed.at), removed = Int(changed.removed), added = Int(changed.added)
         if !follow(at: at, removed: removed, added: added, moved: length - before) {
             blocks = document.blocks()
@@ -143,19 +171,26 @@ public final class EditorModel {
         // A marker shows only while a selection touches what reveals it,
         // which lies in its block, so only the blocks either selection
         // touches can flip, going in or out of editing too.
+        let selections = [old, new].compactMap { $0 }
         var indexes = IndexSet()
-        for selection in [old, new].compactMap({ $0 }) {
+        for selection in selections {
             let touching = blocks(touching: selection)
             indexes.insert(integersIn: touching)
         }
         var flips: [Flip] = []
         for index in indexes {
-            let look = look(ofBlock: index)
             let base = base(ofBlock: index)
-            for marker in look.markers where marker.reveal != nil {
-                guard marker.shows(base: base, selection: old) != marker.shows(base: base, selection: new)
-                else { continue }
-                flips.append(Flip(marker: marker, look: look, base: base))
+            // So the markers that can flip are those whose reveal meets a
+            // selection, and a long block reads its look around each.
+            var seen = Set<Marker>()
+            for selection in selections {
+                for marker in look(ofBlock: index, in: selection).markers where marker.reveal != nil {
+                    guard marker.shows(base: base, selection: old) != marker.shows(base: base, selection: new),
+                          seen.insert(marker).inserted
+                    else { continue }
+                    let around = look(ofBlock: index, in: marker.range.absolute(base))
+                    flips.append(Flip(marker: marker, look: around, base: base))
+                }
             }
         }
         return flips
@@ -166,7 +201,7 @@ public final class EditorModel {
     public func drawnBlock(startingAt start: Int) -> DrawnBlock? {
         for index in blocks(touching: NSRange(location: start, length: 0)) {
             let base = base(ofBlock: index)
-            for marker in look(ofBlock: index).markers {
+            for marker in look(ofBlock: index, in: NSRange(location: start, length: 0)).markers {
                 guard case .block(let block)? = marker.glyph, base + block.range.location == start else { continue }
                 return block.absolute(base: base, line: Int(blocks[index].line))
             }

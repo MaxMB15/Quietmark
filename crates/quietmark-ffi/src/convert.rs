@@ -141,6 +141,37 @@ impl<'a> Units<'a> {
         }
     }
 
+    /// What of `look` meets `range`, ends included, each part whole: the
+    /// spans, lines, fences, code, tables and links whose range meets it,
+    /// and the markers whose range, reveal or drawn block meets it. The
+    /// definitions come whole. Only those parts are converted, which is
+    /// what a long block saves.
+    pub fn look_in(&self, look: &quietmark::Look, range: TextRange) -> Look {
+        let meets = |bytes: quietmark::Range| {
+            let units = self.range(bytes);
+            units.from <= range.to && units.to >= range.from
+        };
+        let lines = |first: usize, last: usize| {
+            quietmark::Range::new(self.line_bytes(first).from, self.line_bytes(last).to)
+        };
+        let part = quietmark::Look {
+            spans: kept(&look.spans, |span| meets(span.range)),
+            lines: kept(&look.lines, |line| meets(self.line_bytes(line.line))),
+            markers: kept(&look.markers, |marker| {
+                meets(marker.range)
+                    || marker.reveal.is_some_and(meets)
+                    || matches!(&marker.glyph, Some(quietmark::Glyph::Block(block))
+                        if meets(lines(block.first, block.last)))
+            }),
+            fences: kept(&look.fences, |fence| meets(lines(fence.first, fence.last))),
+            code: kept(&look.code, |code| meets(code.range)),
+            tables: kept(&look.tables, |table| meets(table.range)),
+            links: kept(&look.links, |link| meets(link.range)),
+            defines: look.defines.clone(),
+        };
+        self.look(&part)
+    }
+
     fn line(&self, line: &quietmark::LineLook) -> LineStyle {
         LineStyle {
             line: unit(line.line),
@@ -296,6 +327,11 @@ fn after_name(directive: &quietmark::Directive) -> String {
         .map(|label| format!("[{}]", label.text))
         .unwrap_or_default();
     format!("{label}{}", directive.raw_attributes)
+}
+
+/// The items `keep` keeps, copied.
+fn kept<T: Clone>(items: &[T], keep: impl Fn(&T) -> bool) -> Vec<T> {
+    items.iter().filter(|item| keep(item)).cloned().collect()
 }
 
 pub fn form_to(form: quietmark::Form) -> Form {

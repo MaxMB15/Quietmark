@@ -228,6 +228,21 @@ impl Document {
         Some(Units::new(&state.map, slice, block.range.from).look(&block.look))
     }
 
+    /// What of block `index`'s look meets `range`, ends included, with the
+    /// range counted as the look is, from the block's start. A view that
+    /// styles a few lines of a long block, such as a fence that took in
+    /// the rest of the text, reads only what those lines need rather than
+    /// the whole block's look.
+    pub fn block_look_in(&self, index: u32, range: TextRange) -> Option<Look> {
+        let state = self.lock();
+        let block = state.document.blocks().get(index as usize)?;
+        let slice = state
+            .document
+            .text()
+            .get(block.range.from..block.range.to)?;
+        Some(Units::new(&state.map, slice, block.range.from).look_in(&block.look, range))
+    }
+
     /// The whole text's look, with offsets and lines from the text's start.
     pub fn look(&self) -> Look {
         let state = self.lock();
