@@ -11,7 +11,8 @@ do in lists, tasks and quotes. It draws nothing itself.
 For an editor on a web page, use
 [`quietmark-prosemirror`](https://www.npmjs.com/package/quietmark-prosemirror),
 which draws this package's look in ProseMirror or TipTap. Use this package
-on its own to build a view of your own, or to test one.
+on its own to build a view of your own, or to test one. The demo at
+<https://maxmb15.github.io/Quietmark/> runs on it.
 
 ## Installing
 

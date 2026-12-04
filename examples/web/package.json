@@ -7,8 +7,11 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:pages": "vite build --base /Quietmark/",
     "preview": "vite preview",
+    "preview:pages": "vite preview --base /Quietmark/",
     "shots": "node scripts/shots.mjs",
+    "pages": "node scripts/pages.mjs",
     "bench": "node scripts/bench.mjs",
     "hold": "node scripts/hold.mjs",
     "typecheck": "tsc --noEmit"
