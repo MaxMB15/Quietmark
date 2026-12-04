@@ -5,9 +5,9 @@
 // undo takes it back like any typing, and the core's byte-minimal changes
 // arrive as small steps the history can join.
 
-import type { Edit, Key } from "quietmark";
+import type { Edit, Key, Mark } from "quietmark";
 import { type Command, type EditorState, TextSelection, type Transaction } from "prosemirror-state";
-import { coreOf, selectionOf } from "./core.js";
+import { coreOf, type QuietmarkMeta, quietmarkKey, selectionOf } from "./core.js";
 import { docOf, offsetAt, posAt, sliceOf } from "./schema.js";
 
 /**
@@ -46,9 +46,10 @@ export function insertText(text: string): Command {
 }
 
 /**
- * Presses a key that means something in Markdown. Where the core gives it
- * no meaning, Enter starts a new line, Tab types a tab, Shift-Tab does
- * nothing, and Backspace is left to the editor.
+ * Presses a key that means something in Markdown, or at a mark's edge.
+ * Where the core gives it no meaning, Enter starts a new line, Tab types a
+ * tab, Shift-Tab does nothing, and Backspace, Delete and the arrows are
+ * left to the editor.
  */
 export function pressKey(pressed: Key): Command {
   return (state, dispatch) => {
@@ -67,6 +68,9 @@ export function pressKey(pressed: Key): Command {
       case "ShiftTab":
         return true;
       case "Backspace":
+      case "Delete":
+      case "Left":
+      case "Right":
         return false;
     }
   };
@@ -84,10 +88,53 @@ export function toggleTask(pos?: number): Command {
   };
 }
 
-/** Replaces the whole text. */
-export function setMarkdown(text: string): Command {
+/**
+ * Replaces the whole text, and the marks with `marks`, none by default. It
+ * comes from the app, so `onChange` doesn't report it.
+ */
+export function setMarkdown(text: string, marks: readonly Mark[] = []): Command {
   return (state, dispatch) => {
-    dispatch?.(state.tr.replaceWith(0, state.doc.content.size, docOf(text, state.schema).content));
+    const tr = state.tr.replaceWith(0, state.doc.content.size, docOf(text, state.schema).content);
+    dispatch?.(tr.setMeta(quietmarkKey, { quiet: true, marks } satisfies QuietmarkMeta));
+    return true;
+  };
+}
+
+/**
+ * Replaces every mark. A mark that is empty, off the text, or overlaps an
+ * earlier one is left out. It comes from the app, so no event reports it.
+ */
+export function setMarks(marks: readonly Mark[]): Command {
+  return (state, dispatch) => {
+    if (!quietmarkKey.getState(state)) return false;
+    dispatch?.(state.tr.setMeta(quietmarkKey, { quiet: true, marks } satisfies QuietmarkMeta));
+    return true;
+  };
+}
+
+/** A mark to insert: its text, and what the app calls it. */
+export interface NewMark {
+  id: string;
+  kind: string;
+  text: string;
+}
+
+/**
+ * Types a mark's text over the selection, and marks it. The caret goes
+ * just past it. Like typing, it is one undo step and `onChange` reports it.
+ */
+export function insertMark(mark: NewMark): Command {
+  return (state, dispatch) => {
+    const core = coreOf(state);
+    if (!core || mark.text.length === 0) return false;
+    if (dispatch) {
+      const range = core.widen(selectionOf(state));
+      const tr = state.tr.replace(posAt(state.doc, range.from), posAt(state.doc, range.to), sliceOf(mark.text, state.schema));
+      const end = range.from + mark.text.length;
+      tr.setSelection(TextSelection.create(tr.doc, posAt(tr.doc, end)));
+      const added: Mark = { id: mark.id, kind: mark.kind, range: { from: range.from, to: end } };
+      dispatch(tr.setMeta(quietmarkKey, { mark: added } satisfies QuietmarkMeta).scrollIntoView());
+    }
     return true;
   };
 }

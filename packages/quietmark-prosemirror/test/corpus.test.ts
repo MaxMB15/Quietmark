@@ -8,8 +8,16 @@
 
 import { describe, expect, test } from "vitest";
 import { type Key, messageOptions, noteOptions, type Options } from "quietmark";
-import { quietmarkKey } from "../src/index.js";
-import { carets, corpusCases, readOptions, withCarets, type Case } from "../../quietmark/test/corpus.js";
+import { quietmarkKey, setMarks } from "../src/index.js";
+import {
+  carets,
+  corpusCases,
+  readMarks,
+  readOptions,
+  showMarks,
+  withCarets,
+  type Case,
+} from "../../quietmark/test/corpus.js";
 import { checkEditor, type Editor, makeEditor, press, shown, textAndSelection, toggle, type } from "./editor.js";
 
 const presets = () => ({ note: noteOptions(), message: messageOptions() });
@@ -19,11 +27,17 @@ const KEYS: Record<string, Key> = {
   Tab: "Tab",
   "Shift-Tab": "ShiftTab",
   Backspace: "Backspace",
+  Delete: "Delete",
+  Left: "Left",
+  Right: "Right",
 };
 
 function run(item: Case): void {
   let options: Options = noteOptions();
   let editor: Editor | undefined;
+  // Whether a step since the text has done anything, after which a `marks`
+  // fence says what the marks are rather than setting them.
+  let stepped = false;
   try {
     for (const step of item.steps) {
       const where = `corpus/${item.file}:${step.line}`;
@@ -37,8 +51,17 @@ function run(item: Case): void {
         const marked = carets(step.body);
         editor?.destroy();
         editor = makeEditor(marked.text, marked.selection, options);
+        stepped = false;
       } else if (!editor) {
         throw new Error(`${where}: a ${step.kind} fence before the case's text`);
+      } else if (step.kind === "marks") {
+        const { text } = textAndSelection(editor.view);
+        if (stepped) {
+          const drawn = quietmarkKey.getState(editor.view.state);
+          expect(showMarks(text, drawn?.marks ?? []), where).toBe(step.body);
+        } else {
+          setMarks(readMarks(text, step.body))(editor.view.state, editor.view.dispatch);
+        }
       } else if (step.kind === "view") {
         expect(shown(editor.view), where).toBe(step.body);
       } else if (step.kind === "expect") {
@@ -62,6 +85,7 @@ function run(item: Case): void {
           checkEditor(editor, `${where} after ${line}`);
         }
       }
+      if (step.kind !== "options" && step.kind !== "text") stepped = true;
       if (editor) checkEditor(editor, where);
     }
   } finally {

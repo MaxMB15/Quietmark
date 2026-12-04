@@ -8,13 +8,13 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BlockRule, Options, Range } from "../src/index.js";
+import type { BlockRule, Form, Mark, Options, Range } from "../src/index.js";
 
 // A path, not a URL: under jsdom the page's URL class isn't the one Node's
 // path calls accept.
 export const CORPUS = join(dirname(fileURLToPath(import.meta.url)), "../../../corpus");
 const CARET = "‸";
-const KINDS = ["options", "text", "view", "keys", "expect"];
+const KINDS = ["options", "text", "view", "keys", "expect", "marks"];
 
 export interface Step {
   kind: string;
@@ -129,11 +129,59 @@ export function readOptions(
     else if (word === "message") options = structuredClone(presets.message);
     else if (word === "no-blocks") options.blocks = [];
     else if (word === "fence" && rest) options.blocks.push({ fence: rest } satisfies BlockRule);
-    else if (word === "directive" && rest) options.blocks.push({ directive: rest });
+    else if (word === "directive" && rest) {
+      const [name = "", ...words] = rest.split(/\s+/);
+      const forms = words.map((form) => {
+        if (form === "container" || form === "leaf" || form === "text") return form satisfies Form;
+        throw new Error(`a directive form it doesn't know: ${form}`);
+      });
+      if (forms.length === 0) options.blocks.push({ directive: name });
+      else options.directives.push({ name, forms });
+    }
     else if (word === "max_block" && /^\d+$/.test(rest)) options.maxBlock = Number(rest);
     else if (switches[word] && on !== undefined) {
       (options as unknown as Record<string, boolean>)[switches[word]] = on;
     } else throw new Error(`an option it doesn't know: ${line}`);
   }
   return options;
+}
+
+/** The UTF-16 offset of each character's start in `text`, and its end. */
+function charStarts(text: string): number[] {
+  const starts: number[] = [];
+  for (let at = 0; at < text.length; ) {
+    starts.push(at);
+    const code = text.codePointAt(at) ?? 0;
+    at += code > 0xffff ? 2 : 1;
+  }
+  starts.push(text.length);
+  return starts;
+}
+
+/** The marks a `marks` fence sets, one per line as `id from..to kind`, counting characters. */
+export function readMarks(text: string, body: string): Mark[] {
+  const starts = charStarts(text);
+  const unit = (at: string) => {
+    const offset = /^\d+$/.test(at) ? starts[Number(at)] : undefined;
+    if (offset === undefined) throw new Error(`a mark's end it can't read: ${at}`);
+    return offset;
+  };
+  const marks: Mark[] = [];
+  for (const raw of body.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const [id, range, kind, ...extra] = line.split(/\s+/);
+    const [from, to, ...more] = range?.split("..") ?? [];
+    if (!id || !kind || extra.length > 0 || from === undefined || to === undefined || more.length > 0) {
+      throw new Error(`a mark it can't read: ${line}`);
+    }
+    marks.push({ id, range: { from: unit(from), to: unit(to) }, kind });
+  }
+  return marks;
+}
+
+/** The marks as a `marks` fence writes them. */
+export function showMarks(text: string, marks: readonly Mark[]): string {
+  const chars = (at: number) => [...text.slice(0, at)].length;
+  return marks.map((mark) => `${mark.id} ${chars(mark.range.from)}..${chars(mark.range.to)} ${mark.kind}`).join("\n");
 }
