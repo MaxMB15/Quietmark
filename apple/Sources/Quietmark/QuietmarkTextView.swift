@@ -552,6 +552,9 @@ open class QuietmarkTextView: UITextView {
         let restyled = restyleNearestStale()
         textStorage.endEditing()
         textStorage.ensureAttributesAreFixed(in: restyled)
+        // The piece may move or bring back an app's view, or change the
+        // lines before others.
+        if !hosted.isEmpty || !hostedAtoms.isEmpty { setNeedsLayout() }
         return true
     }
 
@@ -1154,6 +1157,13 @@ open class QuietmarkTextView: UITextView {
         let length = textStorage.length
         var dropped = false
         for (key, view) in hosted {
+            // Text still styled as it was before an edit may not be a card
+            // any more, or may not be one there. Its view waits for the
+            // piece that restyles it.
+            if isStale(key.location) {
+                wait(view)
+                continue
+            }
             // A hosted view stays while its block is still drawn whole at
             // the same place.
             let card = key.location < length
@@ -1180,6 +1190,11 @@ open class QuietmarkTextView: UITextView {
         }
         var places: [AtomKey: AtomPlace] = [:]
         for (key, view) in hostedAtoms {
+            let range = NSRange(location: key.location, length: key.length)
+            if stale.contains(where: { NSIntersectionRange($0, range).length > 0 }) {
+                wait(view)
+                continue
+            }
             switch placement(of: key, view: view, in: layout, length: length) {
             case .gone:
                 hostedAtoms[key] = nil
