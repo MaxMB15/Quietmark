@@ -417,6 +417,40 @@ fn a_mark_moves_snaps_and_widens_in_utf16() {
 }
 
 #[test]
+fn a_document_opened_with_marks_reads_as_one_given_them_after() {
+    let text = "😀 a *@main.rs* b\n\n```\nc".to_owned();
+    // Out of order, and one off the text, which is left out.
+    let marks = vec![
+        Mark {
+            id: "fence".into(),
+            range: range(19, 22),
+            kind: "file".into(),
+        },
+        Mark {
+            id: "off".into(),
+            range: range(40, 41),
+            kind: "file".into(),
+        },
+        Mark {
+            id: "m".into(),
+            range: range(5, 15),
+            kind: "file".into(),
+        },
+    ];
+    let opened = Document::with_marks(text.clone(), note_options(), marks.clone());
+    let set = Document::new(text, note_options());
+    set.set_marks(marks);
+    let ids: Vec<String> = opened.marks().into_iter().map(|mark| mark.id).collect();
+    assert_eq!(ids, ["m", "fence"]);
+    assert_eq!(opened.marks(), set.marks());
+    assert_eq!(opened.blocks(), set.blocks());
+    assert_eq!(opened.look(), set.look());
+    // The masked fence opens nothing, so `c` reads apart from it.
+    assert_eq!(opened.blocks().len(), 2);
+    assert_eq!(opened.look().spans, Vec::new());
+}
+
+#[test]
 fn insert_mark_replaces_the_selection_in_utf16() {
     let document = Document::new("😀 see old now".into(), note_options());
     document.insert_mark(range(7, 10), "f".into(), "file".into(), "@*é*".into());

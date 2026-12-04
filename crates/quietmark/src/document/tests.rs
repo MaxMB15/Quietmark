@@ -1269,6 +1269,104 @@ fn marks_hold_through_edits() {
     }
 }
 
+/// Marks set on `text` in turn: the blocks around what each set changes
+/// read again, and none further off.
+#[test]
+fn setting_marks_reads_only_around_what_they_change() {
+    let text = "a\n\nb *x* c\n\nd\n\ne *y* f\n\ng";
+    let options = Options::note();
+    let mut document = Document::new(text, options.clone());
+    let same = shift_of(text, Range::caret(0), "");
+    let x = text.find("*x*").unwrap();
+    let y = text.find("*y*").unwrap();
+    for marks in [
+        vec![pill("x", x, x + 3)],
+        vec![pill("x", x, x + 3), pill("y", y, y + 3)],
+        vec![pill("y", y, y + 3)],
+        vec![pill("y", y, y + 3)],
+        Vec::new(),
+    ] {
+        let old = document.blocks().to_vec();
+        let changed = document.set_marks(marks);
+        let context = format!(", marks {:?}", document.marks());
+        assert_changed(&old, document.blocks(), &changed, &same, &context);
+        let last = document.blocks().len() - 1;
+        let touched = |index: usize| {
+            changed.reread.contains(&index)
+                || (changed.at..changed.at + changed.added).contains(&index)
+        };
+        assert!(!touched(0) && !touched(last), "{changed:?}{context}");
+        let fresh = Document::with_marks(text, options.clone(), document.marks().to_vec());
+        assert_eq!(document.blocks(), fresh.blocks(), "{context}");
+        assert_reads_whole(&document, &context);
+    }
+}
+
+#[test]
+fn a_mark_over_a_fence_gives_back_what_it_took() {
+    let text = "a\n\n```\nb\n\n- c\n\nd";
+    let options = Options::note();
+    let mut document = Document::new(text, options.clone());
+    let same = shift_of(text, Range::caret(0), "");
+    let fence = text.find("```").unwrap();
+    let old = document.blocks().to_vec();
+    let changed = document.set_marks(vec![pill("f", fence, fence + 3)]);
+    assert_changed(&old, document.blocks(), &changed, &same, "");
+    // The opener reads as text, so `b` joins it and the rest split out.
+    assert_eq!(document.blocks().len(), 4);
+    let fresh = Document::with_marks(text, options.clone(), document.marks().to_vec());
+    assert_eq!(document.blocks(), fresh.blocks());
+    assert_reads_whole(&document, "");
+    let old = document.blocks().to_vec();
+    let changed = document.set_marks(Vec::new());
+    assert_changed(&old, document.blocks(), &changed, &same, "");
+    assert_eq!(document.blocks(), Document::new(text, options).blocks());
+}
+
+#[test]
+fn setting_marks_reads_as_a_new_document_does() {
+    let seed = env("QUIETMARK_SEED", 0x5e7);
+    let rounds = env("QUIETMARK_ROUNDS", 200);
+    let sets = option_sets();
+    let mut rng = Rng::new(seed);
+    for round in 0..rounds {
+        let options = rng.pick(&sets).clone();
+        let text = text_of(&mut rng, 6);
+        let same = shift_of(&text, Range::caret(0), "");
+        let mut document = Document::new(&text, options.clone());
+        let mut made = 0;
+        for step in 0..6 {
+            let mut marks = Vec::new();
+            if !rng.chance(15) {
+                for mark in document.marks() {
+                    if rng.chance(60) {
+                        marks.push(mark.clone());
+                    }
+                }
+                for _ in 0..rng.below(5) {
+                    let from = floor(&text, rng.below(text.len() + 1));
+                    let to = floor(&text, from + 1 + rng.below(8));
+                    made += 1;
+                    marks.push(pill(&format!("m{made}"), from, to));
+                }
+            }
+            let old = document.blocks().to_vec();
+            let context = format!(
+                "\nround {round} step {step}, seed {seed}, text {text:?}, marks {:?} then {marks:?}, options {options:?}",
+                document.marks()
+            );
+            let changed = document.set_marks(marks.clone());
+            let fresh = Document::with_marks(&text, options.clone(), marks);
+            assert_eq!(document.marks(), fresh.marks(), "{context}");
+            assert_eq!(document.blocks(), fresh.blocks(), "{context}");
+            assert_reads_whole(&document, &context);
+            assert_reads_whole(&fresh, &context);
+            assert_written(&document.look(), &context);
+            assert_changed(&old, document.blocks(), &changed, &same, &context);
+        }
+    }
+}
+
 #[test]
 fn a_look_hands_out_marks_as_written() {
     let text = ":abbr[a @p b]{#@p .x .@p k@p=@p title=\"@p q\"}\n\n::video[@p]{src=@p}\n\n\

@@ -33,12 +33,19 @@ pub struct JsDocument {
 #[wasm_bindgen(js_class = Document)]
 impl JsDocument {
     /// A document for `text`. `options` defaults to the note preset, and a
-    /// field it leaves out keeps the note preset's value.
+    /// field it leaves out keeps the note preset's value. `marks`, if given,
+    /// are set as `setMarks` sets them, but the text reads only once.
     #[wasm_bindgen(constructor)]
-    pub fn new(text: &str, options: JsValue) -> Result<JsDocument, JsError> {
+    pub fn new(text: &str, options: JsValue, marks: JsValue) -> Result<JsDocument, JsError> {
         let options = options_from(options)?;
-        let document = quietmark::Document::new(text, options);
-        let map = Utf16Map::new(document.text());
+        let map = Utf16Map::new(text);
+        let marks: Vec<MarkJs> = if marks.is_undefined() || marks.is_null() {
+            Vec::new()
+        } else {
+            serde_wasm_bindgen::from_value(marks)?
+        };
+        let marks = marks.iter().map(|mark| mark.to_mark(&map)).collect();
+        let document = quietmark::Document::with_marks(text, options, marks);
         Ok(Self { document, map })
     }
 

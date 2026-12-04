@@ -9,7 +9,7 @@ use quietmark::Utf16Map;
 use crate::types::{
     Align, Attribute, Attributes, BlockKind, BlockRule, Change, CodeLine, Directive, DirectiveRule,
     DrawnBlock, Edit, FenceCode, Form, Glyph, Labelled, LineStyle, Link, LinkDefinition,
-    LinkTarget, Look, Marker, NoteDefinition, Options, SpanStyle, StyleSpan, Table, TableRow,
+    LinkTarget, Look, Mark, Marker, NoteDefinition, Options, SpanStyle, StyleSpan, Table, TableRow,
     TextRange,
 };
 
@@ -320,6 +320,21 @@ pub fn form_from(form: Form) -> quietmark::Form {
 pub fn bytes(map: &Utf16Map, units: usize, range: TextRange) -> Option<quietmark::Range> {
     let (from, to) = (range.from as usize, range.to as usize);
     (from <= to && to <= units).then(|| quietmark::Range::new(map.to_byte(from), map.to_byte(to)))
+}
+
+/// Marks in UTF-16 as the core counts them, in bytes, leaving out one off
+/// the text.
+pub fn marks_to_bytes(map: &Utf16Map, units: usize, marks: &[Mark]) -> Vec<quietmark::Mark> {
+    marks
+        .iter()
+        .filter_map(|mark| {
+            Some(quietmark::Mark {
+                id: mark.id.clone(),
+                range: bytes(map, units, mark.range)?,
+                kind: mark.kind.clone(),
+            })
+        })
+        .collect()
 }
 
 /// An edit from the core in UTF-16: its changes counted in the text before

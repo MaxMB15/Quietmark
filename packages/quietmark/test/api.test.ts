@@ -242,6 +242,25 @@ describe("marks", () => {
     doc.free();
   });
 
+  test("a document opened with marks reads as one given them after", () => {
+    const text = "😀 a *@main.rs* b\n\n```\nc";
+    const marks = [
+      { id: "m", kind: "file", range: { from: 5, to: 15 } },
+      { id: "fence", kind: "file", range: { from: 19, to: 22 } },
+    ];
+    const opened = new Document(text, undefined, marks);
+    const set = new Document(text);
+    set.setMarks(marks);
+    expect(opened.marks).toEqual(marks);
+    expect(opened.blocks()).toEqual(set.blocks());
+    expect(opened.look()).toEqual(set.look());
+    // The masked fence opens nothing, so `c` reads apart from it.
+    expect(opened.blockCount).toBe(2);
+    expect(opened.view({ from: 0, to: 0 })).toBe(set.view({ from: 0, to: 0 }));
+    opened.free();
+    set.free();
+  });
+
   test("a replace that reaches into a mark takes the whole mark", () => {
     const doc = new Document("see @main.rs now");
     doc.setMarks([{ id: "m", kind: "file", range: { from: 4, to: 12 } }]);

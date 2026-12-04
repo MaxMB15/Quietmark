@@ -10,7 +10,7 @@
 //! touches its inside takes the whole mark and its text, and the caret
 //! steps over it.
 
-use super::{Changed, Document};
+use super::{BlockLook, Changed, Document};
 use crate::look::MASK;
 use crate::{Change, Edit, Key, Range};
 
@@ -31,8 +31,45 @@ impl Document {
 
     /// Sets the marks, as an app does from what it saved. A mark that is
     /// empty, off the text, splits a character or overlaps an earlier one
-    /// is left out. The text reads again if what the marks cover changed.
+    /// is left out. The blocks around what the marks now cover differently
+    /// read again, as an edit there would read them.
     pub fn set_marks(&mut self, marks: Vec<Mark>) -> Changed {
+        let marks = self.cleaned(marks);
+        let same = marks.len() == self.marks.len()
+            && marks
+                .iter()
+                .zip(&self.marks)
+                .all(|(new, old)| new.range == old.range);
+        if same {
+            self.marks = marks;
+            return Changed::default();
+        }
+        let masked = (!marks.is_empty()).then(|| mask(&self.text, &marks));
+        let reads = masked.as_deref().unwrap_or(&self.text);
+        let groups = self.differing(self.source(), reads);
+        let parts: Vec<(Range, String)> = (groups.iter())
+            .map(|range| (*range, reads[range.from..range.to].to_owned()))
+            .collect();
+        self.marks = marks;
+        // Each part reads as an edit that puts back the same text, masked
+        // anew, while the rest of the text reads as it did.
+        self.masked.get_or_insert_with(|| self.text.clone());
+        let before = (parts.len() > 1).then(|| self.blocks.clone());
+        let mut changed = Changed::default();
+        for (range, reads) in parts {
+            let insert = self.text[range.from..range.to].to_owned();
+            changed = self.splice_read(range, &insert, Some(reads));
+        }
+        self.masked = masked;
+        match before {
+            Some(before) => compare(&before, &self.blocks),
+            None => changed,
+        }
+    }
+
+    /// The marks of `marks` a document can hold, in text order: none empty,
+    /// off the text, splitting a character or overlapping an earlier one.
+    pub(super) fn cleaned(&self, marks: Vec<Mark>) -> Vec<Mark> {
         let mut marks: Vec<Mark> = marks
             .into_iter()
             .filter(|mark| !mark.range.is_empty() && self.valid(mark.range))
@@ -46,24 +83,42 @@ impl Document {
             }
             keep
         });
-        let same = marks.len() == self.marks.len()
-            && marks
-                .iter()
-                .zip(&self.marks)
-                .all(|(new, old)| new.range == old.range);
-        self.marks = marks;
-        if same {
-            return Changed::default();
+        marks
+    }
+
+    /// The ranges where what reads differs between `old` and `new`, two
+    /// maskings of the text. Ranges in the same block or the next go as
+    /// one, since an edit reads the blocks around it anyway.
+    fn differing(&self, old: &str, new: &str) -> Vec<Range> {
+        let (old, new) = (old.as_bytes(), new.as_bytes());
+        let mut ranges: Vec<Range> = Vec::new();
+        let mut at = 0;
+        while at < old.len() {
+            if old[at] == new[at] {
+                at += 1;
+                continue;
+            }
+            let from = at;
+            while at < old.len() && old[at] != new[at] {
+                at += 1;
+            }
+            // What differs is a mark's whole characters, so both ends are
+            // on character boundaries.
+            let range = Range::new(from, at);
+            match ranges.last_mut() {
+                Some(last) if range.from <= self.next_block_end(last.to) => last.to = range.to,
+                _ => ranges.push(range),
+            }
         }
-        self.masked = (!self.marks.is_empty()).then(|| mask(&self.text, &self.marks));
-        let removed = self.blocks.len();
-        self.read_all();
-        Changed {
-            at: 0,
-            removed,
-            added: self.blocks.len(),
-            reread: Vec::new(),
-        }
+        ranges
+    }
+
+    /// The end of the block after the one that holds or follows `at`.
+    fn next_block_end(&self, at: usize) -> usize {
+        let index = self.blocks.partition_point(|block| block.range.to < at);
+        self.blocks
+            .get(index + 1)
+            .map_or(self.text.len(), |block| block.range.to)
     }
 
     /// The selection with each end that falls inside a mark moved to the
@@ -200,8 +255,40 @@ impl Document {
     }
 }
 
+/// The change from `old` blocks to `new` ones over the same text: the run
+/// between the blocks at either end that start and end as they did, and
+/// those of them that read differently.
+fn compare(old: &[BlockLook], new: &[BlockLook]) -> Changed {
+    let same = |before: &BlockLook, after: &BlockLook| {
+        before.range == after.range && before.line == after.line
+    };
+    let mut reread = Vec::new();
+    let mut at = 0;
+    while at < old.len() && at < new.len() && same(&old[at], &new[at]) {
+        if old[at].look != new[at].look {
+            reread.push(at);
+        }
+        at += 1;
+    }
+    let (mut removed, mut added) = (old.len() - at, new.len() - at);
+    while removed > 0 && added > 0 && same(&old[at + removed - 1], &new[at + added - 1]) {
+        if old[at + removed - 1].look != new[at + added - 1].look {
+            reread.push(at + added - 1);
+        }
+        removed -= 1;
+        added -= 1;
+    }
+    reread.sort_unstable();
+    Changed {
+        at,
+        removed,
+        added,
+        reread,
+    }
+}
+
 /// `text` with each byte of each mark but a line break masked.
-fn mask(text: &str, marks: &[Mark]) -> String {
+pub(super) fn mask(text: &str, marks: &[Mark]) -> String {
     mask_part(text, 0, marks)
 }
 

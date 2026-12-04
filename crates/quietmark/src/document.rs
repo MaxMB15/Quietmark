@@ -114,7 +114,24 @@ struct Run {
 
 impl Document {
     pub fn new(text: &str, options: Options) -> Self {
-        let mut document = Self {
+        let mut document = Self::unread(text, options);
+        document.read_all();
+        document
+    }
+
+    /// A document of `text` with `marks`, taken as [`Document::set_marks`]
+    /// takes them, but reading the text once rather than twice.
+    pub fn with_marks(text: &str, options: Options, marks: Vec<Mark>) -> Self {
+        let mut document = Self::unread(text, options);
+        document.marks = document.cleaned(marks);
+        document.masked = (!document.marks.is_empty()).then(|| marks::mask(text, &document.marks));
+        document.read_all();
+        document
+    }
+
+    /// A document of `text` with nothing read yet.
+    fn unread(text: &str, options: Options) -> Self {
+        Self {
             text: text.to_owned(),
             options,
             blocks: Vec::new(),
@@ -128,9 +145,7 @@ impl Document {
             kept: Kept::default(),
             marks: Vec::new(),
             masked: None,
-        };
-        document.read_all();
-        document
+        }
     }
 
     pub fn text(&self) -> &str {
@@ -230,6 +245,17 @@ impl Document {
             Some(marks::mask_part(insert, range.from, &marks))
         };
         self.marks = marks;
+        self.splice_read(range, insert, masked_insert)
+    }
+
+    /// Replaces `range` with `insert`, which reads as `masked_insert`, or
+    /// as itself with no marks left, and reads the blocks it changed.
+    fn splice_read(
+        &mut self,
+        range: Range,
+        insert: &str,
+        masked_insert: Option<String>,
+    ) -> Changed {
         // A change on a block's first line can join it to the block before,
         // as an indent or a deleted blank line does, so the reading starts
         // at the block before that line.
