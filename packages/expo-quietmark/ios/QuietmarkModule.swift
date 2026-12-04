@@ -11,7 +11,7 @@ public final class QuietmarkModule: Module {
         View(QuietmarkEditorView.self) {
             Events(
                 "onNativeChange", "onNativeSelection", "onNativeBlockPress", "onNativeLinkPress", "onNativeFocus",
-                "onNativeBlur", "onNativeContentSize")
+                "onNativeBlur", "onNativeContentSize", "onNativeSlots")
 
             // Props only record what they're given. The view applies them
             // together once a batch has arrived, in an order that doesn't
@@ -58,6 +58,11 @@ public final class QuietmarkModule: Module {
             Prop("allowedImageDirectories") { (view: QuietmarkEditorView, paths: [String]?) in
                 view.setAllowedImageDirectories(paths ?? [])
             }
+            // Experimental: which items the app draws with its own React
+            // views, as `{ names, inline }`.
+            Prop("unstable_slots") { (view: QuietmarkEditorView, slots: SlotsRecord?) in
+                view.setSlots(names: slots?.names ?? [], inline: slots?.inline ?? false)
+            }
 
             OnViewDidUpdateProps { (view: QuietmarkEditorView) in
                 view.applyProps()
@@ -84,8 +89,30 @@ public final class QuietmarkModule: Module {
             AsyncFunction("setSelection") { (view: QuietmarkEditorView, start: Int, end: Int) in
                 MainActor.assumeIsolated { view.setSelection(start: start, end: end) }
             }.runOnQueue(.main)
+            // Experimental: frame times while the text scrolls or takes
+            // typing, for measuring.
+            AsyncFunction("unstable_benchmark") { (view: QuietmarkEditorView, kind: String, seconds: Double, promise: Promise) in
+                MainActor.assumeIsolated {
+                    view.benchmark(kind: kind, seconds: seconds) { report in promise.resolve(report) }
+                }
+            }.runOnQueue(.main)
+        }
+
+        // Experimental: an app's React view laid in the editor's text. The
+        // editor renders these as its children and moves each into place.
+        View(QuietmarkSlotView.self) {
+            Prop("slotId") { (view: QuietmarkSlotView, id: String) in
+                view.slotId = id
+            }
         }
     }
+}
+
+struct SlotsRecord: Record {
+    /// Directives whose blocks the app draws.
+    @Field var names: [String] = []
+    /// Whether the app draws each `$formula$`.
+    @Field var inline: Bool = false
 }
 
 /// A controlled text with the number of changes the app had seen when it

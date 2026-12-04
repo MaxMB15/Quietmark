@@ -19,6 +19,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { SAMPLE_NOTE } from "./sample";
+import { SlotsDemo } from "./SlotsDemo";
 
 // Colors left out keep their defaults, which follow light and dark mode.
 // iOS has colors that change with the mode by themselves. On Android the
@@ -93,6 +94,7 @@ function Screen() {
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [log, setLog] = useState<string[]>([]);
   const [message, setMessage] = useState("");
+  const [slotsDemo, setSlotsDemo] = useState(false);
   const record = (line: string) => setLog((lines) => [line, ...lines].slice(0, 3));
 
   const send = () => {
@@ -109,36 +111,43 @@ function Screen() {
           <Text style={[styles.status, { color: colors.secondaryLabel }]}>
             {selection.start === selection.end ? `caret ${selection.start}` : `${selection.start}–${selection.end}`}
           </Text>
+          <Button colors={colors} title={slotsDemo ? "Note" : "Slots"} onPress={() => setSlotsDemo((on) => !on)} />
         </View>
 
-        <QuietmarkEditor
-          ref={note}
-          style={styles.fill}
-          defaultValue={SAMPLE_NOTE}
-          options={{ preset: "note", blocks: [{ fence: "mermaid" }, { directive: "cloze" }] }}
-          theme={theme}
-          placeholder="Write something"
-          contentInset={{ top: 8, left: 16, bottom: 24, right: 16 }}
-          onChangeText={(text) => record(`change: ${text.length} characters`)}
-          onSelectionChange={setSelection}
-          onBlockPress={(block) => record(`block: ${describe(block)}`)}
-          onLinkPress={({ url }) => record(`link: ${url}`)}
-          onFocus={() => record("focus")}
-          onBlur={() => record("blur")}
-        />
+        {slotsDemo ? (
+          <SlotsDemo colors={colors} theme={theme} record={record} />
+        ) : (
+          <>
+            <QuietmarkEditor
+              ref={note}
+              style={styles.fill}
+              defaultValue={SAMPLE_NOTE}
+              options={{ preset: "note", blocks: [{ fence: "mermaid" }, { directive: "cloze" }] }}
+              theme={theme}
+              placeholder="Write something"
+              contentInset={{ top: 8, left: 16, bottom: 24, right: 16 }}
+              onChangeText={(text) => record(`change: ${text.length} characters`)}
+              onSelectionChange={setSelection}
+              onBlockPress={(block) => record(`block: ${describe(block)}`)}
+              onLinkPress={({ url }) => record(`link: ${url}`)}
+              onFocus={() => record("focus")}
+              onBlur={() => record("blur")}
+            />
 
-        <View style={[styles.toolbar, { borderColor: colors.separator }]}>
-          <Button colors={colors} title="Focus" onPress={() => note.current?.focus()} />
-          <Button colors={colors} title="Blur" onPress={() => note.current?.blur()} />
-          <Button colors={colors} title="Top" onPress={() => note.current?.setSelection(0)} />
-          <Button colors={colors} title="Bold" onPress={() => note.current?.insertText("**bold**")} />
-          <Button
-            colors={colors}
-            title="Length"
-            onPress={async () => record(`text: ${(await note.current?.getText())?.length ?? 0} characters`)}
-          />
-          <Button colors={colors} title="Reset" onPress={() => note.current?.setText(SAMPLE_NOTE)} />
-        </View>
+            <View style={[styles.toolbar, { borderColor: colors.separator }]}>
+              <Button colors={colors} title="Focus" onPress={() => note.current?.focus()} />
+              <Button colors={colors} title="Blur" onPress={() => note.current?.blur()} />
+              <Button colors={colors} title="Top" onPress={() => note.current?.setSelection(0)} />
+              <Button colors={colors} title="Bold" onPress={() => note.current?.insertText("**bold**")} />
+              <Button
+                colors={colors}
+                title="Length"
+                onPress={async () => record(`text: ${(await note.current?.getText())?.length ?? 0} characters`)}
+              />
+              <Button colors={colors} title="Reset" onPress={() => note.current?.setText(SAMPLE_NOTE)} />
+            </View>
+          </>
+        )}
 
         <View style={styles.log}>
           {log.map((line, index) => (
