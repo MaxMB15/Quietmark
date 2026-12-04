@@ -315,6 +315,44 @@ class QuietmarkEditTextTest {
         assertEquals(view.markdown, view.model.document.text())
     }
 
+    /**
+     * The corpus: Enter on an empty item leaves a blank line, with the caret
+     * after it. Typed as a keyboard does, with the word still composing
+     * or finished, through a key event or as text.
+     */
+    @Test
+    fun enterTwiceEndsTheListWithABlankLine() {
+        val key = { view: QuietmarkEditText ->
+            assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        }
+        val text = { view: QuietmarkEditText -> assertTrue(connection(view).commitText("\n", 1)) }
+        for (above in listOf("", "# Title\n\nSome text.\n\n")) {
+            for ((name, press) in listOf("key" to key, "text" to text)) {
+                for (mode in listOf("committed", "composing", "finished")) {
+                    // commitText replaces the composing region by contract, so a
+                    // keyboard that sends the break as text finishes the word first.
+                    if (name == "text" && mode == "composing") continue
+                    val view = editor(above)
+                    val ic = connection(view)
+                    when (mode) {
+                        "committed" -> ic.commitText("- one", 1)
+                        else -> {
+                            ic.commitText("- ", 1)
+                            ic.setComposingText("one", 1)
+                            if (mode == "finished") ic.finishComposingText()
+                        }
+                    }
+                    press(view)
+                    press(view)
+                    val label = "$name, $mode, above=${above.length}"
+                    assertEquals(label, "$above- one\n\n", view.markdown)
+                    assertEquals(label, view.markdown.length, view.selectionStart)
+                    assertEquals(label, view.markdown, view.model.document.text())
+                }
+            }
+        }
+    }
+
     @Test
     fun backspaceOnATaskTakesTheCoresEdit() {
         val start = "- [ ] buy\n- [ ] "
