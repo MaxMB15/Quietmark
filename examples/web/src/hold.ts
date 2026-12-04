@@ -10,7 +10,8 @@
 // a time once the typing rests. A piece above the screen changes how tall
 // the text above it is, and the first line on screen should stay where it
 // is, the way it does after an edit. Two checks, each with the window
-// scrolling and with a box that scrolls:
+// scrolling and with a box that scrolls, and each of those again acting like
+// a browser without scroll anchoring:
 //
 // - pieces: a fence opens far above the caret, which sits mid-screen, and
 //   the screen holds still while the pieces draw;
@@ -43,6 +44,12 @@ const PATIENCE = 900;
 interface Stage {
   name: string;
   place: HTMLElement;
+  /**
+   * False to act like a browser without scroll anchoring (Safari, and the
+   * system web views built on its engine). There ProseMirror keeps its
+   * place itself after each update.
+   */
+  anchoring: boolean;
   /** The part of the window the editor shows through. */
   clip(): { top: number; bottom: number };
   /** How far it's scrolled. */
@@ -52,34 +59,39 @@ interface Stage {
   remove(): void;
 }
 
-function pageStage(): Stage {
+function pageStage(anchoring: boolean): Stage {
   const place = document.createElement("div");
   place.className = "editor";
   document.body.append(place);
+  document.documentElement.style.overflowAnchor = anchoring ? "" : "none";
   return {
-    name: "the page scrolls",
+    name: anchoring ? "the page scrolls" : "the page scrolls, no anchoring",
     place,
+    anchoring,
     clip: () => ({ top: 0, bottom: document.documentElement.clientHeight }),
     at: () => window.scrollY,
     scrollBy: (dy) => window.scrollTo(0, window.scrollY + dy),
     scrollToEnd: () => window.scrollTo(0, document.documentElement.scrollHeight),
     remove: () => {
       place.remove();
+      document.documentElement.style.overflowAnchor = "";
       window.scrollTo(0, 0);
     },
   };
 }
 
-function boxStage(): Stage {
+function boxStage(anchoring: boolean): Stage {
   const box = document.createElement("div");
   box.className = "box";
+  if (!anchoring) box.style.overflowAnchor = "none";
   const place = document.createElement("div");
   place.className = "editor";
   box.append(place);
   document.body.append(box);
   return {
-    name: "a box scrolls",
+    name: anchoring ? "a box scrolls" : "a box scrolls, no anchoring",
     place,
+    anchoring,
     clip: () => {
       const rect = box.getBoundingClientRect();
       return { top: rect.top + box.clientTop, bottom: rect.top + box.clientTop + box.clientHeight };
@@ -115,6 +127,9 @@ function mount(stage: Stage, text: string): Editor {
       if (!tr.docChanged && staleOf(view) !== stale) editor.restyles++;
     },
   });
+  // ProseMirror keeps its place itself where the editor's style has no
+  // overflowAnchor, the way it is in a browser without scroll anchoring.
+  if (!stage.anchoring) Object.defineProperty(editor.view.dom.style, "overflowAnchor", { value: undefined });
   return editor;
 }
 
@@ -299,10 +314,24 @@ async function scrolling(stage: Stage, text: string, step: number): Promise<Chec
   }
 }
 
-async function run(): Promise<{ browser: string; anchoring: boolean; checks: Check[] }> {
+/**
+ * Whether this page can act like a browser without scroll anchoring: it
+ * hides overflowAnchor from ProseMirror by defining it on the editor's
+ * style, and Chromium doesn't let a page do that.
+ */
+function canHideAnchoring(): boolean {
+  const style = document.createElement("div").style;
+  Object.defineProperty(style, "overflowAnchor", { value: undefined });
+  return style.overflowAnchor == null;
+}
+
+async function run(): Promise<{ browser: string; anchoring: boolean; withoutAnchoring: boolean; checks: Check[] }> {
   const text = note();
   const checks: Check[] = [];
-  for (const make of [pageStage, boxStage]) {
+  const withoutAnchoring = canHideAnchoring();
+  const stages = [() => pageStage(true), () => boxStage(true)];
+  if (withoutAnchoring) stages.push(() => pageStage(false), () => boxStage(false));
+  for (const make of stages) {
     for (const each of [
       (stage: Stage) => pieces(stage, text),
       (stage: Stage) => scrolling(stage, text, 30),
@@ -316,7 +345,7 @@ async function run(): Promise<{ browser: string; anchoring: boolean; checks: Che
       }
     }
   }
-  return { browser: navigator.userAgent, anchoring: CSS.supports("overflow-anchor", "auto"), checks };
+  return { browser: navigator.userAgent, anchoring: CSS.supports("overflow-anchor", "auto"), withoutAnchoring, checks };
 }
 
 declare global {

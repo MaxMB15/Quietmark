@@ -53,7 +53,8 @@ if (json) {
   console.log(JSON.stringify(results, null, 2));
 } else {
   for (const result of results) {
-    console.log(`${result.engine}: overflow-anchor ${result.anchoring ? "supported" : "not supported"}`);
+    const without = result.withoutAnchoring ? "" : "; this engine can't act without it, so those checks are left out";
+    console.log(`${result.engine}: overflow-anchor ${result.anchoring ? "supported" : "not supported"}${without}`);
     for (const check of result.checks) {
       const worst = check.moves.reduce((most, move) => Math.max(most, Math.abs(move.by)), 0);
       const caret = check.caretMoved === undefined ? "" : `, caret line moved ${check.caretMoved.toFixed(1)} px`;
