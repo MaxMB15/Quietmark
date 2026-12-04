@@ -51,6 +51,25 @@ $$
 
 One line<br>and the next, after a break, with a footnote.[^1]
 
+## Directives
+
+The page draws these itself, one in each form. A press on the panel puts the caret in its source:
+
+:::panel[Heads up]{tone=info}
+A directive wraps lines the page draws its own way.
+Typing anywhere else never draws it again.
+:::
+
+A card stands on its own line, and keeps presses for itself:
+
+::card[The quiet mark]{src=./mark.svg}
+
+And a tag sits in a sentence: this note is :tag[draft]{tone=warn} for now.
+
+## Pills
+
+Pills are marks the page keeps beside the text: Ada Lovelace wrote to Grace Hopper. The caret steps over each one, Backspace takes one whole, and typing inside one takes it away. Select some text and press **Add pill**.
+
 ---
 
 [^1]: Footnotes number themselves.

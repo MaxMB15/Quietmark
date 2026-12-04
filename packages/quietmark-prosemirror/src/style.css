@@ -17,6 +17,7 @@
   --qm-code-bg: #f6f8fa;
   --qm-panel: #f6f8fa;
   --qm-mark: #fff8c5;
+  --qm-pill: #ddf4ff;
   --qm-quote-bar: #d1d9e0;
   --qm-note: #0969da;
   --qm-tip: #1a7f37;
@@ -44,6 +45,7 @@
     --qm-code-bg: #262c36;
     --qm-panel: #151b23;
     --qm-mark: #5c4a0a;
+    --qm-pill: #0c2d6b;
     --qm-quote-bar: #3d444d;
     --qm-note: #4493f8;
     --qm-tip: #3fb950;
@@ -63,6 +65,7 @@
   --qm-code-bg: #262c36;
   --qm-panel: #151b23;
   --qm-mark: #5c4a0a;
+  --qm-pill: #0c2d6b;
   --qm-quote-bar: #3d444d;
   --qm-note: #4493f8;
   --qm-tip: #3fb950;
@@ -316,3 +319,26 @@
   font-size: 0.9em;
 }
 .qm-editor .qm-block-html { color: var(--qm-muted); }
+
+/* Directives: the app's own drawings sit in these, and draw as it likes.
+   One no spec draws shows its label or name. */
+.qm-editor .qm-directive {
+  cursor: text;
+  user-select: none;
+}
+.qm-editor .qm-directive-plain {
+  background: var(--qm-code-bg);
+  border: 1px solid var(--qm-border);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+/* Marks: a range of text the app named, such as a person. markStyles
+   colours each kind; a kind with none takes these. */
+.qm-editor .qm-mark {
+  background: var(--qm-pill);
+  border-radius: 4px;
+  padding: 0 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}

@@ -76,6 +76,21 @@ final class RestyleTests: XCTestCase {
         check(edits)
     }
 
+    /// Typing into an empty note, a letter and back, then a heading and the
+    /// empty lines after it, with the caret at the end of the text.
+    func testTypingIntoAnEmptyNote() {
+        var edits = Edits("")
+        edits.type("x", after: "")
+        edits.delete(after: "x")
+        edits.type("#", after: "")
+        edits.type(" A heading", after: "#")
+        edits.type("\n", after: "# A heading")
+        edits.type("\n", after: "# A heading\n")
+        edits.type("x", after: "# A heading\n\n")
+        edits.delete(after: "# A heading\n\nx")
+        check(edits)
+    }
+
     /// Text left to restyle later that an edit deletes whole goes with it,
     /// and restyling what's left comes to an end.
     func testDeletingTextLeftToRestyle() {
@@ -103,14 +118,21 @@ final class RestyleTests: XCTestCase {
     /// Applies each edit to a view through its input methods, and after
     /// each one compares its styling with a fresh view of the same text.
     /// Small paces restyle in pieces of a hundred units or so, which cut
-    /// through most kinds of block; one leaves pieces for the next edit,
-    /// and compares only once the edits are done.
+    /// through most kinds of block, and read only the part of a block's
+    /// look around what they style for any block past 64 units; one leaves
+    /// pieces for the next edit, and compares only once the edits are
+    /// done.
     private func check(_ edits: Edits, paces: [Pace] = Pace.allCases, file: StaticString = #filePath, line: UInt = #line) {
         for pace in paces {
             let (threshold, step) = (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep)
-            defer { (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (threshold, step) }
+            let part = EditorModel.partLookThreshold
+            defer {
+                (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (threshold, step)
+                EditorModel.partLookThreshold = part
+            }
             if pace != .atOnce {
                 (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (64, 96)
+                EditorModel.partLookThreshold = 64
             }
             let view = Self.view(edits.start)
             var deferred = false
@@ -142,10 +164,11 @@ final class RestyleTests: XCTestCase {
         }
     }
 
+    /// A view of `text`, styled from whole looks, as a view just opened is.
     static func view(_ text: String) -> QuietmarkTextView {
-        let threshold = QuietmarkTextView.backgroundReadThreshold
-        QuietmarkTextView.backgroundReadThreshold = .max
-        defer { QuietmarkTextView.backgroundReadThreshold = threshold }
+        let (threshold, part) = (QuietmarkTextView.backgroundReadThreshold, EditorModel.partLookThreshold)
+        (QuietmarkTextView.backgroundReadThreshold, EditorModel.partLookThreshold) = (.max, .max)
+        defer { (QuietmarkTextView.backgroundReadThreshold, EditorModel.partLookThreshold) = (threshold, part) }
         let view = QuietmarkTextView(markdown: text)
         view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         view.layoutIfNeeded()
@@ -261,7 +284,9 @@ struct Edits {
         text = (text as NSString).replacingCharacters(in: NSRange(location: at - 1, length: 1), with: "")
     }
 
+    /// Just after the first `anchor`, or the text's start for an empty one.
     private func place(after anchor: String) -> Int {
+        if anchor.isEmpty { return 0 }
         let found = (text as NSString).range(of: anchor)
         precondition(found.location != NSNotFound, "no \(anchor.debugDescription) in the text")
         return found.end

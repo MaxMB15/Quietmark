@@ -2,18 +2,21 @@
 // Copyright (c) 2026 Max Boksem
 
 // The example page: one editor over a sample note, with the Markdown it
-// stores shown beside it, a dark switch and a read-only switch.
+// stores shown beside it, a dark switch and a read-only switch. The page
+// draws three directives of its own, and keeps pills over names.
 
 import "quietmark-prosemirror/style.css";
 import "./page.css";
 import { init, noteOptions } from "quietmark";
 import wasmUrl from "quietmark/quietmark_bg.wasm?url";
-import { docOf, posAt, quietmark, quietmarkKey, schema, textOf } from "quietmark-prosemirror";
+import type { Mark } from "quietmark";
+import { docOf, insertMark, posAt, quietmark, quietmarkKey, schema, selectionOf, textOf } from "quietmark-prosemirror";
 import { baseKeymap } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
+import { card, panel, tag } from "./directives.js";
 import { drawFlow } from "./flow.js";
 import { highlight } from "./highlight.js";
 import sample from "./sample.md?raw";
@@ -22,6 +25,7 @@ const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) 
 const status = byId<HTMLParagraphElement>("status");
 const markdown = byId<HTMLPreElement>("markdown");
 const bytes = byId<HTMLSpanElement>("bytes");
+const marksPane = byId<HTMLPreElement>("marks");
 
 await init(wasmUrl);
 
@@ -30,6 +34,14 @@ const options = noteOptions();
 options.blocks.push({ fence: "flow" });
 
 let editable = true;
+
+// The pills the sample starts with, found by their names.
+let pills = 0;
+const pillsIn = (text: string, names: string[]): Mark[] =>
+  names.flatMap((name) => {
+    const from = text.indexOf(name, text.indexOf("## Pills"));
+    return from === -1 ? [] : [{ id: `person-${++pills}`, kind: "person", range: { from, to: from + name.length } }];
+  });
 
 const state = EditorState.create({
   schema,
@@ -40,6 +52,17 @@ const state = EditorState.create({
       options,
       highlight,
       renderBlock: (block) => drawFlow(block),
+      directives: [panel, card, tag],
+      marks: pillsIn(sample, ["Ada Lovelace", "Grace Hopper"]),
+      // Colours from the page's variables, so the pills follow its theme.
+      markStyles: { person: { background: "var(--pill-bg)", foreground: "var(--pill-text)", radius: 999 } },
+      onChange: ({ text, marks }) => {
+        showSource(text);
+        showMarks(marks);
+      },
+      onSelectionChange: ({ from, to }) => {
+        status.textContent = from === to ? `Caret at ${from}` : `Selected ${from}–${to}`;
+      },
       onLinkClick: (url) => {
         status.textContent = `Would open ${url}`;
         return true;
@@ -57,15 +80,27 @@ const showSource = (text: string) => {
   bytes.textContent = `${encoder.encode(text).length} bytes`;
 };
 
-const view = new EditorView(byId("editor"), {
-  state,
-  editable: () => editable,
-  dispatchTransaction(tr) {
-    view.updateState(view.state.apply(tr));
-    if (tr.docChanged) showSource(textOf(view.state.doc));
-  },
-});
+const showMarks = (marks: readonly Mark[]) => {
+  const text = textOf(view.state.doc);
+  marksPane.textContent = marks
+    .map((mark) => `${mark.id}  ${mark.range.from}..${mark.range.to}  ${JSON.stringify(text.slice(mark.range.from, mark.range.to))}`)
+    .join("\n");
+};
+
+// onChange reports what people type; the page shows the text as it starts.
+const view = new EditorView(byId("editor"), { state, editable: () => editable });
 showSource(textOf(view.state.doc));
+showMarks(quietmarkKey.getState(view.state)?.marks ?? []);
+
+// A pill over the selection, named by what it held, or a new name.
+const NAMES = ["Alan Turing", "Katherine Johnson", "Edsger Dijkstra"];
+byId<HTMLButtonElement>("pill").addEventListener("click", () => {
+  const { from, to } = selectionOf(view.state);
+  const picked = textOf(view.state.doc).slice(from, to).trim();
+  const text = picked && !picked.includes("\n") ? picked : (NAMES[pills % NAMES.length] ?? "Someone");
+  insertMark({ id: `person-${++pills}`, kind: "person", text })(view.state, view.dispatch);
+  view.focus();
+});
 
 // The switches.
 const theme = byId<HTMLButtonElement>("theme");

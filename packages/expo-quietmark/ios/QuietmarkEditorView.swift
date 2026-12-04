@@ -340,7 +340,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         case .fence(let info):
             payload["kind"] = "fence"
             payload["info"] = info
-        case .directive(let name, let attributes):
+        case .directive(let name, let attributes, _):
             payload["kind"] = "directive"
             payload["name"] = name
             payload["attributes"] = attributes
@@ -369,7 +369,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
             for marker in model.look(ofBlock: index).markers {
                 switch marker.glyph {
                 case .block(let block)?:
-                    guard case .directive(let name, let attributes) = block.kind, slotNames.contains(name) else { continue }
+                    guard case .directive(let name, let attributes, _) = block.kind, slotNames.contains(name) else { continue }
                     found.append(.init(
                         inline: false, name: name, attributes: attributes, source: block.source,
                         location: base + block.range.location, length: block.range.length))
@@ -425,7 +425,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     }
 
     func quietmarkTextView(_ textView: QuietmarkTextView, viewFor block: DrawnBlock) -> UIView? {
-        guard case .directive(let name, _) = block.kind, slotNames.contains(name) else { return nil }
+        guard case .directive(let name, _, _) = block.kind, slotNames.contains(name) else { return nil }
         return host(at: block.range.location, inline: false, name: name, source: block.source)
     }
 

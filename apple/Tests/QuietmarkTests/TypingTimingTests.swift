@@ -161,7 +161,8 @@ final class TypingTimingTests: XCTestCase {
     }
 
     /// The model's part of the same keystrokes: the change, then the look
-    /// of each block it names that the view styles at once, near the caret.
+    /// of each block it names that the view styles at once, near the caret,
+    /// and of a long block only the part around what it styles.
     private func modelTimes(opening: Bool) -> (change: [Took], looks: [Took]) {
         let model = EditorModel(text: note, options: noteOptions())
         for index in model.blocks.indices { _ = model.look(ofBlock: index) }
@@ -191,7 +192,7 @@ final class TypingTimingTests: XCTestCase {
         for range in dirty {
             let styled = long ? NSIntersectionRange(range, near) : range
             guard !long || styled.length > 0 else { continue }
-            for index in model.blocks(touching: styled) { _ = model.look(ofBlock: index) }
+            for index in model.blocks(touching: styled) { _ = model.look(ofBlock: index, in: styled) }
         }
     }
 

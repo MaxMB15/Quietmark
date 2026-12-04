@@ -215,6 +215,8 @@ pub enum Node {
     Link(Link),
     /// Link reference.
     LinkReference(LinkReference),
+    /// Directive (text): `:a[b]{c}` in a line.
+    TextDirective(Directive),
     /// Strong
     Strong(Strong),
     /// Text.
@@ -229,6 +231,8 @@ pub enum Node {
     MdxFlowExpression(MdxFlowExpression),
     /// Heading.
     Heading(Heading),
+    /// Directive (leaf): `::a[b]{c}` on its own line.
+    LeafDirective(Directive),
     /// Html (flow).
     // Html(Html),
     /// Table.
@@ -272,6 +276,7 @@ impl fmt::Debug for Node {
             Node::InlineMath(x) => x.fmt(f),
             Node::Delete(x) => x.fmt(f),
             Node::Emphasis(x) => x.fmt(f),
+            Node::LeafDirective(x) | Node::TextDirective(x) => x.fmt(f),
             Node::MdxTextExpression(x) => x.fmt(f),
             Node::FootnoteReference(x) => x.fmt(f),
             Node::Html(x) => x.fmt(f),
@@ -314,6 +319,7 @@ impl ToString for Node {
             Node::List(x) => children_to_string(&x.children),
             Node::Delete(x) => children_to_string(&x.children),
             Node::Emphasis(x) => children_to_string(&x.children),
+            Node::LeafDirective(x) | Node::TextDirective(x) => children_to_string(&x.children),
             Node::MdxJsxTextElement(x) => children_to_string(&x.children),
             Node::Link(x) => children_to_string(&x.children),
             Node::LinkReference(x) => children_to_string(&x.children),
@@ -361,6 +367,7 @@ impl Node {
             Node::List(x) => Some(&x.children),
             Node::ListItem(x) => Some(&x.children),
             Node::Emphasis(x) => Some(&x.children),
+            Node::LeafDirective(x) | Node::TextDirective(x) => Some(&x.children),
             Node::Strong(x) => Some(&x.children),
             Node::Link(x) => Some(&x.children),
             Node::LinkReference(x) => Some(&x.children),
@@ -386,6 +393,7 @@ impl Node {
             Node::List(x) => Some(&mut x.children),
             Node::ListItem(x) => Some(&mut x.children),
             Node::Emphasis(x) => Some(&mut x.children),
+            Node::LeafDirective(x) | Node::TextDirective(x) => Some(&mut x.children),
             Node::Strong(x) => Some(&mut x.children),
             Node::Link(x) => Some(&mut x.children),
             Node::LinkReference(x) => Some(&mut x.children),
@@ -417,6 +425,7 @@ impl Node {
             Node::InlineMath(x) => x.position.as_ref(),
             Node::Delete(x) => x.position.as_ref(),
             Node::Emphasis(x) => x.position.as_ref(),
+            Node::LeafDirective(x) | Node::TextDirective(x) => x.position.as_ref(),
             Node::MdxTextExpression(x) => x.position.as_ref(),
             Node::FootnoteReference(x) => x.position.as_ref(),
             Node::Html(x) => x.position.as_ref(),
@@ -456,6 +465,7 @@ impl Node {
             Node::InlineMath(x) => x.position.as_mut(),
             Node::Delete(x) => x.position.as_mut(),
             Node::Emphasis(x) => x.position.as_mut(),
+            Node::LeafDirective(x) | Node::TextDirective(x) => x.position.as_mut(),
             Node::MdxTextExpression(x) => x.position.as_mut(),
             Node::FootnoteReference(x) => x.position.as_mut(),
             Node::Html(x) => x.position.as_mut(),
@@ -495,6 +505,7 @@ impl Node {
             Node::InlineMath(x) => x.position = position,
             Node::Delete(x) => x.position = position,
             Node::Emphasis(x) => x.position = position,
+            Node::LeafDirective(x) | Node::TextDirective(x) => x.position = position,
             Node::MdxTextExpression(x) => x.position = position,
             Node::FootnoteReference(x) => x.position = position,
             Node::Html(x) => x.position = position,
@@ -890,6 +901,33 @@ pub struct InlineCode {
     /// Positional info.
     #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
     pub position: Option<Position>,
+}
+
+/// Directive (text or leaf), from the generic directives proposal.
+///
+/// ```markdown
+/// > | :a[b]{#c .d e="f"}
+///     ^^^^^^^^^^^^^^^^^^
+/// ```
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Directive {
+    // Parent.
+    /// Content model: what the label holds.
+    pub children: Vec<Node>,
+    /// Positional info.
+    #[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+    pub position: Option<Position>,
+    /// Name.
+    pub name: String,
+    /// Attributes, in the order written: `id` for `#a`, `class` for `.a`,
+    /// and its name for any other, with character references in values
+    /// decoded. A name may come more than once.
+    pub attributes: Vec<(String, String)>,
+    /// Where the label is, with its brackets.
+    pub label: Option<Position>,
+    /// Where the attributes are, with their braces.
+    pub attributes_position: Option<Position>,
 }
 
 /// Math (phrasing).

@@ -11,7 +11,7 @@
 use crate::look::{
     contains_ignoring_case, depth_of, directive_closer, directive_opener, opening_tag, raw_end,
 };
-use crate::{BlockRule, Options};
+use crate::{Form, Options};
 
 /// A run of lines from one line that starts a block up to the next, without
 /// the blank lines after it.
@@ -43,10 +43,7 @@ impl<'a> Split<'a> {
             text,
             math: options.math,
             html: options.html,
-            directives: options
-                .blocks
-                .iter()
-                .any(|rule| matches!(rule, BlockRule::Directive { .. })),
+            directives: options.draws_any(Form::Container),
             at: at.min(text.len()),
             line,
         }

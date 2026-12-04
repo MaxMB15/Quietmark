@@ -30,7 +30,7 @@ export type TaskToggle = (pos: number) => Command;
 // A press on a drawing belongs to the widget, so the editor neither places
 // a caret of its own nor holds the markers. The caret goes where the
 // drawing's source can be edited.
-function placeCaret(view: EditorView, pos: number): void {
+export function placeCaret(view: EditorView, pos: number): void {
   const { doc } = view.state;
   const at = Math.max(1, Math.min(pos, doc.content.size - 1));
   view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, at)).scrollIntoView());
@@ -107,6 +107,27 @@ export function glyphWidget(
         },
         { ...quiet, key: `formula:${glyph.source}`, stopEvent: () => true },
       );
+    case "directive": {
+      // A text directive no spec draws: its label, or its name.
+      const { directive } = glyph;
+      return Decoration.widget(
+        at,
+        (view, getPos) => {
+          const dom = element("span", "qm-directive qm-directive-plain", directive.label?.text || directive.name);
+          dom.dataset.kind = "directive";
+          dom.dataset.name = directive.name;
+          dom.dataset.form = directive.form;
+          dom.contentEditable = "false";
+          dom.addEventListener("mousedown", (event) => stepInside(view, getPos, event));
+          return dom;
+        },
+        {
+          ...quiet,
+          key: `directive:${directive.name}:${directive.label?.text ?? ""}`,
+          stopEvent: () => true,
+        },
+      );
+    }
     case "rule":
     case "block":
       return null;
@@ -164,6 +185,10 @@ export function blockWidget(block: DrawnBlock, at: number, back: number, hooks: 
       const dom = custom ?? defaultBlock(block);
       dom.classList.add("qm-block");
       dom.dataset.kind = block.kind;
+      if (block.kind === "directive") {
+        dom.dataset.name = block.directive.name;
+        dom.dataset.form = block.directive.form;
+      }
       dom.contentEditable = "false";
       dom.addEventListener("mousedown", (event) => {
         // A press on a link or a summary inside a drawing the app made is
@@ -235,8 +260,9 @@ export function defaultBlock(block: DrawnBlock): HTMLElement {
       dom.append(element("div", "qm-block-title", block.info), element("pre", "qm-block-source", block.source));
       break;
     case "directive":
-      dom.dataset.name = block.name;
-      dom.append(element("div", "qm-block-title", block.name), element("div", "qm-block-body", block.source));
+      dom.dataset.name = block.directive.name;
+      dom.dataset.form = block.directive.form;
+      dom.append(element("div", "qm-block-title", block.directive.name), element("div", "qm-block-body", block.source));
       break;
     case "html":
       dom.append(element("pre", "qm-block-source", block.source));

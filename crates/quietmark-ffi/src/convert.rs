@@ -7,9 +7,10 @@
 use quietmark::Utf16Map;
 
 use crate::types::{
-    Align, BlockKind, BlockRule, Change, CodeLine, DrawnBlock, Edit, FenceCode, Glyph, LineStyle,
-    Link, LinkDefinition, LinkTarget, Look, Marker, NoteDefinition, Options, SpanStyle, StyleSpan,
-    Table, TableRow, TextRange,
+    Align, Attribute, Attributes, BlockKind, BlockRule, Change, CodeLine, Directive, DirectiveRule,
+    DrawnBlock, Edit, FenceCode, Form, Glyph, Labelled, LineStyle, Link, LinkDefinition,
+    LinkTarget, Look, Mark, Marker, NoteDefinition, Options, SpanStyle, StyleSpan, Table, TableRow,
+    TextRange,
 };
 
 /// A count as the bindings carry it. A text past 4 GiB doesn't fit an
@@ -140,6 +141,37 @@ impl<'a> Units<'a> {
         }
     }
 
+    /// What of `look` meets `range`, ends included, each part whole: the
+    /// spans, lines, fences, code, tables and links whose range meets it,
+    /// and the markers whose range, reveal or drawn block meets it. The
+    /// definitions come whole. Only those parts are converted, which is
+    /// what a long block saves.
+    pub fn look_in(&self, look: &quietmark::Look, range: TextRange) -> Look {
+        let meets = |bytes: quietmark::Range| {
+            let units = self.range(bytes);
+            units.from <= range.to && units.to >= range.from
+        };
+        let lines = |first: usize, last: usize| {
+            quietmark::Range::new(self.line_bytes(first).from, self.line_bytes(last).to)
+        };
+        let part = quietmark::Look {
+            spans: kept(&look.spans, |span| meets(span.range)),
+            lines: kept(&look.lines, |line| meets(self.line_bytes(line.line))),
+            markers: kept(&look.markers, |marker| {
+                meets(marker.range)
+                    || marker.reveal.is_some_and(meets)
+                    || matches!(&marker.glyph, Some(quietmark::Glyph::Block(block))
+                        if meets(lines(block.first, block.last)))
+            }),
+            fences: kept(&look.fences, |fence| meets(lines(fence.first, fence.last))),
+            code: kept(&look.code, |code| meets(code.range)),
+            tables: kept(&look.tables, |table| meets(table.range)),
+            links: kept(&look.links, |link| meets(link.range)),
+            defines: look.defines.clone(),
+        };
+        self.look(&part)
+    }
+
     fn line(&self, line: &quietmark::LineLook) -> LineStyle {
         LineStyle {
             line: unit(line.line),
@@ -181,12 +213,15 @@ impl<'a> Units<'a> {
             quietmark::Glyph::Formula { source } => Glyph::Formula {
                 source: source.clone(),
             },
+            quietmark::Glyph::Directive(directive) => Glyph::Directive {
+                directive: self.directive(directive),
+            },
             quietmark::Glyph::Block(block) => {
                 let first = self.line_bytes(block.first);
                 let last = self.line_bytes(block.last);
                 Glyph::Block {
                     block: DrawnBlock {
-                        kind: block_kind(&block.kind),
+                        kind: self.block_kind(&block.kind),
                         source: block.source.clone(),
                         range: self.range(quietmark::Range::new(first.from, last.to)),
                         first_line: unit(block.first),
@@ -195,6 +230,52 @@ impl<'a> Units<'a> {
                     },
                 }
             }
+        }
+    }
+
+    fn block_kind(&self, kind: &quietmark::BlockKind) -> BlockKind {
+        match kind {
+            quietmark::BlockKind::Math => BlockKind::Math,
+            quietmark::BlockKind::Image { url, alt } => BlockKind::Image {
+                url: url.clone(),
+                alt: alt.clone(),
+            },
+            quietmark::BlockKind::Callout { kind } => BlockKind::Callout { kind: kind.clone() },
+            quietmark::BlockKind::Html => BlockKind::Html,
+            quietmark::BlockKind::Fence { info } => BlockKind::Fence { info: info.clone() },
+            quietmark::BlockKind::Directive(directive) => BlockKind::Directive {
+                name: directive.name.clone(),
+                attributes: after_name(directive),
+                directive: self.directive(directive),
+            },
+        }
+    }
+
+    pub fn directive(&self, directive: &quietmark::Directive) -> Directive {
+        let attributes = &directive.attributes;
+        Directive {
+            name: directive.name.clone(),
+            form: form_to(directive.form),
+            range: self.range(directive.range),
+            label: directive.label.as_ref().map(|label| Labelled {
+                text: label.text.clone(),
+                range: self.range(label.range),
+            }),
+            attributes: Attributes {
+                id: attributes.id.clone(),
+                classes: attributes.classes.clone(),
+                pairs: attributes
+                    .pairs
+                    .iter()
+                    .map(|(key, value)| Attribute {
+                        key: key.clone(),
+                        value: value.clone(),
+                    })
+                    .collect(),
+            },
+            raw_attributes: directive.raw_attributes.clone(),
+            body: directive.body.map(|body| self.range(body)),
+            caret: self.at(directive.caret),
         }
     }
 
@@ -237,20 +318,35 @@ fn span_style(style: &quietmark::SpanStyle) -> SpanStyle {
     }
 }
 
-fn block_kind(kind: &quietmark::BlockKind) -> BlockKind {
-    match kind {
-        quietmark::BlockKind::Math => BlockKind::Math,
-        quietmark::BlockKind::Image { url, alt } => BlockKind::Image {
-            url: url.clone(),
-            alt: alt.clone(),
-        },
-        quietmark::BlockKind::Callout { kind } => BlockKind::Callout { kind: kind.clone() },
-        quietmark::BlockKind::Html => BlockKind::Html,
-        quietmark::BlockKind::Fence { info } => BlockKind::Fence { info: info.clone() },
-        quietmark::BlockKind::Directive { name, attributes } => BlockKind::Directive {
-            name: name.clone(),
-            attributes: attributes.clone(),
-        },
+/// What follows a directive's name on its opening line, as the old
+/// `attributes` field gave it: its label in brackets, then its attributes.
+fn after_name(directive: &quietmark::Directive) -> String {
+    let label = directive
+        .label
+        .as_ref()
+        .map(|label| format!("[{}]", label.text))
+        .unwrap_or_default();
+    format!("{label}{}", directive.raw_attributes)
+}
+
+/// The items `keep` keeps, copied.
+fn kept<T: Clone>(items: &[T], keep: impl Fn(&T) -> bool) -> Vec<T> {
+    items.iter().filter(|item| keep(item)).cloned().collect()
+}
+
+pub fn form_to(form: quietmark::Form) -> Form {
+    match form {
+        quietmark::Form::Container => Form::Container,
+        quietmark::Form::Leaf => Form::Leaf,
+        quietmark::Form::Text => Form::Text,
+    }
+}
+
+pub fn form_from(form: Form) -> quietmark::Form {
+    match form {
+        Form::Container => quietmark::Form::Container,
+        Form::Leaf => quietmark::Form::Leaf,
+        Form::Text => quietmark::Form::Text,
     }
 }
 
@@ -260,6 +356,21 @@ fn block_kind(kind: &quietmark::BlockKind) -> BlockKind {
 pub fn bytes(map: &Utf16Map, units: usize, range: TextRange) -> Option<quietmark::Range> {
     let (from, to) = (range.from as usize, range.to as usize);
     (from <= to && to <= units).then(|| quietmark::Range::new(map.to_byte(from), map.to_byte(to)))
+}
+
+/// Marks in UTF-16 as the core counts them, in bytes, leaving out one off
+/// the text.
+pub fn marks_to_bytes(map: &Utf16Map, units: usize, marks: &[Mark]) -> Vec<quietmark::Mark> {
+    marks
+        .iter()
+        .filter_map(|mark| {
+            Some(quietmark::Mark {
+                id: mark.id.clone(),
+                range: bytes(map, units, mark.range)?,
+                kind: mark.kind.clone(),
+            })
+        })
+        .collect()
 }
 
 /// An edit from the core in UTF-16: its changes counted in the text before
@@ -327,6 +438,14 @@ pub fn options_from(options: &Options) -> quietmark::Options {
                 BlockRule::Directive { name } => quietmark::BlockRule::directive(name),
             })
             .collect(),
+        directives: options
+            .directives
+            .iter()
+            .map(|rule| quietmark::DirectiveRule {
+                name: rule.name.clone(),
+                forms: rule.forms.iter().copied().map(form_from).collect(),
+            })
+            .collect(),
         max_block: usize::try_from(options.max_block).unwrap_or(usize::MAX),
     }
 }
@@ -347,6 +466,14 @@ pub fn options_to(options: &quietmark::Options) -> Options {
                 quietmark::BlockRule::Directive { name } => {
                     BlockRule::Directive { name: name.clone() }
                 }
+            })
+            .collect(),
+        directives: options
+            .directives
+            .iter()
+            .map(|rule| DirectiveRule {
+                name: rule.name.clone(),
+                forms: rule.forms.iter().copied().map(form_to).collect(),
             })
             .collect(),
         max_block: u64::try_from(options.max_block).unwrap_or(u64::MAX),

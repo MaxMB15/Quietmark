@@ -7,12 +7,14 @@
 // notes which document the core holds, and anything that finds the core
 // holding another one gives it the text again before asking it anything.
 
-import type { Document, Options, Range } from "quietmark";
+import type { DirectiveRule, Document, Mark, Options, Range } from "quietmark";
 import type { Node } from "prosemirror-model";
 import { type EditorState, PluginKey } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import type { BlockDecorations } from "./decorations.js";
-import type { Block, DrawContext, Highlight } from "./draw.js";
+import type { DirectiveSpec } from "./directives.js";
+import type { Block, DrawContext, Highlight, MarkStyles } from "./draw.js";
+import type { MarksRecord } from "./history.js";
 import { offsetAt, textOf } from "./schema.js";
 import type { DrawHooks } from "./widgets.js";
 
@@ -36,6 +38,32 @@ export interface QuietmarkOptions extends DrawHooks {
    * text under the pointer. 250 by default.
    */
   heldMs?: number | undefined;
+  /**
+   * Directives the app draws. Each one's name and forms join the look's
+   * `directives`, and only these draw; any other directive stays source.
+   */
+  directives?: readonly DirectiveSpec[] | undefined;
+  /** The marks the text starts with. `setMarks` replaces them later. */
+  marks?: readonly Mark[] | undefined;
+  /** How each kind of mark looks. A kind left out draws with `.qm-mark` alone. */
+  markStyles?: MarkStyles | undefined;
+  /**
+   * The text or its marks changed through an edit: typing, a key, a paste,
+   * undo or redo, `insertMark`. Setting text or marks with `setMarkdown` or
+   * `setMarks` says nothing.
+   */
+  onChange?: ((change: QuietmarkChange) => void) | undefined;
+  /**
+   * The selection moved, as text offsets. After an edit it comes once,
+   * after `onChange`, and only if the selection moved.
+   */
+  onSelectionChange?: ((selection: Range) => void) | undefined;
+}
+
+/** What `onChange` reports: the whole text and its marks after the edit. */
+export interface QuietmarkChange {
+  text: string;
+  marks: Mark[];
 }
 
 /** What the plugin knows about an editor's state. */
@@ -53,6 +81,14 @@ export interface QuietmarkState {
   /** The editor is read-only, so everything draws as it reads. */
   reading: boolean;
   context: DrawContext;
+  /** The marks, in text order, where edits have moved them. */
+  marks: readonly Mark[];
+  /** What's left of marks an edit reached into, which goes next. */
+  trim: readonly Range[];
+  /** What edits did to the marks, which goes into the history next. */
+  record: MarksRecord | null;
+  /** The last change came from the app, not the user, so it says nothing. */
+  quiet: boolean;
 }
 
 /** What a transaction can tell the plugin through its meta. */
@@ -62,6 +98,18 @@ export interface QuietmarkMeta {
   reading?: boolean;
   /** New look options, which draw everything again. */
   options?: Partial<Options>;
+  /** The change came from the app: no events report it. */
+  quiet?: boolean;
+  /** Every mark, replacing the ones there were. */
+  marks?: readonly Mark[];
+  /** A mark to add, its range in the text after the transaction. */
+  mark?: Mark;
+  /**
+   * The plugin's own follow-up to an edit: it notes in the history what the
+   * edit did to the marks, and takes away what the edit left of the marks it
+   * reached into.
+   */
+  followUp?: boolean;
 }
 
 export const quietmarkKey = new PluginKey<QuietmarkState>("quietmark");
@@ -70,11 +118,32 @@ export const quietmarkKey = new PluginKey<QuietmarkState>("quietmark");
 export function coreOf(state: EditorState): Document | undefined {
   const drawn = quietmarkKey.getState(state);
   if (!drawn) return undefined;
-  if (drawn.head.doc !== state.doc) {
-    drawn.core.setText(textOf(state.doc));
-    drawn.head.doc = state.doc;
-  }
+  syncCore(drawn, state.doc);
   return drawn.core;
+}
+
+/** Gives the core `doc`'s text and `drawn`'s marks, unless it holds them. */
+export function syncCore(drawn: QuietmarkState, doc: Node): void {
+  if (drawn.head.doc === doc) return;
+  drawn.core.setText(textOf(doc));
+  // Setting the text clears the marks.
+  if (drawn.marks.length > 0) drawn.core.setMarks([...drawn.marks]);
+  drawn.head.doc = doc;
+}
+
+/**
+ * The look's options with the app's directives joined to `directives`. A
+ * spec's rule stands over a rule of the same name in `options`.
+ */
+export function withDirectives(
+  options: Partial<Options> | undefined,
+  specs: readonly DirectiveSpec[],
+): Partial<Options> | undefined {
+  if (specs.length === 0) return options;
+  const named = new Set(specs.map((spec) => spec.name));
+  const directives: DirectiveRule[] = (options?.directives ?? []).filter((rule) => !named.has(rule.name));
+  for (const spec of specs) directives.push({ name: spec.name, forms: [...spec.forms] });
+  return { ...options, directives };
 }
 
 /** The selection as text offsets. */

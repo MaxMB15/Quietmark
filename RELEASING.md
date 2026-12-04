@@ -155,5 +155,5 @@ The Rust crates aren't on crates.io, and each sets `publish = false`, so
 `cargo publish` refuses them. The workspace swaps in a patched markdown
 1.0.0 from `vendor/` through `[patch.crates-io]`, and Cargo applies that
 patch only inside this workspace. A published `quietmark` crate would
-build against the unpatched markdown and lose the three fixes that
-`vendor/README.md` describes.
+build against the unpatched markdown, which lacks the directives and the
+three fixes that `vendor/README.md` describes, and wouldn't compile.

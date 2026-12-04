@@ -12,6 +12,7 @@
       <h1>Quietmark</h1>
       <p class="hint">Live preview that never rewrites the Markdown.</p>
       <div class="controls">
+        <button type="button" id="pill">Add pill</button>
         <button type="button" id="theme" aria-pressed="false">Dark</button>
         <button type="button" id="readonly" aria-pressed="false">Read-only</button>
         <button type="button" id="source" aria-pressed="true">Source</button>
@@ -27,6 +28,10 @@
           <span id="bytes"></span>
         </div>
         <pre id="markdown"></pre>
+        <div class="source-head">
+          <span>The pills, kept beside it</span>
+        </div>
+        <pre id="marks"></pre>
       </section>
     </main>
     <p class="status" id="status" role="status"></p>

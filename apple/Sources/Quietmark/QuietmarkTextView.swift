@@ -444,7 +444,7 @@ open class QuietmarkTextView: UITextView {
         for index in model.blocks(touching: NSRange(location: location, length: 0)) {
             let base = model.base(ofBlock: index)
             guard base < location, location < model.blocks[index].range.end else { continue }
-            let look = model.look(ofBlock: index)
+            let look = model.look(ofBlock: index, in: NSRange(location: location, length: 0))
             let across = { (range: NSRange) -> Bool in range.location < location && location < range.end }
             if look.markers.contains(where: { marker in
                 if case .block? = marker.glyph { return false }
