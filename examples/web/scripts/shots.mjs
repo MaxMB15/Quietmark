@@ -3,7 +3,8 @@
 
 // Takes screenshots of the example page in a headless browser: markers
 // revealed one token at a time, a task's box, a table as a grid, blocks the
-// page draws, and the dark look. Run it after `pnpm build` at the top:
+// page draws, its directives and pills, and the dark look. Run it after
+// `pnpm build` at the top:
 //
 //   pnpm shots [folder]
 //
@@ -89,6 +90,14 @@ try {
   await lines("blocks-math", "A formula like", "![The quiet mark]");
   await caret("\\int_0^1");
   await lines("blocks-math-caret", "A formula like", "![The quiet mark]");
+
+  // Directives the page draws, one in each form, and pills over names;
+  // then the caret in the panel, which shows its source.
+  await away();
+  await lines("directives", "The page draws these", "And a tag sits");
+  await lines("pills", "Pills are marks");
+  await caret("A directive wraps");
+  await lines("directives-caret", "The page draws these", "And a tag sits");
 
   // The whole page, light and dark.
   await away();

@@ -113,7 +113,7 @@ export function glyphWidget(
       return Decoration.widget(
         at,
         (view, getPos) => {
-          const dom = element("span", "qm-directive", directive.label?.text || directive.name);
+          const dom = element("span", "qm-directive qm-directive-plain", directive.label?.text || directive.name);
           dom.dataset.kind = "directive";
           dom.dataset.name = directive.name;
           dom.dataset.form = directive.form;
