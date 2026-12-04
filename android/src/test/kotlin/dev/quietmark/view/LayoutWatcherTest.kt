@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config
  * the editor's spans an edit only moves along.
  */
 @RunWith(QuietmarkTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [24, 29, 33, 35])
 class LayoutWatcherTest {
     /** Stands in for the layout's watcher, and notes what reaches it. */
     private class Layout : TextWatcher, SpanWatcher {

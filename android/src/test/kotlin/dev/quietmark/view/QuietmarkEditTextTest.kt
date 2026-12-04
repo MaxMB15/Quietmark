@@ -309,6 +309,7 @@ class QuietmarkEditTextTest {
      * one for all the text.
      */
     @Test
+    @Config(sdk = [24, 29, 33, 35])
     fun typingKeepsTheLayout() {
         for (placeholder in listOf(null, "Write something")) {
             val view = editor("one\n\ntwo") { it.placeholder = placeholder }
@@ -330,6 +331,7 @@ class QuietmarkEditTextTest {
      * along has to lay out as a fresh view does.
      */
     @Test
+    @Config(sdk = [24, 29, 33, 35])
     fun editsAllOverANote() {
         val random = Random(20_261_204)
         val view = scrollingEditor(MIXED + "\n" + MIXED)
@@ -393,6 +395,7 @@ class QuietmarkEditTextTest {
      * put in place of its own before the next edit.
      */
     @Test
+    @Config(sdk = [24, 29, 33, 35])
     fun aNewLayoutIsWatchedToo() {
         val view = editor(MIXED)
         val first = view.layout
