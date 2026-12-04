@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import android.text.Spanned
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -455,6 +456,95 @@ class HostingTest {
         cardStays()
         frames(view)
         assertEquals(scrolled, view.scrollY)
+    }
+
+    /**
+     * Of the lines in sight that keep every card, the caret takes the one
+     * nearest where Android would put it, even back toward the edge it
+     * came from.
+     */
+    @Test
+    fun aDragPutsTheCaretOnTheNearestLine() {
+        val box = Box(activity, 0, 120)
+        val before = (1..20).joinToString("\n\n") { "Line $it" }
+        val after = (21..60).joinToString("\n\n") { "Line $it" }
+        val text = "# Title\n\n$before\n\n$$\nx^2\n$$\n\n$after"
+        val view = editor(text, block = { if (math(it)) box else null })
+        assertTrue(view.requestFocus())
+        view.setSelection(0)
+        frames(view)
+        val layout = view.layout
+        val cardLine = layout.getLineForOffset(text.indexOf("$$"))
+        val top = layout.getLineTop(cardLine)
+        val space = view.height - view.extendedPaddingTop - view.extendedPaddingBottom
+        // The caret's line is a heading, taller than a plain line, so
+        // Android looks far enough in to land on the card with the line
+        // above the card still in sight.
+        val tall = layout.getLineTop(1) - layout.getLineTop(0)
+        val slack = minOf(tall / 2, space / 4)
+        val scrolled = top + 5 - slack - tall
+        val lineAbove = cardLine - 1
+        val aboveTall = layout.getLineTop(cardLine) - layout.getLineTop(lineAbove)
+        assertTrue("the line above the card is in sight", layout.getLineTop(lineAbove) >= scrolled + aboveTall / 2)
+
+        view.scrollTo(0, scrolled - 80)
+        frames(view)
+        drag(view, -80f)
+        assertEquals(scrolled, view.scrollY)
+        assertEquals(layout.getLineStart(lineAbove), view.selectionStart)
+        assertSame(box, card(view).mark.card?.hosted)
+        assertSame(layer, box.parent)
+        frames(view)
+        assertEquals(scrolled, view.scrollY)
+    }
+
+    /**
+     * When a card fills the view, no line in sight keeps every card, so
+     * the caret stays out of sight and the text stays where the drag left
+     * it, until a key moves the caret.
+     */
+    @Test
+    fun aDragOverATallCardLeavesTheCaret() {
+        val box = Box(activity, 0, HEIGHT + 300)
+        val before = (1..20).joinToString("\n\n") { "Line $it" }
+        val after = (21..60).joinToString("\n\n") { "Line $it" }
+        val text = "$before\n\n$$\nx^2\n$$\n\n$after"
+        val view = editor(text, block = { if (math(it)) box else null })
+        assertTrue(view.requestFocus())
+        view.setSelection(0)
+        frames(view)
+        val top = view.layout.getLineTop(view.layout.getLineForOffset(text.indexOf("$$")))
+        val scrolled = top + 50
+
+        view.scrollTo(0, scrolled - 80)
+        frames(view)
+        drag(view, -80f)
+        assertEquals(scrolled, view.scrollY)
+        assertEquals(0, view.selectionStart)
+        assertSame(box, card(view).mark.card?.hosted)
+        assertSame(layer, box.parent)
+        assertEquals(cardTop(view, card(view)), box.translationY)
+        frames(view)
+        assertEquals(scrolled, view.scrollY)
+        assertEquals(0, view.selectionStart)
+
+        // The keyboard showing and hiding keeps the scroll too.
+        for (tall in listOf(HEIGHT - 200, HEIGHT)) {
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(tall, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, WIDTH, tall)
+            frames(view)
+            assertEquals(scrolled, view.scrollY)
+        }
+
+        // A key that moves the caret brings it back into sight.
+        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
+        frames(view)
+        assertEquals(1, view.selectionStart)
+        assertTrue(view.scrollY <= view.layout.getLineTop(0))
     }
 
     /**

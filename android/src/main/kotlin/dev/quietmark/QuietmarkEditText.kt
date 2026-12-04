@@ -688,7 +688,9 @@ open class QuietmarkEditText @JvmOverloads constructor(
      * After a drag leaves the caret out of sight, Android moves it to the
      * start of the first line in sight, or the end of the last. On a
      * card's line the card would show its source and move the lines under
-     * it, so the caret goes on past the card to a line that keeps it.
+     * it, so the caret takes the nearest line in sight that keeps every
+     * card. With none, it stays out of sight and the text keeps its
+     * scroll until the caret moves.
      */
     override fun moveCursorToVisibleOffset(): Boolean {
         val layout = layout
@@ -711,28 +713,30 @@ open class QuietmarkEditText @JvmOverloads constructor(
             return if (above) min(left, right) else max(left, right)
         }
         fun keepsCards(offset: Int) = model.flips(null, Utf16Range.caret(offset)).none { it.wholeLines }
-        val first = layout.getLineForVertical(if (above) scrollY + slack + tall else scrollY + space - slack - tall)
-        if (keepsCards(offset(first))) return super.moveCursorToVisibleOffset()
-        val step = if (above) 1 else -1
-        var line = first + step
-        while (line in 0 until layout.lineCount) {
+        val target = if (above) scrollY + slack + tall else scrollY + space - slack - tall
+        if (keepsCards(offset(layout.getLineForVertical(target)))) return super.moveCursorToVisibleOffset()
+        var nearest = -1
+        var distance = Int.MAX_VALUE
+        for (line in layout.getLineForVertical(scrollY)..layout.getLineForVertical(scrollY + space)) {
             val top = layout.getLineTop(line)
             val bottom = layout.getLineTop(line + 1)
+            // In sight with room to spare, as TextView wants a caret's line.
             val margin = min((bottom - top) / 2, space / 4)
-            if (top < scrollY + margin || bottom > scrollY + space - margin) {
-                // Past the far edge, every line in sight is a card's.
-                if (above && bottom > scrollY + space - margin) break
-                if (below && top < scrollY + margin) break
-            } else {
-                val offset = offset(line)
-                if (keepsCards(offset)) {
-                    setSelection(offset)
-                    return true
-                }
-            }
-            line += step
+            if (top < scrollY + margin || bottom > scrollY + space - margin) continue
+            val away = max(top - target, target - bottom).coerceAtLeast(0)
+            // A tie goes to the line further in.
+            if (away > distance || (away == distance && !above)) continue
+            if (!keepsCards(offset(line))) continue
+            nearest = line
+            distance = away
         }
-        return super.moveCursorToVisibleOffset()
+        if (nearest < 0) {
+            // A pre-draw would scroll back to the caret.
+            keepScroll = true
+            return false
+        }
+        setSelection(offset(nearest))
+        return true
     }
 
     override fun computeScroll() {
