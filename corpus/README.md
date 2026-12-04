@@ -57,7 +57,7 @@ fence of four backticks can hold one of three.
 
 A view that can't pass a case yet skips it when the case's prose has a line
 `Pending: android, apple` naming it, among `web`, `apple` and `android`.
-The core runs every case.
+The core and its bindings run every case.
 
 ## What a view shows
 

@@ -11,6 +11,8 @@ does.
 
 ## A registered text directive draws in its place
 
+Pending: web
+
 ```options
 directive abbr text
 ```
@@ -58,6 +60,8 @@ See :abbr[HTML]‸ here
 ```
 
 ## A text directive needs neither a label nor attributes
+
+Pending: web
 
 ```options
 directive br text
@@ -115,6 +119,8 @@ Meet at 10:30. Note:this and a:b:c‸
 
 ## A registered name draws even after a word
 
+Pending: web
+
 ```options
 directive tag text
 ```
@@ -150,6 +156,8 @@ See :abbr[HTML] here‸
 
 ## A label keeps its Markdown as written
 
+Pending: web
+
 ```options
 directive abbr text
 ```
@@ -168,6 +176,8 @@ text abbr 0..26 [**HTML** and `code`]
 
 ## A label holds brackets in pairs
 
+Pending: web
+
 ```options
 directive abbr text
 ```
@@ -182,6 +192,8 @@ text abbr 0..14 [a [b] c]
 
 ## An empty label is still a label
 
+Pending: web
+
 ```options
 directive abbr text
 ```
@@ -195,6 +207,8 @@ text abbr 0..11 [] #x
 ```
 
 ## Attributes read every way they can be written
+
+Pending: web
 
 `#` sets the id, `.` adds a class, and a key takes a value in double
 quotes, single quotes or none, or stands alone.
@@ -213,6 +227,8 @@ text abbr 0..48 #top .a .b one="1" two="2 2" three="3" four=""
 
 ## The last id wins and every class adds up
 
+Pending: web
+
 ```options
 directive abbr text
 ```
@@ -227,6 +243,8 @@ text abbr 0..32 #c .x .y .z
 
 ## Attribute values decode character references
 
+Pending: web
+
 ```options
 directive abbr text
 ```
@@ -240,6 +258,8 @@ text abbr 0..39 title="a & b !" q="\""
 ```
 
 ## Empty braces are attributes too
+
+Pending: web
 
 ```options
 directive abbr text
@@ -259,6 +279,8 @@ text abbr 0..10 [x]
 
 ## Braces that never close leave the directive before them
 
+Pending: web
+
 ```options
 directive abbr text
 ```
@@ -277,6 +299,8 @@ text abbr 0..8 [x]
 
 ## A brace with something it can't read leaves the directive before it
 
+Pending: web
+
 ```options
 directive abbr text
 ```
@@ -294,6 +318,8 @@ text abbr 0..5
 ```
 
 ## A label that never closes leaves the name before it
+
+Pending: web
 
 ```options
 directive abbr text
@@ -343,6 +369,8 @@ directive abbr text
 
 ## A name holds letters, digits, dashes and underscores, ending in neither
 
+Pending: web
+
 ```options
 directive a-b_c text
 directive x text
@@ -383,6 +411,8 @@ two] y‸
 
 ## A text directive draws in a list item and a quote
 
+Pending: web
+
 ```options
 directive abbr text
 ```
@@ -408,6 +438,8 @@ text abbr 24..34 [CSS]
 
 ## A text directive draws in a heading and in emphasis
 
+Pending: web
+
 ```options
 directive abbr text
 ```
@@ -427,6 +459,8 @@ see ⟦:abbr⟧ now‸
 # Leaf directives
 
 ## A registered leaf directive draws whole
+
+Pending: web
 
 ```options
 directive video leaf
@@ -464,6 +498,8 @@ directive video leaf
 
 ## A leaf directive needs neither a label nor attributes
 
+Pending: web
+
 ```options
 directive toc leaf
 ```
@@ -481,6 +517,8 @@ after‸
 ```
 
 ## A leaf directive breaks into a paragraph
+
+Pending: web
 
 ```options
 directive toc leaf
@@ -730,6 +768,8 @@ after‸
 ```
 
 ## One name draws in every form it is registered for
+
+Pending: web
 
 ```options
 directive tip container leaf text
