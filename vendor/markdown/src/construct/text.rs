@@ -10,6 +10,7 @@
 //! * [Autolink][crate::construct::autolink]
 //! * [Character escape][crate::construct::character_escape]
 //! * [Character reference][crate::construct::character_reference]
+//! * [Directive (text)][crate::construct::directive]
 //! * [Raw (text)][crate::construct::raw_text] (code (text), math (text))
 //! * [GFM: Label start (footnote)][crate::construct::gfm_label_start_footnote]
 //! * [GFM: Task list item check][crate::construct::gfm_task_list_item_check]
@@ -51,6 +52,12 @@ const MARKERS: [u8; 16] = [
     b'~',  // `attention` (gfm strikethrough)
 ];
 
+/// Characters that can start something in text, with directives on.
+const MARKERS_DIRECTIVE: [u8; 17] = [
+    b'!', b'$', b'&', b'*', b':', b'<', b'H', b'W', b'[', b'\\', b']', b'_', b'`', b'h', b'w',
+    b'{', b'~',
+];
+
 /// Start of text.
 ///
 /// There is a slightly weird case where task list items have their check at
@@ -62,7 +69,11 @@ const MARKERS: [u8; 16] = [
 ///     ^
 /// ```
 pub fn start(tokenizer: &mut Tokenizer) -> State {
-    tokenizer.tokenize_state.markers = &MARKERS;
+    tokenizer.tokenize_state.markers = if tokenizer.parse_state.options.constructs.directive_text {
+        &MARKERS_DIRECTIVE
+    } else {
+        &MARKERS
+    };
     tokenizer.attempt(
         State::Next(StateName::TextBefore),
         State::Next(StateName::TextBefore),
@@ -114,6 +125,13 @@ pub fn before(tokenizer: &mut Tokenizer) -> State {
             State::Retry(StateName::AttentionStart)
         }
         // `autolink`, `html_text` (order does not matter), `mdx_jsx_text` (order matters).
+        Some(b':') => {
+            tokenizer.attempt(
+                State::Next(StateName::TextBefore),
+                State::Next(StateName::TextBeforeData),
+            );
+            State::Retry(StateName::DirectiveTextStart)
+        }
         Some(b'<') => {
             tokenizer.attempt(
                 State::Next(StateName::TextBefore),

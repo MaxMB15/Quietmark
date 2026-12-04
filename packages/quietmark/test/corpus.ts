@@ -8,13 +8,14 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BlockRule, Options, Range } from "../src/index.js";
+import type { BlockRule, Form, Look, Mark, Options, Range } from "../src/index.js";
 
 // A path, not a URL: under jsdom the page's URL class isn't the one Node's
 // path calls accept.
 export const CORPUS = join(dirname(fileURLToPath(import.meta.url)), "../../../corpus");
 const CARET = "‸";
-const KINDS = ["options", "text", "view", "keys", "expect"];
+const KINDS = ["options", "text", "view", "keys", "expect", "marks", "directives"];
+const VIEWS = ["web", "apple", "android"];
 
 export interface Step {
   kind: string;
@@ -27,6 +28,8 @@ export interface Case {
   file: string;
   name: string;
   steps: Step[];
+  /** The views its prose's `Pending:` line names, which skip it. */
+  pending: string[];
 }
 
 export function corpusCases(): Case[] {
@@ -54,7 +57,16 @@ export function parse(source: string, file: string): Case[] {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index] ?? "";
     if (line.startsWith("## ")) {
-      cases.push({ file, name: line.slice(3).trim(), steps: [] });
+      cases.push({ file, name: line.slice(3).trim(), steps: [], pending: [] });
+      continue;
+    }
+    if (line.startsWith("Pending:")) {
+      const views = line.slice(8).split(",").map((view) => view.trim());
+      const unknown = views.find((view) => !VIEWS.includes(view));
+      if (unknown !== undefined) {
+        throw new Error(`corpus/${file}:${index + 1}: a view it doesn't know: ${unknown}`);
+      }
+      cases.at(-1)?.pending.push(...views);
       continue;
     }
     const ticks = fenceTicks(line);
@@ -129,11 +141,89 @@ export function readOptions(
     else if (word === "message") options = structuredClone(presets.message);
     else if (word === "no-blocks") options.blocks = [];
     else if (word === "fence" && rest) options.blocks.push({ fence: rest } satisfies BlockRule);
-    else if (word === "directive" && rest) options.blocks.push({ directive: rest });
+    else if (word === "directive" && rest) {
+      const [name = "", ...forms] = rest.split(/\s+/);
+      const known: Form[] = ["container", "leaf", "text"];
+      const unknown = forms.find((form) => !known.includes(form as Form));
+      if (unknown !== undefined) throw new Error(`a directive form it doesn't know: ${unknown}`);
+      if (forms.length === 0) options.blocks.push({ directive: name });
+      else options.directives.push({ name, forms: forms as Form[] });
+    }
     else if (word === "max_block" && /^\d+$/.test(rest)) options.maxBlock = Number(rest);
     else if (switches[word] && on !== undefined) {
       (options as unknown as Record<string, boolean>)[switches[word]] = on;
     } else throw new Error(`an option it doesn't know: ${line}`);
   }
   return options;
+}
+
+/** The UTF-16 offset of the character at `at`, counting characters. */
+function unitAt(text: string, at: number): number {
+  let units = 0;
+  let chars = 0;
+  for (const char of text) {
+    if (chars === at) return units;
+    units += char.length;
+    chars++;
+  }
+  if (chars === at) return units;
+  throw new Error(`past the text's end: ${at}`);
+}
+
+/** How many characters come before the UTF-16 offset `at`. */
+function charsTo(text: string, at: number): number {
+  return [...text.slice(0, at)].length;
+}
+
+/** The marks a `marks` fence sets, one per line as `id from..to kind`, counting characters. */
+export function readMarks(text: string, body: string): Mark[] {
+  return body
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line)
+    .map((line) => {
+      const match = /^(\S+) (\d+)\.\.(\d+) (\S+)$/.exec(line);
+      if (!match) throw new Error(`a mark it can't read: ${line}`);
+      const [, id = "", from = "", to = "", kind = ""] = match;
+      return { id, kind, range: { from: unitAt(text, Number(from)), to: unitAt(text, Number(to)) } };
+    });
+}
+
+/** The marks as a `marks` fence writes them. */
+export function showMarks(text: string, marks: Mark[]): string {
+  return marks
+    .map((mark) => `${mark.id} ${charsTo(text, mark.range.from)}..${charsTo(text, mark.range.to)} ${mark.kind}`)
+    .join("\n");
+}
+
+/**
+ * The directives a look draws, one per line in text order, as a
+ * `directives` fence writes them: form, name, range in characters, then the
+ * label in brackets, `#id`, each `.class` and each `key="value"`.
+ */
+export function showDirectives(text: string, look: Look): string {
+  const found = look.markers.flatMap((marker) => {
+    const glyph = marker.glyph;
+    if (glyph?.kind === "directive") return [glyph.directive];
+    if (glyph?.kind === "block" && glyph.block.kind === "directive") return [glyph.block.directive];
+    return [];
+  });
+  found.sort((a, b) => a.range.from - b.range.from);
+  const quoted = (value: string) =>
+    value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n");
+  const lines: string[] = [];
+  let last: Range | undefined;
+  for (const directive of found) {
+    const { from, to } = directive.range;
+    if (last && last.from === from && last.to === to) continue;
+    last = directive.range;
+    let line = `${directive.form} ${directive.name} ${charsTo(text, from)}..${charsTo(text, to)}`;
+    if (directive.label) line += ` [${directive.label.text}]`;
+    const { id, classes, pairs } = directive.attributes;
+    if (id !== null) line += ` #${id}`;
+    for (const name of classes) line += ` .${name}`;
+    for (const [key, value] of pairs) line += ` ${key}="${quoted(value)}"`;
+    lines.push(line);
+  }
+  return lines.join("\n");
 }

@@ -295,3 +295,193 @@ fn a_run_of_blocks_is_cut_to_the_blocks_there_are() {
     assert_eq!(document.blocks_in(5, 9), Vec::new());
     assert_eq!(document.blocks_in(2, 1), Vec::new());
 }
+
+fn drawing(rules: &[(&str, &[Form])]) -> Options {
+    let mut options = note_options();
+    options.directives = rules
+        .iter()
+        .map(|(name, forms)| DirectiveRule {
+            name: (*name).into(),
+            forms: forms.to_vec(),
+        })
+        .collect();
+    options
+}
+
+fn directives(look: &Look) -> Vec<Directive> {
+    look.markers
+        .iter()
+        .filter_map(|marker| match &marker.glyph {
+            Some(Glyph::Directive { directive }) => Some(directive.clone()),
+            Some(Glyph::Block { block }) => match &block.kind {
+                BlockKind::Directive { directive, .. } => Some(directive.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_text_directive_counts_in_utf16() {
+    // The emoji takes two units, so the directive starts at 3.
+    let text = "😀 :abbr[HT]{#x .a k=&amp;} and :br";
+    let document = Document::new(
+        text.into(),
+        drawing(&[("abbr", &[Form::Text]), ("br", &[Form::Text])]),
+    );
+    let found = directives(&document.look());
+    assert_eq!(
+        found[0],
+        Directive {
+            name: "abbr".into(),
+            form: Form::Text,
+            range: range(3, 27),
+            label: Some(Labelled {
+                text: "HT".into(),
+                range: range(9, 11),
+            }),
+            attributes: Attributes {
+                id: Some("x".into()),
+                classes: vec!["a".into()],
+                pairs: vec![Attribute {
+                    key: "k".into(),
+                    value: "&".into(),
+                }],
+            },
+            raw_attributes: "{#x .a k=&amp;}".into(),
+            body: None,
+            caret: 27,
+        }
+    );
+    assert_eq!(found[1].name, "br");
+    assert_eq!(found[1].range, range(32, 35));
+    assert_eq!(found[1].label, None);
+    // A block's own look counts from the block's start, which is the text's.
+    assert_eq!(directives(&document.block_look(0).expect("a block")), found);
+}
+
+#[test]
+fn a_leaf_directive_draws_as_a_block_in_utf16() {
+    let text = "😀\n\n::video[Intro]{src=a.mp4}\n\nafter";
+    let document = Document::new(text.into(), drawing(&[("video", &[Form::Leaf])]));
+    let look = document.look();
+    let block = look
+        .markers
+        .iter()
+        .find_map(|marker| match &marker.glyph {
+            Some(Glyph::Block { block }) => Some(block.clone()),
+            _ => None,
+        })
+        .expect("a directive block");
+    let BlockKind::Directive {
+        name,
+        attributes,
+        directive,
+    } = &block.kind
+    else {
+        panic!("not a directive block: {block:?}");
+    };
+    assert_eq!(name, "video");
+    assert_eq!(attributes, "[Intro]{src=a.mp4}");
+    assert_eq!(directive.form, Form::Leaf);
+    assert_eq!(directive.range.from, 4);
+    assert_eq!(block.first_line, 2);
+    // The second block's look counts from its own start.
+    let own = directives(&document.block_look(1).expect("a second block"));
+    assert_eq!(own[0].range.from, 0);
+    assert_eq!(
+        own[0].label.as_ref().map(|label| label.range),
+        Some(range(8, 13))
+    );
+}
+
+#[test]
+fn a_mark_moves_snaps_and_widens_in_utf16() {
+    let document = Document::new("😀 a @main.rs b".into(), note_options());
+    document.set_marks(vec![Mark {
+        id: "m".into(),
+        range: range(5, 13),
+        kind: "file".into(),
+    }]);
+    assert_eq!(document.snap(range(7, 7)), range(5, 5));
+    assert_eq!(document.snap(range(11, 11)), range(13, 13));
+    assert_eq!(document.widen(range(6, 6)), range(5, 13));
+    document.replace(range(0, 2), String::new());
+    assert_eq!(document.text(), " a @main.rs b");
+    assert_eq!(document.marks()[0].range, range(3, 11));
+    // A change that reaches into the mark takes all of it.
+    document.replace(range(2, 5), "x".into());
+    assert_eq!(document.text(), " ax b");
+    assert_eq!(document.marks(), Vec::new());
+}
+
+#[test]
+fn a_document_opened_with_marks_reads_as_one_given_them_after() {
+    let text = "😀 a *@main.rs* b\n\n```\nc".to_owned();
+    // Out of order, and one off the text, which is left out.
+    let marks = vec![
+        Mark {
+            id: "fence".into(),
+            range: range(19, 22),
+            kind: "file".into(),
+        },
+        Mark {
+            id: "off".into(),
+            range: range(40, 41),
+            kind: "file".into(),
+        },
+        Mark {
+            id: "m".into(),
+            range: range(5, 15),
+            kind: "file".into(),
+        },
+    ];
+    let opened = Document::with_marks(text.clone(), note_options(), marks.clone());
+    let set = Document::new(text, note_options());
+    set.set_marks(marks);
+    let ids: Vec<String> = opened.marks().into_iter().map(|mark| mark.id).collect();
+    assert_eq!(ids, ["m", "fence"]);
+    assert_eq!(opened.marks(), set.marks());
+    assert_eq!(opened.blocks(), set.blocks());
+    assert_eq!(opened.look(), set.look());
+    // The masked fence opens nothing, so `c` reads apart from it.
+    assert_eq!(opened.blocks().len(), 2);
+    assert_eq!(opened.look().spans, Vec::new());
+}
+
+#[test]
+fn insert_mark_replaces_the_selection_in_utf16() {
+    let document = Document::new("😀 see old now".into(), note_options());
+    document.insert_mark(range(7, 10), "f".into(), "file".into(), "@*é*".into());
+    assert_eq!(document.text(), "😀 see @*é* now");
+    assert_eq!(document.utf16_len(), 15);
+    assert_eq!(
+        document.marks(),
+        vec![Mark {
+            id: "f".into(),
+            range: range(7, 11),
+            kind: "file".into(),
+        }]
+    );
+    // The stars in the mark style nothing.
+    assert_eq!(document.look().spans, Vec::new());
+    // Backspace at its end takes all of it, and the map keeps up.
+    let edit = document
+        .key(range(11, 11), Key::Backspace)
+        .expect("an edit");
+    assert_eq!(edit.changes[0].range, range(7, 11));
+    document.apply(edit);
+    assert_eq!(document.text(), "😀 see  now");
+    assert_eq!(document.utf16_len(), 11);
+    // Empty text, or a selection off the text, changes nothing.
+    assert_eq!(
+        document.insert_mark(range(0, 0), "e".into(), "file".into(), String::new()),
+        Changed::default()
+    );
+    assert_eq!(
+        document.insert_mark(range(9, 99), "e".into(), "file".into(), "x".into()),
+        Changed::default()
+    );
+    assert_eq!(document.marks(), Vec::new());
+}

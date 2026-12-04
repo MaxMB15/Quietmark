@@ -3,7 +3,7 @@
 use crate::event::{Event, Kind, Name};
 use crate::mdast::{
     AttributeContent, AttributeValue, AttributeValueExpression, Blockquote, Break, Code,
-    Definition, Delete, Emphasis, FootnoteDefinition, FootnoteReference, Heading, Html, Image,
+    Definition, Delete, Directive, Emphasis, FootnoteDefinition, FootnoteReference, Heading, Html, Image,
     ImageReference, InlineCode, InlineMath, Link, LinkReference, List, ListItem, Math,
     MdxFlowExpression, MdxJsxAttribute, MdxJsxExpressionAttribute, MdxJsxFlowElement,
     MdxJsxTextElement, MdxTextExpression, MdxjsEsm, Node, Paragraph, ReferenceKind, Root, Strong,
@@ -14,6 +14,7 @@ use crate::unist::{Point, Position};
 use crate::util::{
     character_reference::{
         decode as decode_character_reference, parse as parse_character_reference,
+        parse_with as parse_character_references,
     },
     infer::{gfm_table_align, list_item_loose, list_loose},
     mdx_collect::{collect, Result as CollectResult},
@@ -93,6 +94,8 @@ struct CompileContext<'a> {
     // Fields used by handlers to track the things they need to track to
     // compile markdown.
     character_reference_marker: u8,
+    directive_attributes: Vec<(String, String)>,
+    directive_attributes_inside: bool,
     gfm_table_inside: bool,
     hard_break_after: bool,
     heading_setext_text_after: bool,
@@ -130,6 +133,8 @@ impl<'a> CompileContext<'a> {
             events,
             bytes,
             character_reference_marker: 0,
+            directive_attributes: vec![],
+            directive_attributes_inside: false,
             gfm_table_inside: false,
             hard_break_after: false,
             heading_setext_text_after: false,
@@ -292,6 +297,9 @@ fn enter(context: &mut CompileContext) -> Result<(), message::Message> {
         Name::CodeIndented => on_enter_code_indented(context),
         Name::CodeText => on_enter_code_text(context),
         Name::Definition => on_enter_definition(context),
+        Name::DirectiveLeaf | Name::DirectiveText => on_enter_directive(context),
+        Name::DirectiveLabel => on_enter_directive_label(context),
+        Name::DirectiveAttributes => on_enter_directive_attributes(context),
         Name::Emphasis => on_enter_emphasis(context),
         Name::Frontmatter => on_enter_frontmatter(context),
         Name::GfmAutolinkLiteralEmail
@@ -343,6 +351,8 @@ fn exit(context: &mut CompileContext) -> Result<(), message::Message> {
         | Name::BlockQuote
         | Name::CharacterReference
         | Name::Definition
+        | Name::DirectiveLeaf
+        | Name::DirectiveText
         | Name::Emphasis
         | Name::GfmFootnoteDefinition
         | Name::GfmStrikethrough
@@ -392,6 +402,13 @@ fn exit(context: &mut CompileContext) -> Result<(), message::Message> {
             on_exit_definition_id(context);
         }
         Name::DefinitionTitleString => on_exit_definition_title_string(context),
+        Name::DirectiveIdentifier => on_exit_directive_name(context),
+        Name::DirectiveLabel => on_exit_directive_label(context),
+        Name::DirectiveAttributes => on_exit_directive_attributes(context),
+        Name::DirectiveAttributeKey
+        | Name::DirectiveAttributeIdValue
+        | Name::DirectiveAttributeClassValue
+        | Name::DirectiveAttributeValue => on_exit_directive_attribute_part(context),
         Name::Frontmatter => on_exit_frontmatter(context)?,
         Name::GfmAutolinkLiteralEmail
         | Name::GfmAutolinkLiteralMailto
@@ -570,6 +587,102 @@ fn on_enter_definition(context: &mut CompileContext) {
         title: None,
         position: None,
     }));
+}
+
+/// Handle [`Enter`][Kind::Enter]:{[`DirectiveLeaf`][Name::DirectiveLeaf],[`DirectiveText`][Name::DirectiveText]}.
+fn on_enter_directive(context: &mut CompileContext) {
+    let directive = Directive {
+        children: vec![],
+        position: None,
+        name: String::new(),
+        attributes: vec![],
+        label: None,
+        attributes_position: None,
+    };
+    context.tail_push(if context.events[context.index].name == Name::DirectiveLeaf {
+        Node::LeafDirective(directive)
+    } else {
+        Node::TextDirective(directive)
+    });
+}
+
+/// The directive being compiled.
+fn directive_tail<'a>(context: &'a mut CompileContext) -> &'a mut Directive {
+    match context.tail_mut() {
+        Node::LeafDirective(directive) | Node::TextDirective(directive) => directive,
+        _ => unreachable!("expected directive on stack"),
+    }
+}
+
+/// Handle [`Enter`][Kind::Enter]:[`DirectiveLabel`][Name::DirectiveLabel].
+fn on_enter_directive_label(context: &mut CompileContext) {
+    let position = position_from_event(&context.events[context.index]);
+    directive_tail(context).label = Some(position);
+}
+
+/// Handle [`Enter`][Kind::Enter]:[`DirectiveAttributes`][Name::DirectiveAttributes].
+///
+/// What the attributes hold makes no nodes, so it goes to a buffer.
+fn on_enter_directive_attributes(context: &mut CompileContext) {
+    let position = position_from_event(&context.events[context.index]);
+    directive_tail(context).attributes_position = Some(position);
+    context.directive_attributes_inside = true;
+    context.buffer();
+}
+
+/// Handle [`Exit`][Kind::Exit]:[`DirectiveIdentifier`][Name::DirectiveIdentifier].
+fn on_exit_directive_name(context: &mut CompileContext) {
+    let name = Slice::from_position(
+        context.bytes,
+        &SlicePosition::from_exit_event(context.events, context.index),
+    )
+    .serialize();
+    directive_tail(context).name = name;
+}
+
+/// Handle [`Exit`][Kind::Exit]:[`DirectiveLabel`][Name::DirectiveLabel].
+fn on_exit_directive_label(context: &mut CompileContext) {
+    let end = context.events[context.index].point.to_unist();
+    if let Some(label) = directive_tail(context).label.as_mut() {
+        label.end = end;
+    }
+}
+
+/// Handle [`Exit`][Kind::Exit]:[`DirectiveAttributes`][Name::DirectiveAttributes].
+fn on_exit_directive_attributes(context: &mut CompileContext) {
+    context.resume();
+    context.directive_attributes_inside = false;
+    let end = context.events[context.index].point.to_unist();
+    let attributes = core::mem::take(&mut context.directive_attributes);
+    let directive = directive_tail(context);
+    directive.attributes = attributes;
+    if let Some(position) = directive.attributes_position.as_mut() {
+        position.end = end;
+    }
+}
+
+/// Handle [`Exit`][Kind::Exit]:{[`DirectiveAttributeKey`][Name::DirectiveAttributeKey],[`DirectiveAttributeIdValue`][Name::DirectiveAttributeIdValue],[`DirectiveAttributeClassValue`][Name::DirectiveAttributeClassValue],[`DirectiveAttributeValue`][Name::DirectiveAttributeValue]}.
+fn on_exit_directive_attribute_part(context: &mut CompileContext) {
+    let value = Slice::from_position(
+        context.bytes,
+        &SlicePosition::from_exit_event(context.events, context.index),
+    )
+    .serialize();
+    let attributes = &mut context.directive_attributes;
+    match context.events[context.index].name {
+        Name::DirectiveAttributeKey => attributes.push((value, String::new())),
+        Name::DirectiveAttributeIdValue => {
+            attributes.push(("id".into(), parse_character_references(&value, true)));
+        }
+        Name::DirectiveAttributeClassValue => {
+            attributes.push(("class".into(), parse_character_references(&value, true)));
+        }
+        _ => {
+            if let Some(last) = attributes.last_mut() {
+                last.1 = parse_character_references(&value, true);
+            }
+        }
+    }
 }
 
 /// Handle [`Enter`][Kind::Enter]:[`Emphasis`][Name::Emphasis].
@@ -1306,7 +1419,7 @@ fn on_exit_label_text(context: &mut CompileContext) {
 
 /// Handle [`Exit`][Kind::Exit]:[`LineEnding`][Name::LineEnding].
 fn on_exit_line_ending(context: &mut CompileContext) -> Result<(), message::Message> {
-    if context.heading_setext_text_after {
+    if context.heading_setext_text_after || context.directive_attributes_inside {
         // Ignore.
     }
     // Line ending position after hard break is part of it.
@@ -1329,6 +1442,7 @@ fn on_exit_line_ending(context: &mut CompileContext) -> Result<(), message::Mess
             | Node::Paragraph(_)
             | Node::Strong(_)
             | Node::Delete(_)
+            | Node::TextDirective(_)
     ) {
         context.index -= 1;
         on_enter_data(context);

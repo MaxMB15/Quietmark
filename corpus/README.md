@@ -40,10 +40,24 @@ The kinds:
   selection, after them.
 - `options` changes what the look draws for the rest of the case. Each case
   starts with a note's options.
+- `marks` sets the marks, ranges the app keeps whole, when it comes right
+  after the text, and after any other step says where they are. Each line
+  is a mark's id, its range in characters and its kind:
+  `file 4..12 file`. An empty one sets or expects none.
+- `directives` lists the directives the look draws, wherever the selection
+  is, one per line in text order: the form (`text`, `leaf` or
+  `container`), the name and the range in characters, then the label in
+  brackets as written, `#id`, each `.class` and each `key="value"` with
+  character references decoded. A `"` or `\` in a value is escaped with a
+  `\`.
 
 A fence's text is its lines joined with line breaks, with none after the
 last line, so a text that ends with a line break ends with an empty line. A
 fence of four backticks can hold one of three.
+
+A view that can't pass a case yet skips it when the case's prose has a line
+`Pending: android, apple` naming it, among `web`, `apple` and `android`.
+The core and its bindings run every case.
 
 ## What a view shows
 
@@ -58,7 +72,8 @@ A hidden marker that draws something shows as it:
 | A `<br>` | `↵` |
 | A footnote call | its number, as `⟦^1⟧` |
 | A formula in a sentence | `⟦formula⟧` |
-| A block drawn whole | its kind, as `⟦math⟧`, `⟦image⟧`, `⟦html⟧`, `⟦note⟧` for a `[!NOTE]` callout, `⟦mermaid⟧` for a fence the app draws, or `⟦:::cloze⟧` for a directive |
+| A block drawn whole | its kind, as `⟦math⟧`, `⟦image⟧`, `⟦html⟧`, `⟦note⟧` for a `[!NOTE]` callout, `⟦mermaid⟧` for a fence the app draws, `⟦:::cloze⟧` for a container directive or `⟦::video⟧` for a leaf one |
+| A text directive | its name, as `⟦:abbr⟧` |
 
 A view shows no styles, so `**bold**` with the caret off it shows as
 `bold`.
@@ -67,14 +82,18 @@ A view shows no styles, so `**bold**` with the caret off it shows as
 
 | Line | What it does |
 | --- | --- |
-| `Enter`, `Tab`, `Shift-Tab`, `Backspace` | Presses the key. Where Quietmark gives it no meaning, it does what a plain text box does: Enter and Tab type a line break or a tab, Backspace deletes the selection or the character before the caret, and Shift-Tab does nothing. |
-| `type milk` | Types each character in turn, replacing the selection. Quotes keep spaces at the ends: `type "- [ ] "`. |
+| `Enter`, `Tab`, `Shift-Tab`, `Backspace`, `Delete`, `Left`, `Right` | Presses the key. Where Quietmark gives it no meaning, it does what a plain text box does: Enter and Tab type a line break or a tab, Backspace and Delete delete the selection or the character before or after the caret, Left and Right move the caret a character or to the selection's end, and Shift-Tab does nothing. |
+| `type milk` | Types each character in turn, replacing the selection. Quotes keep spaces at the ends: `type "- [ ] "`. A character typed over part of a mark replaces all of it. |
+| `mark file file @main.rs` | Inserts a mark with that id and kind, then its text, in place of the selection, as a view's `insertMark` does. The caret goes after it. |
 | `Toggle` | Ticks or unticks the task on the caret's line, as a click on its box does. |
 
 ## Options
 
 One per line. A line can name a preset, `note` or `message`, turn a switch
 `on` or `off` (`fold_lines`, `bullets`, `tasks`, `math`, `images`, `html`),
-register a block the app draws (`fence mermaid`, `directive cloze`), drop
-every registered block with `no-blocks`, or set the longest block that
-reads as Markdown (`max_block 30`).
+register a block the app draws (`fence mermaid`, `directive cloze`), register
+a directive in the forms the app draws it (`directive abbr text leaf`, among
+`container`, `leaf` and `text`), drop every registered block with
+`no-blocks`, or set the longest block that reads as Markdown
+(`max_block 30`). `directive cloze` with no forms registers a container
+the old way, as a block rule.

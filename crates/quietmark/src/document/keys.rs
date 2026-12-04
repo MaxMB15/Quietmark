@@ -32,11 +32,19 @@ impl Document {
     /// What a key does at `selection`, as [`crate::key`] says for the whole
     /// text.
     pub fn key(&self, selection: Range, key: Key) -> Option<Edit> {
-        let text = self.text.as_str();
+        let text = self.source();
         let valid = selection.from <= selection.to
             && text.is_char_boundary(selection.from)
             && text.is_char_boundary(selection.to);
-        if !valid || (key == Key::Backspace && !selection.is_empty()) {
+        if !valid {
+            return None;
+        }
+        if let Some(edit) = self.mark_key(selection, key) {
+            return Some(edit);
+        }
+        if matches!(key, Key::Delete | Key::Left | Key::Right)
+            || (key == Key::Backspace && !selection.is_empty())
+        {
             return None;
         }
         // Enter over a selection reads the text without it, which can join
@@ -62,7 +70,7 @@ impl Document {
     /// Ticks or clears the task box on the line holding `at`, as
     /// [`crate::toggle_task`] says for the whole text.
     pub fn toggle_task(&self, at: usize) -> Option<Edit> {
-        let text = self.text.as_str();
+        let text = self.source();
         if !text.is_char_boundary(at) {
             return None;
         }
@@ -93,7 +101,7 @@ impl Document {
     /// tabs, with a list item's marker, a quote's mark or a footnote's
     /// label. Such a container starts on a line of its own block.
     fn held(&self, selection: Range) -> bool {
-        let text = self.text.as_str();
+        let text = self.source();
         let holding = self
             .blocks
             .partition_point(|block| block.range.from <= selection.from);
@@ -121,7 +129,7 @@ impl Document {
     /// a block's start, since without the selection the lines after it can
     /// go on that block. With it comes the lead to parse it after.
     fn window(&self, selection: Range, joins: bool) -> (Range, &'static str) {
-        let text = self.text.as_str();
+        let text = self.source();
         let bytes = text.as_bytes();
         let blocks = &self.blocks;
         let holding = blocks.partition_point(|block| {

@@ -4,12 +4,20 @@
 // Runs the whole corpus through a ProseMirror editor. Keys go through the
 // editor's own key handling, each `view` fence is compared with what the
 // page shows, and after every step the editor must still hold the text
-// byte for byte and draw what the core reads.
+// byte for byte and draw what the core reads. A case pending for the web
+// is skipped, and marks are left to such cases until the editor has them.
 
 import { describe, expect, test } from "vitest";
 import { type Key, messageOptions, noteOptions, type Options } from "quietmark";
 import { quietmarkKey } from "../src/index.js";
-import { carets, corpusCases, readOptions, withCarets, type Case } from "../../quietmark/test/corpus.js";
+import {
+  carets,
+  corpusCases,
+  readOptions,
+  showDirectives,
+  withCarets,
+  type Case,
+} from "../../quietmark/test/corpus.js";
 import { checkEditor, type Editor, makeEditor, press, shown, textAndSelection, toggle, type } from "./editor.js";
 
 const presets = () => ({ note: noteOptions(), message: messageOptions() });
@@ -19,6 +27,9 @@ const KEYS: Record<string, Key> = {
   Tab: "Tab",
   "Shift-Tab": "ShiftTab",
   Backspace: "Backspace",
+  Delete: "Delete",
+  Left: "Left",
+  Right: "Right",
 };
 
 function run(item: Case): void {
@@ -44,6 +55,12 @@ function run(item: Case): void {
       } else if (step.kind === "expect") {
         const { text, selection } = textAndSelection(editor.view);
         expect(withCarets(text, selection), where).toBe(step.body);
+      } else if (step.kind === "directives") {
+        const core = quietmarkKey.getState(editor.view.state)?.core;
+        if (!core) throw new Error(`${where}: no quietmark state`);
+        expect(showDirectives(core.text, core.look()), where).toBe(step.body);
+      } else if (step.kind === "marks") {
+        throw new Error(`${where}: the editor has no marks yet; mark the case pending for the web`);
       } else if (step.kind === "keys") {
         for (const raw of step.body.split("\n")) {
           const line = raw.trimEnd();
@@ -52,6 +69,8 @@ function run(item: Case): void {
             let typed = line.slice(5);
             if (typed.length >= 2 && typed.startsWith('"') && typed.endsWith('"')) typed = typed.slice(1, -1);
             type(editor.view, typed);
+          } else if (line.startsWith("mark ")) {
+            throw new Error(`${where}: the editor can't insert a mark yet; mark the case pending for the web`);
           } else if (line === "Toggle") {
             toggle(editor.view);
           } else {
@@ -76,6 +95,8 @@ describe("corpus through the editor", () => {
     expect(cases.length).toBeGreaterThan(50);
   });
   for (const item of cases) {
-    test(`${item.file}: ${item.name}`, () => run(item));
+    const name = `${item.file}: ${item.name}`;
+    if (item.pending.includes("web")) test.skip(name, () => run(item));
+    else test(name, () => run(item));
   }
 });

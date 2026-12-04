@@ -161,6 +161,13 @@ pub fn value_test(marker: u8) -> fn(&u8) -> bool {
 /// > If it’s ever needed to support HTML 5 (which is what normal markdown
 /// > uses), a boolean parameter can be added here.
 pub fn parse(value: &str) -> String {
+    parse_with(value, false)
+}
+
+/// Decode character references in a string, with the 2125 names from HTML 5
+/// when `html5` is on.
+/// A reference must end in `;`.
+pub fn parse_with(value: &str, html5: bool) -> String {
     let bytes = value.as_bytes();
     let mut index = 0;
     let len = bytes.len();
@@ -193,11 +200,11 @@ pub fn parse(value: &str) -> String {
             let value_end = value_start + value_index;
 
             // Non empty and terminated.
-            if value_index > 0 && bytes[value_end] == b';' {
+            if value_index > 0 && bytes.get(value_end) == Some(&b';') {
                 if let Some(decoded) = decode(
                     str::from_utf8(&bytes[value_start..value_end]).unwrap(),
                     marker,
-                    false,
+                    html5,
                 ) {
                     result.push_str(&value[start..index]);
                     result.push_str(&decoded);

@@ -14,7 +14,7 @@
 
 mod convert;
 
-use convert::{BlockLookJs, ChangedJs, EditJs, LookJs, OptionsJs, Units};
+use convert::{BlockLookJs, ChangedJs, EditJs, LookJs, MarkJs, OptionsJs, RangeJs, Units};
 use quietmark::{Key, Options, Range, Utf16Map};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -33,12 +33,19 @@ pub struct JsDocument {
 #[wasm_bindgen(js_class = Document)]
 impl JsDocument {
     /// A document for `text`. `options` defaults to the note preset, and a
-    /// field it leaves out keeps the note preset's value.
+    /// field it leaves out keeps the note preset's value. `marks`, if given,
+    /// are set as `setMarks` sets them, but the text reads only once.
     #[wasm_bindgen(constructor)]
-    pub fn new(text: &str, options: JsValue) -> Result<JsDocument, JsError> {
+    pub fn new(text: &str, options: JsValue, marks: JsValue) -> Result<JsDocument, JsError> {
         let options = options_from(options)?;
-        let document = quietmark::Document::new(text, options);
-        let map = Utf16Map::new(document.text());
+        let map = Utf16Map::new(text);
+        let marks: Vec<MarkJs> = if marks.is_undefined() || marks.is_null() {
+            Vec::new()
+        } else {
+            serde_wasm_bindgen::from_value(marks)?
+        };
+        let marks = marks.iter().map(|mark| mark.to_mark(&map)).collect();
+        let document = quietmark::Document::with_marks(text, options, marks);
         Ok(Self { document, map })
     }
 
@@ -91,9 +98,11 @@ impl JsDocument {
     }
 
     /// Replaces `from..to` with `insert`. A range past the text's end
-    /// changes nothing and returns an empty change.
+    /// changes nothing and returns an empty change. A range that reaches
+    /// into a mark takes the whole mark with it.
     pub fn replace(&mut self, from: usize, to: usize, insert: &str) -> Result<JsValue, JsError> {
         let range = Range::new(self.map.to_byte(from), self.map.to_byte(to));
+        let range = self.document.widen(range);
         let changed = self.document.replace(range, insert);
         self.remap();
         to_js(&ChangedJs::from(changed))
@@ -126,6 +135,68 @@ impl JsDocument {
         let edit = self.document.toggle_task(self.map.to_byte(at));
         self.edit_to_js(edit)
     }
+
+    /// The marks, in text order, where edits have moved them.
+    pub fn marks(&self) -> Result<JsValue, JsError> {
+        let marks: Vec<MarkJs> = self
+            .document
+            .marks()
+            .iter()
+            .map(|mark| MarkJs::new(mark, &self.map))
+            .collect();
+        to_js(&marks)
+    }
+
+    /// Replaces every mark. An empty mark, or one that overlaps an earlier
+    /// one, is dropped.
+    #[wasm_bindgen(js_name = setMarks)]
+    pub fn set_marks(&mut self, marks: JsValue) -> Result<JsValue, JsError> {
+        let marks: Vec<MarkJs> = serde_wasm_bindgen::from_value(marks)?;
+        let marks = marks.iter().map(|mark| mark.to_mark(&self.map)).collect();
+        to_js(&ChangedJs::from(self.document.set_marks(marks)))
+    }
+
+    /// The selection with each end inside a mark moved to the mark's
+    /// nearer edge.
+    pub fn snap(&self, from: usize, to: usize) -> Result<JsValue, JsError> {
+        let range = self.document.snap(self.range(from, to));
+        to_js(&self.range_to_js(range))
+    }
+
+    /// The range grown to take in each mark it reaches into.
+    pub fn widen(&self, from: usize, to: usize) -> Result<JsValue, JsError> {
+        let range = self.document.widen(self.range(from, to));
+        to_js(&self.range_to_js(range))
+    }
+
+    /// Replaces the selection at `from..to` with `text` as a mark of `id`
+    /// and `kind`, as a view's `insertMark` does. The selection widens over
+    /// the marks it reaches into first, and empty text changes nothing.
+    #[wasm_bindgen(js_name = insertMark)]
+    pub fn insert_mark(
+        &mut self,
+        from: usize,
+        to: usize,
+        id: &str,
+        kind: &str,
+        text: &str,
+    ) -> Result<JsValue, JsError> {
+        let changed = self
+            .document
+            .insert_mark(self.range(from, to), id, kind, text);
+        self.remap();
+        to_js(&ChangedJs::from(changed))
+    }
+
+    /// The text as it reads with the selection at `from..to`, as the free
+    /// `view` draws it, with the marks read as plain text.
+    pub fn view(&self, from: usize, to: usize) -> String {
+        quietmark::view(
+            self.document.text(),
+            &self.document.look(),
+            self.range(from, to),
+        )
+    }
 }
 
 impl JsDocument {
@@ -135,6 +206,10 @@ impl JsDocument {
 
     fn range(&self, from: usize, to: usize) -> Range {
         Range::new(self.map.to_byte(from), self.map.to_byte(to))
+    }
+
+    fn range_to_js(&self, range: Range) -> RangeJs {
+        Units::whole(&self.map).range(range)
     }
 
     fn edit_to_js(&self, edit: Option<quietmark::Edit>) -> Result<JsValue, JsError> {
@@ -219,12 +294,20 @@ fn key_from(name: &str) -> Result<Key, JsError> {
         "Tab" => Ok(Key::Tab),
         "ShiftTab" => Ok(Key::ShiftTab),
         "Backspace" => Ok(Key::Backspace),
+        "Delete" => Ok(Key::Delete),
+        "Left" => Ok(Key::Left),
+        "Right" => Ok(Key::Right),
         other => Err(JsError::new(&format!(
-            "unknown key {other:?}; expected Enter, Tab, ShiftTab or Backspace"
+            "unknown key {other:?}; expected Enter, Tab, ShiftTab, Backspace, Delete, Left or Right"
         ))),
     }
 }
 
+// A field the types mark optional is left out when it's empty, and one they
+// type `| null`, such as a directive's label, is null.
+const SERIALIZER: serde_wasm_bindgen::Serializer =
+    serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+
 fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsError> {
-    Ok(serde_wasm_bindgen::to_value(value)?)
+    Ok(value.serialize(&SERIALIZER)?)
 }

@@ -42,7 +42,7 @@ enum Cards {
         case .callout(let kind): return kind.prefix(1).uppercased() + kind.dropFirst()
         case .html: return "HTML"
         case .fence(let info): return info.isEmpty ? "Code" : info
-        case .directive(let name, _): return name
+        case .directive(let name, _, _): return name
         }
     }
 

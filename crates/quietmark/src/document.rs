@@ -15,6 +15,7 @@
 
 mod kept;
 mod keys;
+mod marks;
 mod split;
 #[cfg(test)]
 mod tests;
@@ -24,10 +25,11 @@ use std::ops::Range as Indexes;
 
 use crate::look::{self as reading, Labels, Read, could_use, identifier};
 use crate::{
-    Definitions, Edit, Fence, FenceCode, Glyph, LineLook, Link, LinkDefinition, Look, Marker,
-    NoteDefinition, Options, Range, Row, Span, Table,
+    BlockKind, Definitions, Edit, Fence, FenceCode, Glyph, LineLook, Link, LinkDefinition, Look,
+    Marker, NoteDefinition, Options, Range, Row, Span, Table,
 };
 use kept::{Keep, Kept, KeptRead};
+pub use marks::Mark;
 use split::{Piece, Split};
 
 /// How many times a block that reads as open takes in one more piece before
@@ -62,6 +64,11 @@ pub struct Document {
     /// The reads of blocks a change took away while their text stayed, for
     /// when it splits the same way again.
     kept: Kept,
+    /// The marks, in text order, none overlapping another.
+    marks: Vec<Mark>,
+    /// The text with each mark's bytes masked, which is what reads, or
+    /// `None` while there are no marks.
+    masked: Option<String>,
 }
 
 /// One block's look, counted from the block's start: offsets from
@@ -107,7 +114,24 @@ struct Run {
 
 impl Document {
     pub fn new(text: &str, options: Options) -> Self {
-        let mut document = Self {
+        let mut document = Self::unread(text, options);
+        document.read_all();
+        document
+    }
+
+    /// A document of `text` with `marks`, taken as [`Document::set_marks`]
+    /// takes them, but reading the text once rather than twice.
+    pub fn with_marks(text: &str, options: Options, marks: Vec<Mark>) -> Self {
+        let mut document = Self::unread(text, options);
+        document.marks = document.cleaned(marks);
+        document.masked = (!document.marks.is_empty()).then(|| marks::mask(text, &document.marks));
+        document.read_all();
+        document
+    }
+
+    /// A document of `text` with nothing read yet.
+    fn unread(text: &str, options: Options) -> Self {
+        Self {
             text: text.to_owned(),
             options,
             blocks: Vec::new(),
@@ -119,13 +143,26 @@ impl Document {
             counts: [0; 128],
             dollar: None,
             kept: Kept::default(),
-        };
-        document.read_all();
-        document
+            marks: Vec::new(),
+            masked: None,
+        }
     }
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// What reads: the text, with any marks masked.
+    fn source(&self) -> &str {
+        self.masked.as_deref().unwrap_or(&self.text)
+    }
+
+    /// The text from `from` to `to` as written, when a mark there makes it
+    /// differ from what reads.
+    fn written(&self, from: usize, to: usize) -> Option<&str> {
+        let masked = self.masked.as_deref()?;
+        let written = &self.text[from..to];
+        (masked[from..to] != *written).then_some(written)
     }
 
     pub fn options(&self) -> &Options {
@@ -149,10 +186,13 @@ impl Document {
         look
     }
 
-    /// Replaces the whole text and reads it all again.
+    /// Replaces the whole text and reads it all again. The marks go, since
+    /// nothing says where they'd be in it.
     pub fn set_text(&mut self, text: &str) -> Changed {
         let removed = self.blocks.len();
         text.clone_into(&mut self.text);
+        self.marks.clear();
+        self.masked = None;
         self.read_all();
         Changed {
             at: 0,
@@ -176,7 +216,9 @@ impl Document {
     }
 
     /// Replaces `range` with `insert`. A range past the text's end or off a
-    /// character's boundary changes nothing and returns an empty change.
+    /// character's boundary changes nothing and returns an empty change. A
+    /// range that touches a mark's inside widens over the whole mark, as
+    /// [`Document::widen`] says, and the mark goes.
     ///
     /// The blocks read again from the one before the change's line until a
     /// new block would start where an old one did after the change, since
@@ -186,6 +228,34 @@ impl Document {
         if !self.valid(range) || (range.is_empty() && insert.is_empty()) {
             return Changed::default();
         }
+        let range = self.widen(range);
+        let marks = self.mapped_marks(&[(range, insert.len())]);
+        self.splice(range, insert, marks)
+    }
+
+    /// Replaces `range`, already widened over the marks it touches, with
+    /// `insert`, and takes `marks` as the marks after it.
+    fn splice(&mut self, range: Range, insert: &str, marks: Vec<Mark>) -> Changed {
+        // The new text's marks mask what it reads, and only the inserted
+        // bytes can differ from the masked text before.
+        let masked_insert = if marks.is_empty() {
+            None
+        } else {
+            self.masked.get_or_insert_with(|| self.text.clone());
+            Some(marks::mask_part(insert, range.from, &marks))
+        };
+        self.marks = marks;
+        self.splice_read(range, insert, masked_insert)
+    }
+
+    /// Replaces `range` with `insert`, which reads as `masked_insert`, or
+    /// as itself with no marks left, and reads the blocks it changed.
+    fn splice_read(
+        &mut self,
+        range: Range,
+        insert: &str,
+        masked_insert: Option<String>,
+    ) -> Changed {
         // A change on a block's first line can join it to the block before,
         // as an indent or a deleted blank line does, so the reading starts
         // at the block before that line.
@@ -200,18 +270,24 @@ impl Document {
         };
         let after_held = at > 0 && self.held[at - 1];
 
-        let removed_text = &self.text[range.from..range.to];
+        let source = self.masked.as_deref().unwrap_or(&self.text);
+        let removed_text = &source[range.from..range.to];
         let lines_removed = removed_text.bytes().filter(|&byte| byte == b'\n').count();
         let lines_added = insert.bytes().filter(|&byte| byte == b'\n').count();
+        let reads = masked_insert.as_deref().unwrap_or(insert);
         for byte in removed_text.bytes().filter(u8::is_ascii) {
             let count = &mut self.counts[usize::from(byte)];
             *count = count.saturating_sub(1);
         }
-        for byte in insert.bytes().filter(u8::is_ascii) {
+        for byte in reads.bytes().filter(u8::is_ascii) {
             let count = &mut self.counts[usize::from(byte)];
             *count = count.saturating_add(1);
         }
         self.text.replace_range(range.from..range.to, insert);
+        match (&mut self.masked, &masked_insert) {
+            (Some(masked), Some(reads)) => masked.replace_range(range.from..range.to, reads),
+            _ => self.masked = None,
+        }
         let old_dollar = self.dollar;
         self.dollar = reading::stand_in_of(&self.counts);
 
@@ -293,11 +369,12 @@ impl Document {
                 continue;
             }
             let range = shift.range(block.range);
-            let text = &self.text[range.from..range.to];
+            let text = &self.source()[range.from..range.to];
             keep.push((
                 index,
                 Keep {
                     text: text.to_owned(),
+                    written: self.written(range.from, range.to).map(str::to_owned),
                     after: self.after(range.to).to_owned(),
                     after_held: match index {
                         0 => after_held,
@@ -320,9 +397,9 @@ impl Document {
     /// or any edit whose changes are in order and don't overlap. One that
     /// isn't, or that is off the text, changes nothing.
     pub fn apply(&mut self, edit: &Edit) -> Changed {
-        let (Some(first), Some(last)) = (edit.changes.first(), edit.changes.last()) else {
+        if edit.changes.is_empty() {
             return Changed::default();
-        };
+        }
         let mut after = 0;
         for change in &edit.changes {
             if change.range.from < after || !self.valid(change.range) {
@@ -330,16 +407,34 @@ impl Document {
             }
             after = change.range.to;
         }
+        // Each change widens over the marks it touches, as `replace` does,
+        // and changes that then meet go as one.
+        let mut changes: Vec<(Range, String)> = Vec::with_capacity(edit.changes.len());
+        for change in &edit.changes {
+            let range = self.widen(change.range);
+            match changes.last_mut() {
+                Some((last, insert)) if range.from < last.to => {
+                    last.to = last.to.max(range.to);
+                    insert.push_str(&change.insert);
+                }
+                _ => changes.push((range, change.insert.clone())),
+            }
+        }
         // One change over all of them, with the text between them kept,
         // reads each block once however many lines the edit touches.
         let mut insert = String::new();
-        let mut at = first.range.from;
-        for change in &edit.changes {
-            insert.push_str(&self.text[at..change.range.from]);
-            insert.push_str(&change.insert);
-            at = change.range.to;
+        let mut at = changes[0].0.from;
+        for (range, inserted) in &changes {
+            insert.push_str(&self.text[at..range.from]);
+            insert.push_str(inserted);
+            at = range.to;
         }
-        self.replace(Range::new(first.range.from, last.range.to), &insert)
+        let ranges: Vec<(Range, usize)> = changes
+            .iter()
+            .map(|(range, inserted)| (*range, inserted.len()))
+            .collect();
+        let marks = self.mapped_marks(&ranges);
+        self.splice(Range::new(changes[0].0.from, at), &insert, marks)
     }
 
     fn valid(&self, range: Range) -> bool {
@@ -352,14 +447,15 @@ impl Document {
     /// Reads every block, as a new document does.
     fn read_all(&mut self) {
         self.counts = [0; 128];
-        for byte in self.text.bytes().filter(u8::is_ascii) {
+        let source = self.masked.as_deref().unwrap_or(&self.text);
+        for byte in source.bytes().filter(u8::is_ascii) {
             self.counts[usize::from(byte)] += 1;
         }
         self.dollar = reading::stand_in_of(&self.counts);
         // The definitions are only known once every block is read, so the
         // reads start from the ones a look at each line finds, which is
         // nearly always all of them, and read again only when it missed.
-        self.labels = Labels::new(&scan_definitions(&self.text));
+        self.labels = Labels::new(&scan_definitions(self.source()));
         self.kept.clear();
         let run = self.read_run(&mut Kept::default(), 0, 0, false, |_, _| None);
         self.blocks = run.blocks;
@@ -394,7 +490,7 @@ impl Document {
         mut after_held: bool,
         mut meets: impl FnMut(usize, bool) -> Option<usize>,
     ) -> Run {
-        let mut split = Split::new(&self.text, &self.options, at, line);
+        let mut split = Split::new(self.source(), &self.options, at, line);
         let mut run = Run::default();
         while let Some(piece) = split.next() {
             if let Some(index) = meets(piece.from, after_held) {
@@ -472,9 +568,10 @@ impl Document {
         after_held: bool,
     ) -> (Read, Option<String>) {
         if !kept.is_empty() && to - from <= self.options.max_block {
-            let text = &self.text[from..to];
+            let text = &self.source()[from..to];
             let dollar = self.stand_in(text, self.dollar);
-            if let Some(taken) = kept.take(text, self.after(to), after_held, dollar) {
+            let written = self.written(from, to);
+            if let Some(taken) = kept.take(text, written, self.after(to), after_held, dollar) {
                 let read = Read {
                     look: taken.look,
                     calls: taken.calls,
@@ -494,10 +591,11 @@ impl Document {
     }
 
     fn read(&self, from: usize, to: usize, after_held: bool) -> Read {
-        let text = &self.text[from..to];
+        let text = &self.source()[from..to];
         let prefix = self.labels.prefix(text);
         reading::read(
             text,
+            &self.text[from..to],
             &self.options,
             &prefix,
             self.dollar,
@@ -514,7 +612,7 @@ impl Document {
     /// in any blank lines after it, and would read as reaching past its
     /// block every time.
     fn after(&self, to: usize) -> &str {
-        let rest = self.text.get(to..).unwrap_or("");
+        let rest = self.source().get(to..).unwrap_or("");
         if !rest.starts_with('\n') {
             return "";
         }
@@ -542,7 +640,7 @@ impl Document {
 
     fn block_text(&self, index: usize) -> &str {
         let range = self.blocks[index].range;
-        &self.text[range.from..range.to]
+        &self.source()[range.from..range.to]
     }
 
     /// After the blocks in `run` replaced `old`, reads again the other
@@ -872,7 +970,15 @@ fn place(into: &mut Look, look: &Look, at: usize, line: usize) {
                 block.first += line;
                 block.last += line;
                 block.caret += at;
+                if let BlockKind::Directive(directive) = &mut block.kind {
+                    directive.shift(at);
+                }
                 Some(Glyph::Block(block))
+            }
+            Some(Glyph::Directive(directive)) => {
+                let mut directive = directive.clone();
+                directive.shift(at);
+                Some(Glyph::Directive(directive))
             }
             glyph => glyph.clone(),
         };
