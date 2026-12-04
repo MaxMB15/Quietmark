@@ -161,6 +161,35 @@ impl JsDocument {
         let range = self.document.widen(self.range(from, to));
         to_js(&self.range_to_js(range))
     }
+
+    /// Replaces the selection at `from..to` with `text` as a mark of `id`
+    /// and `kind`, as a view's `insertMark` does. The selection widens over
+    /// the marks it reaches into first, and empty text changes nothing.
+    #[wasm_bindgen(js_name = insertMark)]
+    pub fn insert_mark(
+        &mut self,
+        from: usize,
+        to: usize,
+        id: &str,
+        kind: &str,
+        text: &str,
+    ) -> Result<JsValue, JsError> {
+        let changed = self
+            .document
+            .insert_mark(self.range(from, to), id, kind, text);
+        self.remap();
+        to_js(&ChangedJs::from(changed))
+    }
+
+    /// The text as it reads with the selection at `from..to`, as the free
+    /// `view` draws it, with the marks read as plain text.
+    pub fn view(&self, from: usize, to: usize) -> String {
+        quietmark::view(
+            self.document.text(),
+            &self.document.look(),
+            self.range(from, to),
+        )
+    }
 }
 
 impl JsDocument {
@@ -267,6 +296,11 @@ fn key_from(name: &str) -> Result<Key, JsError> {
     }
 }
 
+// A field the types mark optional is left out when it's empty, and one they
+// type `| null`, such as a directive's label, is null.
+const SERIALIZER: serde_wasm_bindgen::Serializer =
+    serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+
 fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsError> {
-    Ok(serde_wasm_bindgen::to_value(value)?)
+    Ok(value.serialize(&SERIALIZER)?)
 }

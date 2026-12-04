@@ -23,6 +23,7 @@ import type {
   Look,
   Mark,
   Marker,
+  NewMark,
   Options,
   Range,
 } from "./types.js";
@@ -241,6 +242,27 @@ export class Document {
   /** The range grown to take in each mark it reaches into. */
   widen(range: Range): Range {
     return this.#inner.widen(range.from, range.to) as Range;
+  }
+
+  /**
+   * Replaces `selection` with a mark's text, as a view's `insertMark` does.
+   * The selection widens over the marks it reaches into first, so the new
+   * mark starts at `widen(selection).from`; empty text changes nothing.
+   */
+  insertMark(selection: Range, mark: NewMark): Changed {
+    this.#text = undefined;
+    return this.#inner.insertMark(
+      selection.from,
+      selection.to,
+      mark.id,
+      mark.kind,
+      mark.text,
+    ) as Changed;
+  }
+
+  /** The text as `view` draws it with the selection at `selection`, marks and all. */
+  view(selection: Range): string {
+    return this.#inner.view(selection.from, selection.to);
   }
 
   /** Releases the module's memory for this document. */

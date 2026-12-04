@@ -339,7 +339,8 @@ fn after_name(directive: &Directive) -> String {
 }
 
 /// A directive the app registered: `:name[label]{attributes}` in a line,
-/// `::name` on a line of its own, or a `:::name` container.
+/// `::name` on a line of its own, or a `:::name` container. A label, body
+/// or id it lacks crosses as null, as the types say.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectiveJs {
