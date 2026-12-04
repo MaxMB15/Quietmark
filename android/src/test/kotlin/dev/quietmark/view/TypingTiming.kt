@@ -27,8 +27,10 @@ import java.io.File
 /**
  * Times typing into a note of about 100 KB, on the JVM: the model's part
  * of a keystroke, and a whole keystroke through the view under
- * Robolectric. Neither is a device's frame time; they compare one build
- * with another on the same machine.
+ * Robolectric. Also a fence opened and closed near the top of the core
+ * bench's note, which changes how everything below it reads. Neither is a
+ * device's frame time; they compare one build with another on the same
+ * machine.
  *
  * It runs only when asked, and appends what it measured to
  * build/quietmark-timing.txt:
@@ -133,6 +135,81 @@ class TypingTiming {
         }
     }
 
+    /**
+     * The model's part of opening a fence near the top and closing it
+     * again: mirroring the keystroke and reading the looks a restyle would.
+     */
+    @Test
+    fun theModelsPartOfAFence() {
+        EditorModel(fenceNote, noteOptions()).use { model ->
+            for (index in model.blocks.indices) model.look(index)
+            model.replace(Utf16Range.caret(fenceLine), "\n\n~~")
+            val opened = LongArray(FENCE_KEYS)
+            val closed = LongArray(FENCE_KEYS)
+            val mark = fenceLine + 4
+            for (round in -FENCE_WARMUP until FENCE_KEYS) {
+                var start = System.nanoTime()
+                var dirty = model.replace(Utf16Range.caret(mark), "~")
+                for (range in dirty) for (index in model.blocksTouching(range)) model.look(index)
+                if (round >= 0) opened[round] = System.nanoTime() - start
+                start = System.nanoTime()
+                dirty = model.replace(Utf16Range(mark, mark + 1), "")
+                for (range in dirty) for (index in model.blocksTouching(range)) model.look(index)
+                if (round >= 0) closed[round] = System.nanoTime() - start
+            }
+            report(
+                "model", "${model.blocks.size} blocks", "fence opened" to opened, "fence closed" to closed,
+                text = fenceNote,
+            )
+        }
+    }
+
+    /**
+     * Opening a fence near the top and closing it again through the view:
+     * the keyboard commits a `~` or deletes it, and everything below
+     * restyles, until the main thread is idle again.
+     */
+    @Test
+    fun aFenceThroughTheView() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val container = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        activity.setContentView(ScrollView(activity).apply { addView(container) })
+        val threshold = QuietmarkEditText.backgroundReadThreshold
+        QuietmarkEditText.backgroundReadThreshold = Int.MAX_VALUE
+        val view = QuietmarkEditText(activity)
+        try {
+            container.addView(view, ViewGroup.LayoutParams(WIDTH, ViewGroup.LayoutParams.WRAP_CONTENT))
+            settle(view)
+            view.markdown = fenceNote
+            view.requestFocus()
+            view.setSelection(fenceLine)
+            settle(view)
+            val connection = view.onCreateInputConnection(EditorInfo())!!
+            connection.commitText("\n\n~~", 1)
+            idle()
+            val opened = LongArray(VIEW_KEYS)
+            val closed = LongArray(VIEW_KEYS)
+            for (round in -VIEW_WARMUP until VIEW_KEYS) {
+                var start = System.nanoTime()
+                connection.commitText("~", 1)
+                idle()
+                if (round >= 0) opened[round] = System.nanoTime() - start
+                start = System.nanoTime()
+                connection.deleteSurroundingText(1, 0)
+                idle()
+                if (round >= 0) closed[round] = System.nanoTime() - start
+            }
+            val spans = view.text!!.let { it.getSpans(0, it.length, Any::class.java).size }
+            report(
+                "view", "${view.model.blocks.size} blocks, $spans spans", "fence opened" to opened,
+                "fence closed" to closed, text = fenceNote,
+            )
+        } finally {
+            QuietmarkEditText.backgroundReadThreshold = threshold
+            view.model.close()
+        }
+    }
+
     private fun settle(view: View) {
         idle()
         view.measure(
@@ -145,8 +222,8 @@ class TypingTiming {
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
-    private fun report(what: String, size: String, vararg series: Pair<String, LongArray>) {
-        val line = StringBuilder("$what: ${note.length} UTF-16 units, $size")
+    private fun report(what: String, size: String, vararg series: Pair<String, LongArray>, text: String = note) {
+        val line = StringBuilder("$what: ${text.length} UTF-16 units, $size")
         for ((name, times) in series) {
             val sorted = times.sorted()
             val median = sorted[sorted.size / 2] / 1e6
@@ -158,8 +235,59 @@ class TypingTiming {
         out.appendText("${System.getProperty("quietmark.timing")} $line\n")
     }
 
+    /** The core bench's note: one section repeated to about 100 KB. */
+    private val fenceNote: String = buildString {
+        while (length < 100 * 1024) append(SECTION)
+    }
+
+    /**
+     * Where the fence goes: a line of its own after the first heading, as
+     * the core bench puts it. Tildes, since the note's first backtick fence
+     * would close a backtick one.
+     */
+    private val fenceLine: Int = fenceNote.indexOf("Planning") - 1
+
     companion object {
         private const val WIDTH = 720
+        private const val FENCE_WARMUP = 3
+        private const val FENCE_KEYS = 30
+
+        /** One section of a note, as the core bench repeats it. */
+        private val SECTION = """
+            |## Week notes
+            |
+            |Planning went well. We agreed on the **next steps** and wrote them down in
+            |the [tracker][t], with a few open questions for later.[^q]
+            |
+            |- [ ] Write the summary
+            |- [x] Send the invites
+            |- [ ] Book a room for *Thursday*
+            |  - with a screen
+            |
+            |1. Read the draft
+            |2. Leave comments
+            |
+            |> A quote someone said in the meeting,
+            |> over two lines.
+            |
+            |```rust
+            |fn main() {
+            |    println!("hello");
+            |}
+            |```
+            |
+            || Name | Role |
+            || --- | --- |
+            || Ana | Lead |
+            || Ben | Design |
+            |
+            |Some `inline code`, a link to <https://example.com>, and ~~old~~ text.
+            |
+            |[t]: https://example.com/tracker
+            |[^q]: Open questions go here.
+            |
+            |
+        """.trimMargin()
         private const val WARMUP = 50
         private const val KEYS = 300
 

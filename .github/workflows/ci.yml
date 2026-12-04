@@ -40,6 +40,9 @@ jobs:
       # The glue's version must match the crate's pinned wasm-bindgen. The
       # cache keeps the installed binary, so later runs skip the build.
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # Shrinks the module. This builds binaryen from source, so the cache
+      # keeps the installed binary where there is one.
+      - run: cargo install wasm-opt --version 0.133.0 --locked
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -47,6 +50,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+        env:
+          QUIETMARK_REQUIRE_WASM_OPT: "1"
       - run: pnpm test
       - run: pnpm typecheck
       - run: pnpm --filter quietmark-example-web build

@@ -23,6 +23,7 @@ rustup +1.100.0 target add wasm32-unknown-unknown \
   aarch64-apple-ios aarch64-apple-ios-sim \
   aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo install wasm-opt --version 0.133.0 --locked
 cargo install cargo-ndk --locked
 ```
 

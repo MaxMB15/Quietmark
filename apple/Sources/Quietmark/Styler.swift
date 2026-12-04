@@ -79,6 +79,7 @@ final class Styler {
     /// selection; `nil` is a view that isn't being edited.
     func style(_ range: NSRange, selection: NSRange?) {
         guard range.length > 0 || text.length == 0 else { return }
+        let range = measuring ? range : wholeTables(range)
         target.setAttributes(baseAttributes(), range: t(range))
         var plans: [(look: Look, base: Int, plan: HidePlan)] = []
         for index in model.blocks(touching: range) {
@@ -94,6 +95,22 @@ final class Styler {
         guard !measuring else { return }
         for (look, base, _) in plans { tables(look, base: base, in: range, selection: selection) }
         paragraphs(range)
+    }
+
+    /// The range grown to the whole lines of each table it meets. A table
+    /// lays out all its rows at once, adding space to what each row has, so
+    /// a row styled again must start over with the rest.
+    private func wholeTables(_ range: NSRange) -> NSRange {
+        var grown = range
+        for index in model.blocks(touching: range) {
+            let base = model.base(ofBlock: index)
+            for table in model.look(ofBlock: index).tables {
+                let whole = table.range.absolute(base)
+                guard NSIntersectionRange(whole, range).length > 0 || range.contains(whole.location) else { continue }
+                grown = grown.covering(text.lineRange(for: whole))
+            }
+        }
+        return grown
     }
 
     func baseAttributes() -> [NSAttributedString.Key: Any] {
@@ -116,11 +133,11 @@ final class Styler {
     private func lineStyles(_ look: Look, base: Int, in range: NSRange) {
         for line in look.lines {
             let content = line.range.absolute(base)
-            // A line that starts where the range ends is the next range's:
-            // giving it a heading's font here would undo its hidden marks.
-            // Only an empty line there, as in empty text, is this one's.
+            // The line after the range is outside it, and keeps its fonts:
+            // only an empty text's range holds the line that starts at its
+            // end.
             guard content.location >= range.location,
-                  content.location < range.end || (content.location == range.end && content.length == 0)
+                  content.location < range.end || range.length == 0
             else { continue }
             var info = lines[content.location] ?? LineInfo()
             if let level = line.heading {
@@ -273,8 +290,7 @@ final class Styler {
     private func keepGlyphSpace(_ glyph: Glyph, at index: Int, run: NSRange) {
         let at = index - offset
         let font = (target.attribute(.font, at: at, effectiveRange: nil) as? UIFont) ?? context.body
-        let character = text.substring(with: NSRange(location: index, length: 1))
-        let advance = (character as NSString).size(withAttributes: [.font: font]).width
+        let advance = Self.advance(of: text.character(at: index), in: font)
         // An app's view drawn over the item takes its own width.
         let hosted = inlineAtom(glyph, run: run).flatMap(atom)
         let width = hosted.map { ceil($0.width) } ?? glyphWidth(glyph, font: font)
@@ -292,6 +308,24 @@ final class Styler {
     private func inlineAtom(_ glyph: Glyph, run: NSRange) -> InlineAtom? {
         guard case .formula(let source) = glyph else { return nil }
         return InlineAtom(kind: .formula(source: source), range: run)
+    }
+
+    private struct AdvanceKey: Hashable {
+        var unit: unichar
+        var font: UIFont
+    }
+
+    /// How wide a character is in a font. Syntax drawn as a glyph is a few
+    /// characters in a few fonts, measured over and over.
+    private static var advances: [AdvanceKey: CGFloat] = [:]
+
+    private static func advance(of unit: unichar, in font: UIFont) -> CGFloat {
+        let key = AdvanceKey(unit: unit, font: font)
+        if let advance = advances[key] { return advance }
+        let advance = (String(utf16CodeUnits: [unit], count: 1) as NSString).size(withAttributes: [.font: font]).width
+        if advances.count >= 512 { advances.removeAll() }
+        advances[key] = advance
+        return advance
     }
 
     func glyphWidth(_ glyph: Glyph, font: UIFont) -> CGFloat {

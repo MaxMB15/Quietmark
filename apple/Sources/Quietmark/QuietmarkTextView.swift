@@ -115,6 +115,14 @@ open class QuietmarkTextView: UITextView {
     /// thread when set.
     public static var backgroundReadThreshold = 100_000
 
+    /// An edit that restyles more than this, in UTF-16 units, restyles
+    /// the text near the caret and the text on screen at once, and the
+    /// rest a piece at a time.
+    static var restyleLaterThreshold = 8_192
+    /// About how much text restyles at once around the caret, and in each
+    /// piece after.
+    static var restyleStep = 1_024
+
     public private(set) var model: EditorModel
     private let contentStorage: NSTextContentStorage
     private let coordinator = Coordinator()
@@ -139,6 +147,10 @@ open class QuietmarkTextView: UITextView {
     private var generation = 0
     private var lastWidth: CGFloat = 0
     private var hosted: [HostKey: UIView] = [:]
+    /// Text styled for what it was before an edit, still to restyle: in
+    /// order, apart, and moved along by edits as the text is.
+    private(set) var stale: [NSRange] = []
+    private var restyleScheduled = false
     private var hostedAtoms: [AtomKey: UIView] = [:]
     /// The hosted views in the view tree, by identity.
     private var hostedSubviews: Set<ObjectIdentifier> = []
@@ -279,6 +291,7 @@ open class QuietmarkTextView: UITextView {
 
     private func install(_ model: EditorModel, text: String) {
         self.model = model
+        stale.removeAll()
         installing = true
         let caret = min(selectedRange.location, (text as NSString).length)
         textStorage.beginEditing()
@@ -310,6 +323,7 @@ open class QuietmarkTextView: UITextView {
         let inserted = (storage.string as NSString).substring(with: edited)
         let dirty = model.replace(old, with: inserted)
         moveHostedViews(after: old, by: delta)
+        moveStale(replacing: old, with: edited.length)
         if applying || composing || markedTextRange != nil {
             remember(dirty)
             return
@@ -317,7 +331,7 @@ open class QuietmarkTextView: UITextView {
         // The selection hasn't moved yet; after typing or deleting it will
         // be at the change's end.
         let selection = isFirstResponder ? NSRange(location: edited.end, length: 0) : nil
-        style(dirty, selection: selection, in: storage)
+        styleSoon(dirty, selection: selection, around: edited.end, in: storage)
         styledSelection = selection
     }
 
@@ -340,7 +354,7 @@ open class QuietmarkTextView: UITextView {
         let length = textStorage.length
         let start = min(waiting.start, length)
         let range = NSRange(location: start, length: max(length - waiting.tail - start, 0))
-        restyle([range], selection: currentSelection)
+        restyle([range], selection: currentSelection, soon: true)
     }
 
     private var currentSelection: NSRange? {
@@ -351,13 +365,19 @@ open class QuietmarkTextView: UITextView {
         restyle([NSRange(location: 0, length: textStorage.length)], selection: currentSelection)
     }
 
-    private func restyle(_ ranges: [NSRange], selection: NSRange?, wholeLines: Bool = false) {
+    /// Restyles `ranges`, or with `soon` only what's near the caret if
+    /// they're long, and the rest a piece at a time.
+    private func restyle(_ ranges: [NSRange], selection: NSRange?, wholeLines: Bool = false, soon: Bool = false) {
         guard !composing, markedTextRange == nil else {
             remember(ranges)
             return
         }
         textStorage.beginEditing()
-        style(ranges, selection: selection, in: textStorage, wholeLines: wholeLines)
+        if soon {
+            styleSoon(ranges, selection: selection, around: selectedRange.location, in: textStorage)
+        } else {
+            style(ranges, selection: selection, in: textStorage, wholeLines: wholeLines)
+        }
         textStorage.endEditing()
         styledSelection = selection
     }
@@ -371,8 +391,254 @@ open class QuietmarkTextView: UITextView {
                 card: { [unowned self] in self.cardMark(for: $0, width: width) },
                 atom: { [unowned self] in self.hostedAtomSize(for: $0, width: width) }
             ).style(range, selection: selection)
+            markFresh(range)
         }
         typingAttributes = baseAttributes
+    }
+
+    // MARK: Restyling a piece at a time
+
+    /// Styles `ranges` at once if they're short. Otherwise only the part
+    /// within half a step of `caret` styles now, and the rest is left
+    /// stale, to style a piece at a time, or at once as it comes into
+    /// view.
+    private func styleSoon(_ ranges: [NSRange], selection: NSRange?, around caret: Int, in storage: NSTextStorage) {
+        let text = storage.mutableString
+        let whole = Self.paragraphs(ranges, in: text, neighbours: false)
+        guard whole.reduce(0, { $0 + $1.length }) > Self.restyleLaterThreshold else {
+            style(whole, selection: selection, in: storage)
+            return
+        }
+        let near = NSRange(location: max(caret - Self.restyleStep / 2, 0), length: Self.restyleStep)
+        var now: [NSRange] = []
+        for range in whole {
+            markStale(range)
+            let inside = NSIntersectionRange(range, near)
+            guard inside.length > 0 else { continue }
+            let start = cut(at: inside.location, forward: false, within: range, in: text)
+            let end = cut(at: inside.end, forward: true, within: range, in: text)
+            now.append(NSRange(location: start, length: end - start))
+        }
+        style(now, selection: selection, in: storage)
+        // Layout restyles what's left on screen before it's drawn.
+        setNeedsLayout()
+        scheduleRestyle()
+    }
+
+    /// A place at or next to `location`, within `range`, where styling can
+    /// start or stop: the start of a line no syntax runs across, other
+    /// than a block drawn whole, which hides whole and folds its lines
+    /// either way, and no table, which lays out all its rows together. It
+    /// goes back from `location`, or on with `forward`.
+    private func cut(at location: Int, forward: Bool, within range: NSRange, in text: NSString) -> Int {
+        var at = location
+        while at > range.location, at < range.end {
+            let line = text.paragraphRange(for: NSRange(location: at, length: 0))
+            if line.location == at, canCut(at: at) { return at }
+            at = forward ? line.end : (line.location == at ? text.paragraphRange(for: NSRange(location: at - 1, length: 0)).location : line.location)
+        }
+        return min(max(at, range.location), range.end)
+    }
+
+    private func canCut(at location: Int) -> Bool {
+        for index in model.blocks(touching: NSRange(location: location, length: 0)) {
+            let base = model.base(ofBlock: index)
+            guard base < location, location < model.blocks[index].range.end else { continue }
+            let look = model.look(ofBlock: index)
+            let across = { (range: NSRange) -> Bool in range.location < location && location < range.end }
+            if look.markers.contains(where: { marker in
+                if case .block? = marker.glyph { return false }
+                return across(marker.range.absolute(base))
+            }) || look.tables.contains(where: { across($0.range.absolute(base)) }) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func markStale(_ range: NSRange) {
+        guard range.length > 0 else { return }
+        var merged = range
+        var kept: [NSRange] = []
+        for other in stale {
+            if other.end < merged.location || other.location > merged.end {
+                kept.append(other)
+            } else {
+                merged = merged.covering(other)
+            }
+        }
+        kept.append(merged)
+        kept.sort { $0.location < $1.location }
+        stale = kept
+    }
+
+    private func markFresh(_ range: NSRange) {
+        guard !stale.isEmpty else { return }
+        let length = textStorage.length
+        stale = stale.flatMap { other -> [NSRange] in
+            guard NSIntersectionRange(other, range).length > 0 else { return [other] }
+            var left: [NSRange] = []
+            if other.location < range.location {
+                left.append(NSRange(location: other.location, length: range.location - other.location))
+            }
+            if other.end > range.end {
+                left.append(NSRange(location: range.end, length: other.end - range.end))
+            }
+            return left
+        }
+        .compactMap { $0.location < length ? $0.clamped(to: length) : nil }
+    }
+
+    private func isStale(_ location: Int) -> Bool {
+        stale.contains { $0.location <= location && location < $0.end }
+    }
+
+    /// Moves what's stale along with an edit that replaced `old` with
+    /// `added` units. What the edit touched restyles with the edit.
+    private func moveStale(replacing old: NSRange, with added: Int) {
+        guard !stale.isEmpty else { return }
+        let delta = added - old.length
+        stale = stale.map { range in
+            if range.end <= old.location { return range }
+            if range.location >= old.end { return NSRange(location: range.location + delta, length: range.length) }
+            let start = min(range.location, old.location)
+            let end = max(range.end, old.end) + delta
+            return NSRange(location: start, length: max(end - start, 0))
+        }
+    }
+
+    private func scheduleRestyle(after delay: TimeInterval = 0) {
+        guard !restyleScheduled, !stale.isEmpty else { return }
+        restyleScheduled = true
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.restyleScheduled = false
+            self.restyleSomeStale()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// Restyles stale pieces for a few milliseconds, nearest the caret
+    /// first, and comes back for the rest after the run loop's other work.
+    private func restyleSomeStale() {
+        guard !stale.isEmpty else { return }
+        guard !applying, !installing, !composing, markedTextRange == nil else {
+            scheduleRestyle(after: 0.1)
+            return
+        }
+        let start = DispatchTime.now().uptimeNanoseconds
+        while restyleStalePiece(), DispatchTime.now().uptimeNanoseconds - start < 6_000_000 {}
+        scheduleRestyle()
+    }
+
+    /// Restyles up to `pieces` of the stale text at once, as the view
+    /// does a few at a time while the run loop has nothing else to do.
+    func restyleStale(pieces: Int = .max) {
+        var left = pieces
+        while left > 0, restyleStalePiece() { left -= 1 }
+    }
+
+    /// Restyles about a step of the stale text nearest the caret, from the
+    /// side nearest it, and the lines either side of what it restyled,
+    /// whose look follows from it. Returns whether it restyled any.
+    ///
+    /// The storage fixes the attributes of what it restyled, such as a
+    /// font for characters the styled one lacks, before it returns. The
+    /// storage would otherwise leave that until they're next read, which
+    /// is the next keystroke, and that would pay for every piece.
+    private func restyleStalePiece() -> Bool {
+        guard !stale.isEmpty else { return false }
+        textStorage.beginEditing()
+        let restyled = restyleNearestStale()
+        textStorage.endEditing()
+        textStorage.ensureAttributesAreFixed(in: restyled)
+        return true
+    }
+
+    /// Restyles the piece of stale text nearest the caret, and returns
+    /// the range it restyled, seams included.
+    private func restyleNearestStale() -> NSRange {
+        let text = textStorage.mutableString
+        let caret = min(selectedRange.location, text.length)
+        func distance(_ range: NSRange) -> Int {
+            range.end <= caret ? caret - range.end : max(range.location - caret, 0)
+        }
+        guard let range = stale.min(by: { distance($0) < distance($1) }) else { return NSRange(location: caret, length: 0) }
+        let step = max(Self.restyleStep, 1)
+        let piece: NSRange
+        if range.location >= caret {
+            let end = cut(at: range.location + step, forward: true, within: range, in: text)
+            piece = NSRange(location: range.location, length: end - range.location)
+        } else if range.end <= caret {
+            let start = cut(at: range.end - step, forward: false, within: range, in: text)
+            piece = NSRange(location: start, length: range.end - start)
+        } else {
+            let start = cut(at: caret - step / 2, forward: false, within: range, in: text)
+            let end = cut(at: caret + step / 2, forward: true, within: range, in: text)
+            piece = NSRange(location: start, length: end - start)
+        }
+        return restyleFreshening(piece, in: text)
+    }
+
+    /// Restyles `piece`, then the line before it and the line after it if
+    /// they're fresh: a code line's corners follow from whether the line
+    /// next to it folds, which they read before `piece` was restyled.
+    /// Returns the range it restyled.
+    @discardableResult
+    private func restyleFreshening(_ piece: NSRange, in text: NSString) -> NSRange {
+        let selection = styledSelection
+        let whole = Self.paragraphs([piece], in: text, neighbours: false)
+        style(whole, selection: selection, in: textStorage)
+        guard let first = whole.first, let last = whole.last else { return piece }
+        var seams: [NSRange] = []
+        if first.location > 0, !isStale(first.location - 1) {
+            let line = text.paragraphRange(for: NSRange(location: first.location - 1, length: 0))
+            let bounds = NSRange(location: 0, length: first.location)
+            let start = cut(at: line.location, forward: false, within: bounds, in: text)
+            seams.append(NSRange(location: start, length: first.location - start))
+        }
+        if last.end < text.length, !isStale(last.end) {
+            let line = text.paragraphRange(for: NSRange(location: last.end, length: 0))
+            let bounds = NSRange(location: last.end, length: text.length - last.end)
+            let end = cut(at: line.end, forward: true, within: bounds, in: text)
+            seams.append(NSRange(location: last.end, length: end - last.end))
+        }
+        if !seams.isEmpty { style(seams, selection: selection, in: textStorage) }
+        return seams.reduce(first.covering(last)) { $0.covering($1) }
+    }
+
+    /// The text the view last laid out to show, and a little either side.
+    var viewportRange: NSRange? {
+        guard let layout = textLayoutManager, let viewport = layout.textViewportLayoutController.viewportRange
+        else { return nil }
+        let start = layout.offset(from: layout.documentRange.location, to: viewport.location)
+        let end = layout.offset(from: layout.documentRange.location, to: viewport.endLocation)
+        guard start != NSNotFound, end != NSNotFound else { return nil }
+        return NSRange(location: start, length: max(end - start, 0)).clamped(to: textStorage.length)
+    }
+
+    /// Restyles the stale text the view shows, before it draws. The text
+    /// is laid out first to know what it shows, and again after it
+    /// restyles: lines that take less room once restyled bring more of
+    /// the text on screen.
+    private func restyleVisibleStale() {
+        let text = textStorage.mutableString
+        for _ in 0..<8 {
+            guard !stale.isEmpty, !applying, !installing, !composing, markedTextRange == nil else { return }
+            textLayoutManager?.textViewportLayoutController.layoutViewport()
+            guard let visible = viewportRange else { return }
+            let pieces = stale.compactMap { range -> NSRange? in
+                let inside = NSIntersectionRange(range, visible)
+                guard inside.length > 0 else { return nil }
+                let start = cut(at: inside.location, forward: false, within: range, in: text)
+                let end = cut(at: inside.end, forward: true, within: range, in: text)
+                return NSRange(location: start, length: end - start)
+            }
+            guard !pieces.isEmpty else { return }
+            textStorage.beginEditing()
+            for piece in pieces { restyleFreshening(piece, in: text) }
+            textStorage.endEditing()
+        }
     }
 
     /// The ranges grown to whole lines and merged, and with `neighbours`
@@ -866,6 +1132,7 @@ open class QuietmarkTextView: UITextView {
             lastWidth = width
             restyleWidthBound()
         }
+        restyleVisibleStale()
         let padding = textContainer.lineFragmentPadding
         placeholderLabel.frame = CGRect(
             x: textContainerInset.left + padding, y: textContainerInset.top + (styleContext.lineHeight - styleContext.body.lineHeight) / 2,

@@ -22,5 +22,8 @@ let package = Package(
         // The UIKit editor view.
         .target(name: "Quietmark", dependencies: ["QuietmarkCore"]),
         .testTarget(name: "QuietmarkCoreTests", dependencies: ["QuietmarkCore"]),
+        // The view's own tests, which run where UIKit does: under Mac
+        // Catalyst or on a simulator.
+        .testTarget(name: "QuietmarkTests", dependencies: ["Quietmark"]),
     ]
 )
