@@ -684,6 +684,57 @@ open class QuietmarkEditText @JvmOverloads constructor(
     // out, and a view that grows makes it lay out.
     override fun bringPointIntoView(offset: Int): Boolean = !keepScroll && super.bringPointIntoView(offset)
 
+    /**
+     * After a drag leaves the caret out of sight, Android moves it to the
+     * start of the first line in sight, or the end of the last. On a
+     * card's line the card would show its source and move the lines under
+     * it, so the caret goes on past the card to a line that keeps it.
+     */
+    override fun moveCursorToVisibleOffset(): Boolean {
+        val layout = layout
+        val start = selectionStart
+        if (!ready || layout == null || pendingStart >= 0 || start < 0 || start != selectionEnd) {
+            return super.moveCursorToVisibleOffset()
+        }
+        // Where Android looks, as TextView works it out.
+        val caretLine = layout.getLineForOffset(start)
+        val tall = layout.getLineTop(caretLine + 1) - layout.getLineTop(caretLine)
+        val space = height - extendedPaddingTop - extendedPaddingBottom
+        val slack = min(tall / 2, space / 4)
+        val above = layout.getLineTop(caretLine) < scrollY + slack
+        val below = layout.getLineTop(caretLine + 1) > scrollY + space - slack
+        if (!above && !below) return super.moveCursorToVisibleOffset()
+        val wide = width - compoundPaddingLeft - compoundPaddingRight
+        fun offset(line: Int): Int {
+            val left = layout.getOffsetForHorizontal(line, scrollX.toFloat())
+            val right = layout.getOffsetForHorizontal(line, (scrollX + wide).toFloat())
+            return if (above) min(left, right) else max(left, right)
+        }
+        fun keepsCards(offset: Int) = model.flips(null, Utf16Range.caret(offset)).none { it.wholeLines }
+        val first = layout.getLineForVertical(if (above) scrollY + slack + tall else scrollY + space - slack - tall)
+        if (keepsCards(offset(first))) return super.moveCursorToVisibleOffset()
+        val step = if (above) 1 else -1
+        var line = first + step
+        while (line in 0 until layout.lineCount) {
+            val top = layout.getLineTop(line)
+            val bottom = layout.getLineTop(line + 1)
+            val margin = min((bottom - top) / 2, space / 4)
+            if (top < scrollY + margin || bottom > scrollY + space - margin) {
+                // Past the far edge, every line in sight is a card's.
+                if (above && bottom > scrollY + space - margin) break
+                if (below && top < scrollY + margin) break
+            } else {
+                val offset = offset(line)
+                if (keepsCards(offset)) {
+                    setSelection(offset)
+                    return true
+                }
+            }
+            line += step
+        }
+        return super.moveCursorToVisibleOffset()
+    }
+
     override fun computeScroll() {
         super.computeScroll()
         // A fling moves the text here, as the view draws, and doesn't call

@@ -396,6 +396,90 @@ class HostingTest {
         assertEquals(cardTop(view, span), box.translationY)
     }
 
+    /**
+     * A drag that leaves the caret out of sight moves the caret onto a line
+     * in sight, as Android does, but past a card rather than into it: the
+     * card keeps drawing and its view stays.
+     */
+    @Test
+    fun aDragPutsTheCaretPastACard() {
+        val box = Box(activity, 0, 120)
+        val before = (1..20).joinToString("\n\n") { "Line $it" }
+        val after = (21..60).joinToString("\n\n") { "Line $it" }
+        val text = "$before\n\n$$\nx^2\n$$\n\n$after"
+        val view = editor(text, block = { if (math(it)) box else null })
+        assertTrue(view.requestFocus())
+        val start = text.indexOf("$$")
+        val end = text.lastIndexOf("$$") + 2
+        val top = view.layout.getLineTop(view.layout.getLineForOffset(start))
+        val bottom = top + card(view).mark.height
+        val space = view.height - view.extendedPaddingTop - view.extendedPaddingBottom
+
+        fun inSight() {
+            val line = view.layout.getLineForOffset(view.selectionStart)
+            assertTrue(view.layout.getLineTop(line) >= view.scrollY)
+            assertTrue(view.layout.getLineBottom(line) <= view.scrollY + space)
+        }
+
+        fun cardStays() {
+            assertSame(box, card(view).mark.card?.hosted)
+            assertSame(layer, box.parent)
+            assertEquals(cardTop(view, card(view)), box.translationY)
+        }
+
+        // The caret above: the drag ends with the card at the top, where
+        // Android would put the caret at the card's start.
+        view.setSelection(0)
+        frames(view)
+        view.scrollTo(0, top - 10 - 80)
+        frames(view)
+        drag(view, -80f)
+        assertEquals(top - 10, view.scrollY)
+        assertTrue(view.selectionStart > end)
+        inSight()
+        cardStays()
+        frames(view)
+        assertEquals(top - 10, view.scrollY)
+
+        // The caret below: the drag ends with the card at the bottom, where
+        // Android would put the caret at the card's end.
+        view.setSelection(text.length)
+        frames(view)
+        val scrolled = bottom + 10 - space
+        view.scrollTo(0, scrolled + 80)
+        frames(view)
+        drag(view, 80f)
+        assertEquals(scrolled, view.scrollY)
+        assertTrue(view.selectionStart < start)
+        inSight()
+        cardStays()
+        frames(view)
+        assertEquals(scrolled, view.scrollY)
+    }
+
+    /**
+     * Drags the text by [by] pixels, then holds still before lifting, so
+     * the text doesn't fling.
+     */
+    private fun drag(view: QuietmarkEditText, by: Float) {
+        val time = SystemClock.uptimeMillis()
+        val x = 100f
+        val y = HEIGHT / 2f
+        val events = listOf(
+            MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, x, y, 0),
+            MotionEvent.obtain(time, time + 16, MotionEvent.ACTION_MOVE, x, y + by / 2, 0),
+            MotionEvent.obtain(time, time + 32, MotionEvent.ACTION_MOVE, x, y + by, 0),
+            MotionEvent.obtain(time, time + 260, MotionEvent.ACTION_MOVE, x, y + by, 0),
+            MotionEvent.obtain(time, time + 280, MotionEvent.ACTION_MOVE, x, y + by, 0),
+            MotionEvent.obtain(time, time + 300, MotionEvent.ACTION_UP, x, y + by, 0),
+        )
+        for (event in events) {
+            view.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        idle()
+    }
+
     @Test
     fun aTapAViewLetsThroughEditsTheBlock() {
         val box = Box(activity, 0, 120)
