@@ -331,11 +331,12 @@ impl Builder<'_> {
                 index += 1;
                 continue;
             };
-            let source = self.slice(Range::new(start.from, end.to)).to_owned();
+            let range = Range::new(start.from, end.to);
+            let source = self.slice(range).to_owned();
             let first = self.lines.of(start.from);
             let last = self.lines.of(end.to);
             let caret = self.lines.start(first);
-            self.block(true, BlockKind::Html, source, (first, last), caret);
+            self.block(true, BlockKind::Html, (source, range), (first, last), caret);
             index = close + 1;
         }
         unclosed

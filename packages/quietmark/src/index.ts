@@ -157,9 +157,13 @@ export class Document {
   // per change.
   #text: string | undefined;
 
-  constructor(text: string, options?: Partial<Options>) {
+  /**
+   * `marks`, if given, are set as `setMarks` sets them, but the text reads
+   * only once.
+   */
+  constructor(text: string, options?: Partial<Options>, marks?: Mark[]) {
     needReady();
-    this.#inner = new WasmDocument(text, options);
+    this.#inner = new WasmDocument(text, options, marks);
   }
 
   get text(): string {

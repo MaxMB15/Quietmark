@@ -17,6 +17,8 @@ import dev.quietmark.ffi.Options
 import dev.quietmark.ffi.messageOptions
 import dev.quietmark.ffi.noteOptions
 import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,8 +33,9 @@ import org.junit.Test
  * The bindings have no whole-text functions, so where the Rust test checks
  * a document against them, this one checks it against a document read
  * fresh from the same text. A case whose prose has a `Pending:` line
- * naming `android` is skipped. The model holds no marks yet, so every case
- * with marks is.
+ * naming `android` is skipped, as is one with an `Only: views` line, which
+ * needs what only a view keeps. The model holds no marks yet, so every
+ * case with marks is skipped too.
  */
 class CorpusTest {
     private class Failure(val line: Int, message: String) : Exception(message)
@@ -41,6 +44,7 @@ class CorpusTest {
         val name: String,
         val steps: MutableList<Step> = ArrayList(),
         var pending: Boolean = false,
+        var viewsOnly: Boolean = false,
     )
 
     private class Step(val kind: String, val body: String, val line: Int)
@@ -71,7 +75,7 @@ class CorpusTest {
             }
             for (case in parsed) {
                 if (only != null && !case.name.contains(only)) continue
-                if (case.pending) continue
+                if (case.pending || case.viewsOnly) continue
                 cases++
                 try {
                     run(case)
@@ -87,10 +91,19 @@ class CorpusTest {
         )
     }
 
+    @Test
+    fun aCaseOnlyViewsRunIsMarkedAndAnotherOnlyIsAMistake() {
+        val cases = parse("## a\n\nOnly: views\n\n```text\nx\n```\n\n## b\n\n```text\ny\n```\n")
+        assertEquals(listOf("a" to true, "b" to false), cases.map { it.name to it.viewsOnly })
+        val failure = assertThrows(Failure::class.java) { parse("## a\n\nOnly: web\n") }
+        assertEquals(3, failure.line)
+    }
+
     /**
      * Each `## name` starts a case, and the fences after it that name one of
-     * [KINDS] are its steps. Any other fence, and all prose but a
-     * `Pending:` line, is left alone.
+     * [KINDS] are its steps. An `Only:` line other than `Only: views` is a
+     * mistake. Any other fence, and all prose but a `Pending:` or `Only:`
+     * line, is left alone.
      */
     private fun parse(source: String): List<Case> {
         val cases = ArrayList<Case>()
@@ -108,6 +121,12 @@ class CorpusTest {
                 val views = line.removePrefix("Pending:").split(',').map { it.trim() }
                 views.firstOrNull { it !in VIEWS }?.let { throw Failure(opened + 1, "a view it doesn't know: $it") }
                 cases.lastOrNull()?.let { it.pending = it.pending || "android" in views }
+                continue
+            }
+            if (line.startsWith("Only:")) {
+                val only = line.removePrefix("Only:").trim()
+                if (only != "views") throw Failure(opened + 1, "an `Only:` it doesn't know: $only")
+                cases.lastOrNull()?.viewsOnly = true
                 continue
             }
             val ticks = line.length - line.trimStart('`').length

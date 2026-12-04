@@ -38,6 +38,11 @@ While the selection is off them:
 - Mermaid fences, and any fences or `:::` containers the app registers,
   draw whole. A view shows their source until the app draws them its own
   way.
+- Directives read as remark-directive reads them, and a name the app
+  registers draws in the forms it registers: `:name[label]{attributes}` in
+  a sentence, `::name` on a line of its own, and `:::name` around lines.
+  For now a leaf or container directive draws only at the top, not in a
+  list item or a quote, where remark-directive reads one too.
 
 Keys:
 
@@ -196,6 +201,7 @@ pins:
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo install wasm-opt --version 0.133.0 --locked  # optional; shrinks the module
 ```
 
 Then, from the repository root:

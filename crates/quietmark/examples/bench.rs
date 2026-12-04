@@ -3,8 +3,9 @@
 
 //! Times the edits a person makes most in notes of 5, 20 and 100 KB, each
 //! through a document and, to compare, by reading the whole text again;
-//! then a keystroke in a 100 KB note that draws 200 directives, and one in
-//! a 10 KB message full of marks. Run it with
+//! then a keystroke in a 100 KB note that draws 200 directives, one in a
+//! 10 KB message full of marks, and a mark added to a 100 KB note, all its
+//! marks set at once and the note opened with and without them. Run it with
 //! `cargo run --release --example bench`.
 //!
 //! Each edit is undone outside the timing, so every round starts from the
@@ -69,7 +70,7 @@ const ROUNDS: usize = 200;
 fn main() {
     let options = Options::note();
     println!(
-        "{:<28} {:>7} {:>12} {:>12} {:>12}",
+        "{:<32} {:>7} {:>12} {:>12} {:>12}",
         "edit", "size", "median", "95th", "whole text"
     );
     for size in [5, 20, 100] {
@@ -134,9 +135,25 @@ fn main() {
         report("take that fence off again", size, &closed, whole);
         document.replace(Range::new(line, line + 4), "");
         assert_eq!(document.text(), text, "every edit was undone");
+
+        // The same fence in a note that was opened with it, so no read of
+        // the text it held is at hand.
+        let mut held = text.clone();
+        held.insert_str(line, "\n\n~~~");
+        let mut cold: Vec<Duration> = (0..ROUNDS.min(20))
+            .map(|_| {
+                let mut document = Document::new(&held, options.clone());
+                let start = Instant::now();
+                document.replace(Range::new(line + 4, line + 5), "");
+                start.elapsed()
+            })
+            .collect();
+        cold.sort();
+        report("take off a fence it opened with", size, &cold, whole);
     }
     directives();
     marks();
+    set_marks();
 }
 
 /// A letter typed halfway down a 100 KB note with 200 directives, in a
@@ -251,6 +268,91 @@ fn marks() {
     report("type there with no marks", 10, &unmarked, whole);
 }
 
+/// A mark added halfway down a 100 KB note with a mark in each section, as
+/// an app adds one, then all its marks set at once, and the note opened
+/// with its marks and, to compare, without.
+fn set_marks() {
+    let options = Options::note();
+    let text = note(100 * 1024);
+    let mark = |id: String, at: usize, len: usize| Mark {
+        id,
+        range: Range::new(at, at + len),
+        kind: "pill".into(),
+    };
+    // The word in each section's link text, not the one in its definition,
+    // whose url a mark would stop from reading.
+    let marks: Vec<Mark> = (text.match_indices("[tracker]").enumerate())
+        .map(|(n, (at, _))| mark(format!("m{n}"), at + 1, "tracker".len()))
+        .collect();
+    let half = text.len() / 2;
+    let at = half
+        + text[half..]
+            .find("Planning")
+            .expect("a section starts there");
+    let mut more = marks.clone();
+    more.push(mark("new".into(), at, "Planning".len()));
+    more.sort_by_key(|mark| mark.range.from);
+    let whole = time(20, || {
+        black_box(look(black_box(&text), &options));
+    });
+    let mut document = Document::new(&text, options.clone());
+    document.set_marks(marks.clone());
+    let mut added: Vec<Duration> = (0..20)
+        .map(|_| {
+            let next = more.clone();
+            let start = Instant::now();
+            document.set_marks(next);
+            let took = start.elapsed();
+            document.set_marks(marks.clone());
+            took
+        })
+        .collect();
+    added.sort();
+    report(
+        &format!("add a mark by {}", marks.len()),
+        100,
+        &added,
+        whole,
+    );
+    let mut document = Document::new(&text, options.clone());
+    let mut all: Vec<Duration> = (0..20)
+        .map(|_| {
+            let next = marks.clone();
+            let start = Instant::now();
+            document.set_marks(next);
+            let took = start.elapsed();
+            document.set_marks(Vec::new());
+            took
+        })
+        .collect();
+    all.sort();
+    report(
+        &format!("set {} marks at once", marks.len()),
+        100,
+        &all,
+        whole,
+    );
+    let mut opened: Vec<Duration> = (0..20)
+        .map(|_| {
+            let next = marks.clone();
+            let start = Instant::now();
+            black_box(Document::with_marks(&text, options.clone(), next));
+            start.elapsed()
+        })
+        .collect();
+    opened.sort();
+    report("open it with its marks", 100, &opened, whole);
+    let mut plain: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            black_box(Document::new(&text, options.clone()));
+            start.elapsed()
+        })
+        .collect();
+    plain.sort();
+    report("open it with no marks", 100, &plain, whole);
+}
+
 /// A note of about `size` bytes, made of whole sections.
 fn note(size: usize) -> String {
     let mut text = String::with_capacity(size + SECTION.len());
@@ -284,7 +386,7 @@ fn time(rounds: usize, mut run: impl FnMut()) -> Duration {
 
 fn report(edit: &str, size: usize, sorted: &[Duration], whole: Duration) {
     println!(
-        "{:<28} {:>5} KB {:>12} {:>12} {:>12}",
+        "{:<32} {:>5} KB {:>12} {:>12} {:>12}",
         edit,
         size,
         shown(sorted[sorted.len() / 2]),

@@ -36,6 +36,10 @@ pub(crate) use directive::{closer as directive_closer, opener as directive_opene
 pub(crate) use html::{depth_of, opening_tag};
 pub(crate) use open::{contains_ignoring_case, raw_end};
 
+/// What each byte of a mark reads as. It is neither space nor punctuation,
+/// so it opens, closes and continues nothing, and a mark reads as a word.
+pub(crate) const MASK: u8 = 0x01;
+
 /// How `text` looks.
 pub fn look(text: &str, options: &Options) -> Look {
     // A block past the longest one stays plain, so a text that long reads
@@ -44,6 +48,11 @@ pub fn look(text: &str, options: &Options) -> Look {
         return crate::Document::new(text, options.clone()).look();
     }
     look_with(text, options, &Definitions::default())
+}
+
+/// How many masked bytes a value holds.
+fn masked(value: &str) -> usize {
+    value.bytes().filter(|&byte| byte == MASK).count()
 }
 
 /// Whether `text` has more than `max` characters.
@@ -61,7 +70,37 @@ pub fn look_with(text: &str, options: &Options, defined: &Definitions) -> Look {
     } else {
         None
     };
-    parse(text, options, &prefix, dollar, "").look
+    parse(text, text, options, &prefix, dollar, "").look
+}
+
+/// How `text` looks with `marks`, in text order, read whole as one block.
+/// A [`crate::Document`] with the same marks looks the same, which tests
+/// check.
+#[doc(hidden)]
+pub fn look_marked(text: &str, marks: &[crate::Mark], options: &Options) -> Look {
+    if longer(text, options.max_block) {
+        let mut document = crate::Document::new(text, options.clone());
+        document.set_marks(marks.to_vec());
+        return document.look();
+    }
+    let mut bytes = text.as_bytes().to_vec();
+    for mark in marks {
+        let part = bytes.get_mut(mark.range.from..mark.range.to);
+        for byte in part.into_iter().flatten() {
+            if !matches!(*byte, b'\n' | b'\r') {
+                *byte = MASK;
+            }
+        }
+    }
+    let Ok(masked) = String::from_utf8(bytes) else {
+        return look(text, options);
+    };
+    let dollar = if options.math {
+        dollars::stand_in(&["", &masked])
+    } else {
+        None
+    };
+    parse(&masked, text, options, "", dollar, "").look
 }
 
 /// What one block of a longer text reads as.
@@ -78,14 +117,17 @@ pub(crate) struct Read {
     pub held: bool,
 }
 
-/// Reads one block of a longer text. `prefix` is [`Labels::prefix`] of the
-/// definitions the text holds, `dollar` is the stand-in the whole text
-/// takes, `after_held` says whether the block before ends as [`Read::held`]
-/// says, and `after` is what the whole text goes on with right after the
-/// block, which it parses before, as there: its line break, and the blank
-/// lines after that when indented code could take them in.
+/// Reads one block of a longer text. `real` is the block as written, and
+/// `text` is what reads, the same with each mark's bytes masked. `prefix`
+/// is [`Labels::prefix`] of the definitions the text holds, `dollar` is the
+/// stand-in the whole text takes, `after_held` says whether the block
+/// before ends as [`Read::held`] says, and `after` is what the whole text
+/// goes on with right after the block, which it parses before, as there:
+/// its line break, and the blank lines after that when indented code could
+/// take them in.
 pub(crate) fn read(
     text: &str,
+    real: &str,
     options: &Options,
     prefix: &str,
     dollar: Option<u8>,
@@ -93,26 +135,26 @@ pub(crate) fn read(
     after: &str,
 ) -> Read {
     if longer(text, options.max_block) {
-        return read_long(text, options);
+        return read_long(text, real, options);
     }
     let prefix = if text.contains('[') { prefix } else { "" };
     let dollar = if options.math { dollar } else { None };
     if !after_held {
-        return parse(text, options, prefix, dollar, after);
+        return parse(text, real, options, prefix, dollar, after);
     }
     let lead = held_lead(text);
     let mut before = String::with_capacity(prefix.len() + lead.len() + 2);
     before.push_str(prefix);
     before.push_str(lead);
     before.push('\n');
-    parse(text, options, &before, dollar, after)
+    parse(text, real, options, &before, dollar, after)
 }
 
 /// Reads a block too long to parse on every change. A fence it starts with
 /// reads from its lines, as code or as a block the app draws, and the rest
 /// stays plain. A fence with no closing line reads as open, as the parser
 /// would read it.
-fn read_long(text: &str, options: &Options) -> Read {
+fn read_long(text: &str, real: &str, options: &Options) -> Read {
     let mut read = Read {
         look: Look::default(),
         calls: Vec::new(),
@@ -168,7 +210,7 @@ fn read_long(text: &str, options: &Options) -> Read {
         lang: lang.map(str::to_owned),
         meta: meta.map(str::to_owned),
     });
-    let mut builder = Builder::new(text, options, 0, None);
+    let mut builder = Builder::new(text, real, options, 0, None);
     builder.walk(&node, true, 0);
     read.look = builder.finish();
     read.open = close.is_none();
@@ -194,8 +236,16 @@ pub(crate) fn stand_in_of(counts: &[usize; 128]) -> Option<u8> {
 }
 
 /// Parses `text` after `prefix` and before `after`, with each `$` that
-/// isn't math swapped for `dollar`, and walks what it holds.
-fn parse(text: &str, options: &Options, prefix: &str, dollar: Option<u8>, after: &str) -> Read {
+/// isn't math swapped for `dollar`, and walks what it holds. `real` is
+/// `text` as written, before its marks were masked.
+fn parse(
+    text: &str,
+    real: &str,
+    options: &Options,
+    prefix: &str,
+    dollar: Option<u8>,
+    after: &str,
+) -> Read {
     // The other blocks' definitions go before the text, so a reference in
     // it finds them, and the nodes they make are left out by where they
     // start. Ahead of the text they can't change how it reads, as they
@@ -233,7 +283,7 @@ fn parse(text: &str, options: &Options, prefix: &str, dollar: Option<u8>, after:
         })
         .unwrap_or_default();
 
-    let mut builder = Builder::new(text, options, prefix.len(), dollar);
+    let mut builder = Builder::new(text, real, options, prefix.len(), dollar);
     for node in &nodes {
         builder.walk(node, true, 0);
     }
@@ -445,7 +495,11 @@ struct Call {
 
 /// What the walk has found so far.
 struct Builder<'a> {
+    /// What reads, with each mark's bytes masked.
     text: &'a str,
+    /// The text as written, which every string the look hands out comes
+    /// from.
+    real: &'a str,
     lines: Lines<'a>,
     options: &'a Options,
     /// Where the text starts in what was parsed.
@@ -470,9 +524,19 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(text: &'a str, options: &'a Options, base: usize, dollar: Option<u8>) -> Self {
+    fn new(
+        text: &'a str,
+        real: &'a str,
+        options: &'a Options,
+        base: usize,
+        dollar: Option<u8>,
+    ) -> Self {
+        // A real text that isn't the same length can't stand in for this
+        // one, so the look keeps what reads.
+        let real = if real.len() == text.len() { real } else { text };
         Self {
             text,
+            real,
             lines: Lines::new(text),
             options,
             base,
@@ -510,6 +574,40 @@ impl<'a> Builder<'a> {
     /// A value from the tree with each `$` the guard swapped put back.
     fn restore(&self, value: &str) -> String {
         dollars::restore(value, self.dollar)
+    }
+
+    /// The text of a range as written, with its marks as they are.
+    fn written(&self, range: Range) -> String {
+        self.real.get(range.from..range.to).unwrap_or("").to_owned()
+    }
+
+    /// A value read from `range` with each masked byte as written. A value
+    /// holds a mark's bytes in the order the range does, after `skip` of
+    /// them that an earlier value from the range held.
+    fn unmasked(&self, value: String, range: Range, skip: usize) -> String {
+        if !value.as_bytes().contains(&MASK) {
+            return value;
+        }
+        let (Some(read), Some(real)) = (
+            self.text.as_bytes().get(range.from..range.to),
+            self.real.as_bytes().get(range.from..range.to),
+        ) else {
+            return value;
+        };
+        let mut written = read
+            .iter()
+            .zip(real)
+            .filter(|(byte, _)| **byte == MASK)
+            .map(|(_, real)| *real)
+            .skip(skip);
+        let bytes = value
+            .bytes()
+            .map(|byte| match byte {
+                MASK => written.next().unwrap_or(byte),
+                _ => byte,
+            })
+            .collect();
+        String::from_utf8(bytes).unwrap_or(value)
     }
 
     fn line(&mut self, line: usize) -> &mut LineLook {
@@ -561,12 +659,13 @@ impl<'a> Builder<'a> {
     /// A block on lines of its own that draws whole, from the start of its
     /// first line through the end of its last. Only one at the top level
     /// draws, since one in a list or a quote shares its lines with the
-    /// list's or the quote's marks. Says whether it draws.
+    /// list's or the quote's marks. It draws from `source`, read from the
+    /// range `from`. Says whether it draws.
     fn block(
         &mut self,
         top: bool,
         kind: BlockKind,
-        source: String,
+        (source, from): (String, Range),
         lines: (usize, usize),
         caret: usize,
     ) -> bool {
@@ -585,7 +684,7 @@ impl<'a> Builder<'a> {
         let range = self.lines.range(first, last);
         let glyph = Glyph::Block(Block {
             kind,
-            source,
+            source: self.unmasked(source, from, 0),
             first,
             last,
             caret,

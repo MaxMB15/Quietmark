@@ -196,7 +196,7 @@ doc.free();
 
 | Member | What it does |
 | --- | --- |
-| `new Document(text, options?)` | Reads `text`. The options default to the note preset. |
+| `new Document(text, options?, marks?)` | Reads `text`. The options default to the note preset. `marks`, if given, are taken as `setMarks` takes them, but the text reads once. |
 | `text` | The text. |
 | `options` | The options, every field filled in. |
 | `blockCount` | How many blocks there are. |

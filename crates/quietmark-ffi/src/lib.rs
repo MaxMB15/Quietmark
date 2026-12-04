@@ -25,7 +25,9 @@ pub use types::{
     StyleSpan, Table, TableRow, TextRange,
 };
 
-use convert::{Units, bytes, edit_to_bytes, edit_to_units, options_from, options_to, unit};
+use convert::{
+    Units, bytes, edit_to_bytes, edit_to_units, marks_to_bytes, options_from, options_to, unit,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -130,6 +132,19 @@ impl Document {
     #[uniffi::constructor]
     pub fn new(text: String, options: Options) -> Arc<Self> {
         let document = quietmark::Document::new(&text, options_from(&options));
+        Arc::new(Self {
+            state: Mutex::new(State::new(document)),
+        })
+    }
+
+    /// A document for `text` with `marks`, set as `set_marks` sets them,
+    /// but read only once.
+    #[uniffi::constructor]
+    pub fn with_marks(text: String, options: Options, marks: Vec<Mark>) -> Arc<Self> {
+        let map = Utf16Map::new(&text);
+        let units = text.encode_utf16().count();
+        let marks = marks_to_bytes(&map, units, &marks);
+        let document = quietmark::Document::with_marks(&text, options_from(&options), marks);
         Arc::new(Self {
             state: Mutex::new(State::new(document)),
         })
@@ -258,16 +273,7 @@ impl Document {
     /// earlier one is left out.
     pub fn set_marks(&self, marks: Vec<Mark>) -> Changed {
         let mut state = self.lock();
-        let marks = marks
-            .iter()
-            .filter_map(|mark| {
-                Some(quietmark::Mark {
-                    id: mark.id.clone(),
-                    range: bytes(&state.map, state.units, mark.range)?,
-                    kind: mark.kind.clone(),
-                })
-            })
-            .collect();
+        let marks = marks_to_bytes(&state.map, state.units, &marks);
         let changed = state.document.set_marks(marks);
         State::convert(&changed)
     }

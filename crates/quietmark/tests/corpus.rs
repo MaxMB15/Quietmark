@@ -9,6 +9,8 @@
 //! Each case runs twice over: through the functions that read the whole
 //! text, which the case's steps check, and through a [`Document`] that
 //! follows the same edits, which must read and press keys just as they do.
+//! A case with an `Only: views` line needs what only a view keeps, such as
+//! its undo history, and is left out.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -16,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use quietmark::{
     BlockKind, BlockRule, Directive, DirectiveRule, Document, Edit, Form, Glyph, Key, Look, Mark,
-    Options, Range, key, look, toggle_task, view,
+    Options, Range, key, look_marked, toggle_task, view,
 };
 
 const CARET: char = '‸';
@@ -45,9 +47,10 @@ fn corpus() {
             }
         };
         for case in parsed {
-            if only
-                .as_deref()
-                .is_some_and(|only| !case.name.contains(only))
+            if case.views_only
+                || only
+                    .as_deref()
+                    .is_some_and(|only| !case.name.contains(only))
             {
                 continue;
             }
@@ -87,6 +90,8 @@ fn collect(dir: &Path, files: &mut Vec<PathBuf>) {
 struct Case {
     name: String,
     steps: Vec<Step>,
+    /// Whether its prose has an `Only: views` line.
+    views_only: bool,
 }
 
 struct Step {
@@ -109,7 +114,9 @@ const KINDS: [&str; 7] = [
 type Failure = (usize, String);
 
 /// Each `## name` starts a case, and the fences after it that name one of
-/// [`KINDS`] are its steps. Any other fence, and all prose, is left alone.
+/// [`KINDS`] are its steps. An `Only: views` line marks it as one only
+/// views run, and any other `Only:` is a mistake. Any other fence, and all
+/// other prose, is left alone.
 fn parse(source: &str) -> Result<Vec<Case>, Failure> {
     let mut cases: Vec<Case> = Vec::new();
     let mut lines = source.split('\n').enumerate();
@@ -118,7 +125,18 @@ fn parse(source: &str) -> Result<Vec<Case>, Failure> {
             cases.push(Case {
                 name: name.trim().to_owned(),
                 steps: Vec::new(),
+                views_only: false,
             });
+            continue;
+        }
+        if let Some(only) = line.strip_prefix("Only:") {
+            let only = only.trim();
+            if only != "views" {
+                return Err((index + 1, format!("an `Only:` it doesn't know: {only}")));
+            }
+            if let Some(case) = cases.last_mut() {
+                case.views_only = true;
+            }
             continue;
         }
         let ticks = line.len() - line.trim_start_matches('`').len();
@@ -152,6 +170,18 @@ fn parse(source: &str) -> Result<Vec<Case>, Failure> {
         });
     }
     Ok(cases)
+}
+
+#[test]
+fn a_case_only_views_run_is_marked_and_another_only_is_a_mistake() {
+    let source = "## a\n\nOnly: views\n\n```text\nx\n```\n\n## b\n\n```text\ny\n```\n";
+    let cases = parse(source).expect("the cases read");
+    let marked: Vec<(&str, bool)> = (cases.iter())
+        .map(|case| (case.name.as_str(), case.views_only))
+        .collect();
+    assert_eq!(marked, [("a", true), ("b", false)]);
+    let wrong = parse("## a\n\nOnly: web\n").err();
+    assert_eq!(wrong.map(|(line, _)| line), Some(3));
 }
 
 /// The text, its selection, and a document that follows both.
@@ -216,7 +246,7 @@ fn run(case: &Case) -> Result<(), Failure> {
                     "view" => {
                         checks += 1;
                         let marks = document.marks().to_vec();
-                        let whole = look(&mask(text, &marks), &options);
+                        let whole = look_marked(text, &marks, &options);
                         let got = view(text, &whole, *selection);
                         if got != step.body {
                             return Err(fail(differs("view", &step.body, &got)));
@@ -232,7 +262,7 @@ fn run(case: &Case) -> Result<(), Failure> {
                     }
                     "directives" => {
                         checks += 1;
-                        let whole = look(&mask(text, document.marks()), &options);
+                        let whole = look_marked(text, document.marks(), &options);
                         let got = show_directives(text, &whole);
                         if got != step.body {
                             return Err(fail(differs("directives", &step.body, &got)));
@@ -241,7 +271,7 @@ fn run(case: &Case) -> Result<(), Failure> {
                     "keys" => {
                         for line in step.body.lines().filter(|line| !line.trim().is_empty()) {
                             press(text, selection, document, line).map_err(fail)?;
-                            let whole = look(&mask(text, document.marks()), &options);
+                            let whole = look_marked(text, document.marks(), &options);
                             same_look(document, &whole, *selection, line).map_err(fail)?;
                         }
                     }
@@ -612,20 +642,6 @@ fn show_directives(text: &str, look: &Look) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// The text as it reads with marks: each byte of a mark but a line break
-/// reads as a byte that styles nothing.
-fn mask(text: &str, marks: &[Mark]) -> String {
-    let mut bytes = text.as_bytes().to_vec();
-    for mark in marks {
-        for byte in &mut bytes[mark.range.from..mark.range.to] {
-            if !matches!(*byte, b'\n' | b'\r') {
-                *byte = 0x01;
-            }
-        }
-    }
-    String::from_utf8(bytes).expect("a mask keeps the text UTF-8")
 }
 
 /// Checks that the document's text kept up with the case's.
