@@ -557,11 +557,16 @@ function stepIntoBlock(view: EditorView, up: boolean): boolean {
   return true;
 }
 
-/**
- * The lines on screen, with half a screen more on each side, or null when
- * none are laid out.
- */
-function shownSpan(view: EditorView): Span | null {
+/** The part of the window the editor shows through. */
+interface Shown {
+  top: number;
+  bottom: number;
+  /** The editor's own box. */
+  box: DOMRect;
+}
+
+/** The part of the window the editor shows through, or null when none of it shows. */
+function shownPart(view: EditorView): Shown | null {
   const box = view.dom.getBoundingClientRect();
   let top = Math.max(box.top, 0);
   let bottom = Math.min(box.bottom, window.innerHeight);
@@ -572,12 +577,50 @@ function shownSpan(view: EditorView): Span | null {
     bottom = Math.min(bottom, clip.bottom);
   }
   if (bottom <= top || box.width <= 0) return null;
+  return { top, bottom, box };
+}
+
+/** The lines `shown`, with half a screen more on each side, or null when none are laid out. */
+function shownSpan(view: EditorView, shown: Shown): Span | null {
+  const { top, bottom, box } = shown;
   const margin = (bottom - top) / 2;
   const left = box.left + box.width / 2;
   const from = view.posAtCoords({ left, top: Math.max(box.top, top - margin) + 1 });
   const to = view.posAtCoords({ left, top: Math.min(box.bottom, bottom + margin) - 1 });
   if (!from || !to) return null;
   return { from: Math.min(from.pos, to.pos), to: Math.max(from.pos, to.pos) + 1 };
+}
+
+/** Where the line at `pos` starts on screen, or null when it isn't drawn. */
+function lineTop(view: EditorView, pos: number): number | null {
+  const dom = view.nodeDOM(pos);
+  return dom instanceof HTMLElement ? dom.getBoundingClientRect().top : null;
+}
+
+/** The first line `shown`: where it is in the document, and where it starts on screen. */
+function firstShown(view: EditorView, shown: Shown): { pos: number; top: number } | null {
+  const found = view.posAtCoords({ left: shown.box.left + shown.box.width / 2, top: shown.top + 1 });
+  if (!found) return null;
+  const at = view.state.doc.resolve(found.pos);
+  const pos = at.depth > 0 ? at.before(1) : found.pos;
+  const top = lineTop(view, pos);
+  return top === null ? null : { pos, top };
+}
+
+/**
+ * Scrolls what scrolls the editor, the nearest box that does or else the
+ * page, by `by`. Browsers keep whole pixels, and some drop the rest rather
+ * than round it, so this rounds.
+ */
+function scrollEditor(view: EditorView, by: number): void {
+  for (let node: HTMLElement | null = view.dom; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if ((overflowY === "auto" || overflowY === "scroll") && node.scrollHeight > node.clientHeight) {
+      node.scrollTop = Math.round(node.scrollTop + by);
+      return;
+    }
+  }
+  window.scrollTo(window.scrollX, Math.round(window.scrollY + by));
 }
 
 const onMac = (): boolean =>
@@ -836,9 +879,11 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         if (stale.spans.length > 0) {
           const asked = tr.getMeta(freshenKey) as Span | undefined;
           if (asked) stale = freshen(stale, snap(state.doc, blocks, asked));
-          // The lines around the caret draw as soon as it's on them.
+          // The lines around the caret draw as soon as it moves onto them.
+          // After a change elsewhere they draw with the lines on screen, right
+          // after it, which keep the screen where it was.
           const { head } = state.selection;
-          if (staleAt(stale, head)) stale = freshen(stale, near(state.doc, blocks, head));
+          if (!tr.docChanged && staleAt(stale, head)) stale = freshen(stale, near(state.doc, blocks, head));
         }
         if (
           blocks === old.blocks &&
@@ -957,8 +1002,19 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         // An input method's text isn't touched while it's composing; the
         // change that ends it asks again.
         if (view.isDestroyed || view.composing || staleOf().spans.length === 0) return;
-        const span = shownSpan(view);
-        if (span && overlaps(staleOf(), span)) ask(span);
+        const shown = shownPart(view);
+        const span = shown && shownSpan(view, shown);
+        if (!shown || !span || !overlaps(staleOf(), span)) return;
+        // Lines drawn above the screen change how tall the text above it is.
+        // A browser keeps its place through that only while the line it keeps
+        // to isn't drawn again, and here it often is, so the first line on
+        // screen is held where it was.
+        const first = firstShown(view, shown);
+        const { doc } = view.state;
+        ask(span);
+        if (!first || view.state.doc !== doc) return;
+        const top = lineTop(view, first.pos);
+        if (top !== null && Math.abs(top - first.top) >= 0.5) scrollEditor(view, top - first.top);
       };
       const drain = () => {
         drainer = null;
