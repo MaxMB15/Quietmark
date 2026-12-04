@@ -48,6 +48,24 @@ final class MarksTests: XCTestCase {
         XCTAssertEqual(model.marks, [mark("b", 4, 9)])
     }
 
+    func testTheMarksFollowEachEdit() {
+        let model = EditorModel(text: "Ask @a.rs now", options: noteOptions(), marks: [mark("a", 4, 9)])
+        model.replace(NSRange(location: 0, length: 0), with: "So ")
+        XCTAssertEqual(model.marks, [mark("a", 7, 12)])
+        model.replace(model.widen(NSRange(location: 8, length: 1)), with: "")
+        XCTAssertEqual(model.marks, [])
+        model.insertMark(NSRange(location: 7, length: 0), id: "b", kind: "file", text: "@b")
+        XCTAssertEqual(model.marks, [mark("b", 7, 9)])
+        model.setText("plain")
+        XCTAssertEqual(model.marks, [])
+    }
+
+    func testWithoutMarksSnapAndWidenChangeNothing() {
+        let model = EditorModel(text: "Ask @a.rs now", options: noteOptions())
+        XCTAssertEqual(model.snap(NSRange(location: 5, length: 2)), NSRange(location: 5, length: 2))
+        XCTAssertEqual(model.widen(NSRange(location: 5, length: 0)), NSRange(location: 5, length: 0))
+    }
+
     func testACaretInsideAMarkSnapsToItsNearerEdge() {
         let model = EditorModel(text: "Ask @main.rs now", options: noteOptions(), marks: [mark("a", 4, 12)])
         XCTAssertEqual(model.snap(NSRange(location: 5, length: 0)), NSRange(location: 4, length: 0))

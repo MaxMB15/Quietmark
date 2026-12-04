@@ -14,6 +14,9 @@ public final class EditorModel {
     public private(set) var blocks: [BlockInfo]
     private var looks: [Look?]
     public private(set) var length: Int
+    /// The marks, in text order, where edits have moved them. They're
+    /// kept here, so a text without marks asks the document nothing.
+    public private(set) var marks: [Mark]
     /// The part of a long block's look read last: the block, the part's
     /// range from the block's start, and the look.
     private var part: (index: Int, range: NSRange, look: Look)?
@@ -28,6 +31,7 @@ public final class EditorModel {
         blocks = document.blocks()
         looks = Array(repeating: nil, count: blocks.count)
         length = Int(document.utf16Len())
+        marks = document.marks()
     }
 
     public convenience init(text: String, options: Options) {
@@ -45,15 +49,14 @@ public final class EditorModel {
 
     // MARK: Marks
 
-    /// The marks, in text order, where edits have moved them.
-    public var marks: [Mark] { document.marks() }
-
     /// Replaces every mark. A mark that is empty, off the text, or overlaps
     /// an earlier one is left out. Returns the ranges whose look may
     /// differ: the blocks the marks changed.
     @discardableResult
     public func setMarks(_ marks: [Mark]) -> [NSRange] {
-        absorb(document.setMarks(marks: marks), dirty: .blocks)
+        let dirty = absorb(document.setMarks(marks: marks), dirty: .blocks)
+        self.marks = marks.isEmpty ? [] : document.marks()
+        return dirty
     }
 
     /// Mirrors a replacement the view made in its own text as a mark of
@@ -63,18 +66,19 @@ public final class EditorModel {
     public func insertMark(_ range: NSRange, id: String, kind: String, text: String) -> [NSRange] {
         let changed = document.insertMark(selection: TextRange(range), id: id, kind: kind, text: text)
         let inserted = NSRange(location: range.location, length: (text as NSString).length)
+        marks = document.marks()
         return absorb(changed, dirty: .around(inserted))
     }
 
     /// The selection with each end inside a mark moved to its nearer edge.
     public func snap(_ selection: NSRange) -> NSRange {
-        document.snap(selection: TextRange(selection)).nsRange
+        marks.isEmpty ? selection : document.snap(selection: TextRange(selection)).nsRange
     }
 
     /// `range` widened over each mark whose inside it touches: what an edit
     /// of `range` takes. A caret inside a mark widens to the whole mark.
     public func widen(_ range: NSRange) -> NSRange {
-        document.widen(range: TextRange(range)).nsRange
+        marks.isEmpty ? range : document.widen(range: TextRange(range)).nsRange
     }
 
     /// Block `index`'s look, counted from the block's start. It's read
@@ -129,13 +133,16 @@ public final class EditorModel {
     public func replace(_ range: NSRange, with string: String) -> [NSRange] {
         let changed = document.replace(range: TextRange(range), insert: string)
         let inserted = NSRange(location: range.location, length: (string as NSString).length)
+        // An edit moves marks or takes them, and never adds one.
+        if !marks.isEmpty { marks = document.marks() }
         return absorb(changed, dirty: .around(inserted))
     }
 
     /// Replaces the whole text. Everything draws again.
     @discardableResult
     public func setText(_ text: String) -> [NSRange] {
-        absorb(document.setText(text: text), dirty: .all)
+        marks = []
+        return absorb(document.setText(text: text), dirty: .all)
     }
 
     @discardableResult
@@ -148,6 +155,7 @@ public final class EditorModel {
     @discardableResult
     public func apply(_ edit: Edit) -> [NSRange] {
         let changed = document.apply(edit: edit)
+        if !marks.isEmpty { marks = document.marks() }
         return absorb(changed, dirty: .all)
     }
 
