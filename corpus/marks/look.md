@@ -97,7 +97,7 @@ text abbr 16..24 [y]
 The label and the value read with the mark masked, so its `*` styles
 nothing, and what the directive hands out is the text as written.
 
-Pending: web, apple, android
+Pending: apple, android
 
 ```options
 directive abbr text
