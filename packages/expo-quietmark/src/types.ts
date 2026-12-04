@@ -130,7 +130,10 @@ export interface QuietmarkEditorProps
    * as a message box does.
    */
   scrollEnabled?: boolean;
-  /** Space around the text, inside the scrolling area. */
+  /**
+   * Space around the text, inside the scrolling area. Text starts at its
+   * edge, so a title with the same padding lines up with it.
+   */
   contentInset?: ContentInset;
   theme?: QuietmarkTheme;
   /**

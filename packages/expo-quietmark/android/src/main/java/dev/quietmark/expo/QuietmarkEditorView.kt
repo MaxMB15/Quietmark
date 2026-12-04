@@ -162,15 +162,15 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
     }
 
     /**
-     * Space around the text. The default and the extra 5 at each side
-     * match the iOS view, whose text container has its own padding.
+     * Space around the text, which starts at its edge as on iOS. The
+     * default matches the iOS view's.
      */
     fun setContentInset(inset: InsetRecord?) {
         fun px(dp: Double) = (dp * density).roundToInt()
         if (inset == null) {
-            editor.setPadding(px(5.0), px(8.0), px(5.0), px(8.0))
+            editor.setPadding(0, px(8.0), 0, px(8.0))
         } else {
-            editor.setPadding(px(inset.left + 5), px(inset.top), px(inset.right + 5), px(inset.bottom))
+            editor.setPadding(px(inset.left), px(inset.top), px(inset.right), px(inset.bottom))
         }
         fitToText()
     }
