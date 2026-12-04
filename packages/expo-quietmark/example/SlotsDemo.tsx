@@ -4,7 +4,8 @@
 // Experimental: React views laid inside the editor's text. A counter takes
 // its own taps; a note, a tall card and an inline formula let a tap through
 // to the text, which shows their source. A picture loads from a file once
-// "Load picture" writes it.
+// "Load picture" writes it. "Long note" swaps in a note long enough that an
+// edit near its top restyles the rest a piece at a time.
 
 import {
   QuietmarkEditor,
@@ -66,6 +67,16 @@ export const SLOTS_NOTE = Array.from({ length: 24 }, (_, index) => {
   if (index === 4) return `${part}\n${PICTURE}`;
   return part;
 }).join("\n");
+
+/**
+ * Long enough that an edit near the top restyles the rest a piece at a
+ * time. A third tilde on its second paragraph opens a fence over all of it.
+ */
+export const LONG_NOTE = `Add a third tilde to the line below to turn the rest into code, then take it away.
+
+~~
+
+${Array.from({ length: 72 }, (_, index) => section(index + 1)).join("\n")}`;
 
 /** How many slot views mounted, unmounted and rendered. */
 const counts = { mounts: 0, unmounts: 0, renders: 0 };
@@ -249,6 +260,7 @@ export function SlotsDemo({
         <Chip colors={colors} title="Bench type" onPress={() => bench("type")} />
         <Chip colors={colors} title="Reset" onPress={() => editor.current?.setText(SLOTS_NOTE)} />
         <Chip colors={colors} title="Load picture" onPress={loadPicture} />
+        <Chip colors={colors} title="Long note" onPress={() => editor.current?.setText(LONG_NOTE)} />
       </View>
     </>
   );
