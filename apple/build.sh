@@ -15,6 +15,9 @@
 #   apple/build.sh            release build for device, simulator and macOS
 #   apple/build.sh --debug    faster, unoptimized build
 #
+# QUIETMARK_CATALYST=1 adds a Mac Catalyst slice, which runs the UIKit
+# view's tests on a Mac without a simulator.
+#
 # Output, all ignored by git:
 #   apple/build/QuietmarkFFI.xcframework
 #   apple/Sources/QuietmarkCore/Generated/quietmark_ffi.swift
@@ -42,6 +45,8 @@ export MACOSX_DEPLOYMENT_TARGET=13.0
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 
 targets=(aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin)
+catalyst="${QUIETMARK_CATALYST:-}"
+[[ -n "$catalyst" ]] && targets+=(aarch64-apple-ios-macabi)
 
 cd "$root"
 for target in "${targets[@]}"; do
@@ -116,12 +121,14 @@ echo "Wrapping frameworks"
 make_framework aarch64-apple-ios iPhoneOS "$IPHONEOS_DEPLOYMENT_TARGET"
 make_framework aarch64-apple-ios-sim iPhoneSimulator "$IPHONEOS_DEPLOYMENT_TARGET"
 make_framework aarch64-apple-darwin MacOSX "$MACOSX_DEPLOYMENT_TARGET"
+slices=()
+for target in "${targets[@]}"; do
+  slices+=(-framework "$build/frameworks/$target/QuietmarkFFI.framework")
+done
+# A Catalyst framework is laid out as a Mac one.
+[[ -n "$catalyst" ]] && make_framework aarch64-apple-ios-macabi MacOSX "$MACOSX_DEPLOYMENT_TARGET"
 
 rm -rf "$build/QuietmarkFFI.xcframework"
-xcodebuild -create-xcframework \
-  -framework "$build/frameworks/aarch64-apple-ios/QuietmarkFFI.framework" \
-  -framework "$build/frameworks/aarch64-apple-ios-sim/QuietmarkFFI.framework" \
-  -framework "$build/frameworks/aarch64-apple-darwin/QuietmarkFFI.framework" \
-  -output "$build/QuietmarkFFI.xcframework" >/dev/null
+xcodebuild -create-xcframework "${slices[@]}" -output "$build/QuietmarkFFI.xcframework" >/dev/null
 
 echo "Done: $build/QuietmarkFFI.xcframework"

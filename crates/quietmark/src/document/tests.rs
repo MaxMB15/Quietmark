@@ -710,6 +710,167 @@ fn edits_read_as_a_new_document_does() {
     }
 }
 
+#[test]
+fn a_fence_taken_off_gives_back_the_reads_it_took() {
+    let text = "a [t] b\n\n- one\n- two\n\n$x$ and $y$\n\n[t]: /u";
+    let mut document = Document::new(text, Options::note());
+    let before = document.blocks().to_vec();
+    document.replace(Range::caret(0), "```\n");
+    // Every block but the last, which may have read as open.
+    assert_eq!(document.kept.texts(), 3);
+    let changed = document.replace(Range::new(0, 4), "");
+    assert_eq!(document.blocks(), before.as_slice());
+    assert_eq!(changed.added, 4);
+    assert!(document.kept.is_empty());
+    assert_reads_whole(&document, "");
+
+    // A definition that changed while the fence held it reads anew in the
+    // blocks that come back.
+    document.replace(Range::caret(0), "```\n");
+    let at = document.text().len() - "t]: /u".len();
+    document.replace(Range::new(at, at + 1), "s");
+    document.replace(Range::new(0, 4), "");
+    let fresh = Document::new(document.text(), Options::note());
+    assert_eq!(document.blocks(), fresh.blocks());
+    assert_reads_whole(&document, "");
+}
+
+/// What opens a block that takes in the text after it, typed at the start
+/// of a line, the way a fence is opened above text that's already there.
+const OPENERS: &[&str] = &[
+    "```\n",
+    "~~~\n",
+    "```",
+    "~~",
+    "````rust\n",
+    "$$\n",
+    "<!--\n",
+    "<details>\n",
+    ":::note\n",
+    "> ```\n",
+    "- ```\n",
+    "[^n]: ```\n",
+    "    ",
+];
+
+/// Where each line starts.
+fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+        .filter(|&at| at <= text.len())
+        .collect()
+}
+
+#[test]
+fn fences_toggled_read_as_a_new_document_does() {
+    let seed = env("QUIETMARK_SEED", 0xfe5ce);
+    let rounds = env("QUIETMARK_ROUNDS", 60);
+    let steps = env("QUIETMARK_STEPS", 40);
+    let sets = option_sets();
+    let mut rng = Rng::new(seed);
+    for round in 0..rounds {
+        let options = rng.pick(&sets).clone();
+        let mut text = text_of(&mut rng, 14);
+        let mut document = Document::new(&text, options.clone());
+        // Where an opener went in, and how long it is.
+        let mut open: Option<(usize, usize)> = None;
+        for step in 0..steps {
+            let before = text.clone();
+            let old = document.blocks().to_vec();
+            let context = format!(
+                "\nround {round} step {step}, seed {seed}, before {before:?}, options {options:?}"
+            );
+            let (range, insert): (Range, String) = match open {
+                // Most often the opener comes off again, whole or by its
+                // last mark.
+                Some((at, len)) if rng.chance(60) => {
+                    open = None;
+                    let from = if len > 1 && rng.chance(30) {
+                        open = Some((at, len - 1));
+                        floor(&text, at + len - 1)
+                    } else {
+                        at
+                    };
+                    (Range::new(from, at + len), String::new())
+                }
+                // Or the mark it lost goes back.
+                Some((at, len)) if text[at..].starts_with("~~") && rng.chance(30) => {
+                    open = Some((at, len + 1));
+                    (Range::caret(at + len), "~".to_owned())
+                }
+                // Or a definition it holds changes, or a new one goes in,
+                // which the blocks that come back must read with.
+                Some((at, len)) if rng.chance(35) => {
+                    let held = at + len;
+                    let labels: Vec<usize> = text[held..]
+                        .match_indices("]:")
+                        .map(|(index, _)| held + index)
+                        .filter(|&end| end > held)
+                        .collect();
+                    if !labels.is_empty() && rng.chance(50) {
+                        let end = *rng.pick(&labels);
+                        let from = floor(&text, end - 1).max(held);
+                        let label = *rng.pick(&["q", "ref", "R", "zz", ""]);
+                        (Range::new(from, end), label.to_owned())
+                    } else {
+                        let starts: Vec<usize> = line_starts(&text)
+                            .into_iter()
+                            .filter(|&start| start >= held)
+                            .collect();
+                        let to = starts.last().map_or(text.len(), |_| *rng.pick(&starts));
+                        let definition = *rng.pick(&[
+                            "[ref]: /r\n\n",
+                            "[q]: /q\n\n",
+                            "[Two words]: /w\n\n",
+                            "[^n]: n\n\n",
+                        ]);
+                        (Range::caret(to), definition.to_owned())
+                    }
+                }
+                None if rng.chance(60) => {
+                    let at = *rng.pick(&line_starts(&text));
+                    let opener = *rng.pick(OPENERS);
+                    open = Some((at, opener.len()));
+                    (Range::caret(at), opener.to_owned())
+                }
+                _ => {
+                    let from = floor(&text, rng.below(text.len() + 1));
+                    let span = if rng.chance(70) { 0 } else { rng.below(8) };
+                    let to = floor(&text, from + span).max(from);
+                    let insert = if rng.chance(20) {
+                        *rng.pick(SNIPPETS)
+                    } else {
+                        *rng.pick(TYPED)
+                    };
+                    // An edit that touches the opener lets it be.
+                    if let Some((at, len)) = open {
+                        if to < at {
+                            open = Some((at + insert.len() + from - to, len));
+                        } else if from <= at + len {
+                            open = None;
+                        }
+                    }
+                    (Range::new(from, to), insert.to_owned())
+                }
+            };
+            text.replace_range(range.from..range.to, &insert);
+            let changed = document.replace(range, &insert);
+            let shift = shift_of(&before, range, &insert);
+            assert_eq!(document.text(), text, "{context}");
+            let fresh = Document::new(&text, options.clone());
+            assert_eq!(
+                document.blocks(),
+                fresh.blocks(),
+                "blocks differ from a new document's for {text:?}{context}"
+            );
+            assert_reads_whole(&document, &context);
+            if !(before == text && changed == Changed::default()) {
+                assert_changed(&old, document.blocks(), &changed, &shift, &context);
+            }
+        }
+    }
+}
+
 fn shift_of(before: &str, edit: Range, insert: &str) -> Shift {
     let lines = |text: &str| text.bytes().filter(|&byte| byte == b'\n').count();
     Shift {
