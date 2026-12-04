@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
@@ -29,7 +30,9 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.VelocityTracker
+import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -51,6 +54,8 @@ import dev.quietmark.ffi.Options
 import dev.quietmark.ffi.noteOptions
 import java.net.URI
 import java.net.URLEncoder
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.max
@@ -101,9 +106,68 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
         /** The laid-out text's height changed, padding included, in pixels. */
         fun onContentHeightChanged(view: QuietmarkEditText, height: Int) {}
+
+        /**
+         * A view of the app's own to draw a block with, laid over its card
+         * in [hostLayer]. The card is as tall as the view's measured height
+         * at the text's width. The editor lays the view out and places it.
+         *
+         * Experimental: its shape may change in a minor version.
+         */
+        fun viewForBlock(view: QuietmarkEditText, block: DrawnBlock): View? = null
+
+        /**
+         * A view of the app's own to draw an inline item with, laid over its
+         * place in the line. The line keeps the view's measured width for it.
+         *
+         * Experimental: its shape may change in a minor version.
+         */
+        fun viewForAtom(view: QuietmarkEditText, atom: InlineAtom): View? = null
     }
 
     var listener: Listener? = null
+
+    /**
+     * Where the listener's views go, usually the editor's parent. The layer
+     * lays out the editor and leaves the hosted views to it: the editor
+     * measures them, lays them out and places them over their lines as the
+     * text scrolls and changes. With no layer, nothing is hosted.
+     *
+     * Experimental: its shape may change in a minor version.
+     */
+    var hostLayer: ViewGroup? = null
+        set(value) {
+            if (field === value) return
+            val old = field
+            field = value
+            if (old != null) for (view in hostedSet) if (view.parent === old) old.removeView(view)
+            hostedSet.clear()
+            if (ready) reloadAllHostedViews()
+        }
+
+    // The listener's views live in the spans that draw their items, so an
+    // edit moves them with the text. A restyle takes them out of the spans
+    // it replaces into a pool, where the new spans for the same items find
+    // them again.
+    private class HostKey(val location: Int, val inline: Boolean, val kind: Any, val source: String) {
+        override fun equals(other: Any?): Boolean = other is HostKey && other.location == location &&
+            other.inline == inline && other.kind == kind && other.source == source
+
+        override fun hashCode(): Int = ((location * 31 + inline.hashCode()) * 31 + kind.hashCode()) * 31 + source.hashCode()
+    }
+
+    private class HostedEntry(val span: Any, val view: View, val inline: Boolean, val natural: Int) {
+        /** Where the view goes, in the layout's coordinates. */
+        val rect = RectF()
+        var located = false
+    }
+
+    private val hostPool = HashMap<HostKey, View>()
+    private val hostedEntries = ArrayList<HostedEntry>()
+    private val addedHosted = ArrayList<HostedEntry>()
+    private val hostedSet: MutableSet<View> = Collections.newSetFromMap(IdentityHashMap())
+    private var hostRectsDirty = true
+    private val hostOrigin = PointF()
 
     // The platform's constructor calls overridden methods before this
     // class's fields exist; they wait for this.
@@ -305,6 +369,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         }
         val caret = min(max(selectionStart, 0), text.length)
         val selection = if (isFocused) Utf16Range.caret(caret) else null
+        this.text?.let { current -> for (entry in hostedEntries) poolHosted(current, entry.span) }
         val styled = StyledText(text)
         styleWhole(styled, text, selection)
         installing = true
@@ -316,6 +381,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         }
         pendingStart = -1
         styledSelection = selection
+        refreshHostedViews()
         updatePlaceholder()
         checkContentHeight()
     }
@@ -340,10 +406,11 @@ open class QuietmarkEditText @JvmOverloads constructor(
             }
             Styler(
                 styleContext, model, text, Utf16Range(start, end), selection, card = ::cardMark,
-                lineAt = { lines[Paragraphs.start(text, it)] },
+                lineAt = { lines[Paragraphs.start(text, it)] }, atom = ::hostedAtom,
             ).style { span, from, to ->
                 styled.setSpan(span, from, to, StyledText.FLAGS)
                 if (span is LineSpan) lines[from] = span.mark
+                noteHosted(span)
             }
             start = end
         }
@@ -399,15 +466,21 @@ open class QuietmarkEditText @JvmOverloads constructor(
             val whole = coverSpans(editable, range)
             for (span in editable.getSpans(whole.start, whole.end, QuietmarkSpan::class.java)) {
                 if (editable.getSpanStart(span) >= whole.start && editable.getSpanEnd(span) <= whole.end) {
+                    poolHosted(editable, span)
                     editable.removeSpan(span)
                 }
             }
             Styler(
                 styleContext, model, editable, whole, selection, card = ::cardMark, lineAt = ::lineAt,
-            ).style { span, from, to -> editable.setSpan(span, from, to, StyledText.FLAGS) }
+                atom = ::hostedAtom,
+            ).style { span, from, to ->
+                editable.setSpan(span, from, to, StyledText.FLAGS)
+                noteHosted(span)
+            }
             reflow(editable, whole)
         }
         styledSelection = selection
+        refreshHostedViews()
         invalidate()
         checkContentHeight()
     }
@@ -586,6 +659,15 @@ open class QuietmarkEditText @JvmOverloads constructor(
         // New padding narrows the text without resizing the view.
         checkWidth()
         checkContentHeight()
+        hostRectsDirty = true
+        placeHostedViews()
+    }
+
+    override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
+        super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+        // A fling scrolls while the view draws, before the layer draws the
+        // hosted views, so they move in the same frame.
+        if (ready) placeHostedViews()
     }
 
     private fun checkWidth() {
@@ -639,6 +721,15 @@ open class QuietmarkEditText @JvmOverloads constructor(
     // MARK: Cards
 
     private fun cardMark(block: DrawnBlock): CardMark {
+        hostedBlockView(block)?.let { view ->
+            // Past the measure cache: the view may have changed since.
+            view.forceLayout()
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(styleContext.width.roundToInt(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            return CardMark(block, Cards.hostedHeight(view.measuredHeight, styleContext), null, view)
+        }
         val kind = block.kind
         val image = if (kind is BlockKind.Image) resolveImage(kind.url)?.let(imageLoader::image) else null
         val height = Cards.height(block, styleContext.width, styleContext, image)
@@ -732,6 +823,224 @@ open class QuietmarkEditText @JvmOverloads constructor(
             if (span.glyph is Glyph.Formula) ranges.add(Utf16Range(editable.getSpanStart(span), editable.getSpanEnd(span)))
         }
         if (ranges.isNotEmpty()) restyle(ranges, currentSelection, wholeLines = true)
+    }
+
+    // MARK: Hosted views
+
+    private fun hostedBlockView(block: DrawnBlock): View? {
+        if (hostLayer == null) return null
+        val key = HostKey(block.range.from.toInt(), false, block.kind, block.source)
+        hostPool[key]?.let { return it }
+        val view = listener?.viewForBlock(this, block) ?: return null
+        hostPool[key] = view
+        return view
+    }
+
+    /** The listener's view for an inline item and the width the line keeps for it. */
+    private fun hostedAtom(atom: InlineAtom): HostedAtom? {
+        if (hostLayer == null) return null
+        val key = HostKey(atom.start, true, atom.kind, (atom.end - atom.start).toString())
+        val view = hostPool[key] ?: listener?.viewForAtom(this, atom)?.also { hostPool[key] = it } ?: return null
+        val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        view.forceLayout()
+        view.measure(unspecified, unspecified)
+        return HostedAtom(view, min(max(view.measuredWidth.toFloat(), 1f), max(styleContext.width, 1f)))
+    }
+
+    /** Puts the view a span being replaced holds where the new spans for its item find it. */
+    private fun poolHosted(text: Spanned, span: Any) {
+        when (span) {
+            is LineSpan -> {
+                val view = span.mark.card?.hosted ?: return
+                val block = cardBlock(text, span) ?: return
+                hostPool[HostKey(block.range.from.toInt(), false, block.kind, block.source)] = view
+            }
+            is GlyphSpan -> {
+                val view = span.hosted ?: return
+                val glyph = span.glyph as? Glyph.Formula ?: return
+                val start = text.getSpanStart(span)
+                val end = text.getSpanEnd(span)
+                if (start < 0) return
+                hostPool[HostKey(start, true, InlineAtom.Kind.Formula(glyph.source), (end - start).toString())] = view
+            }
+        }
+    }
+
+    private fun noteHosted(span: Any) {
+        when (span) {
+            is LineSpan -> span.mark.card?.hosted?.let { addedHosted.add(HostedEntry(span, it, false, 0)) }
+            is GlyphSpan -> span.hosted?.let { addedHosted.add(HostedEntry(span, it, true, it.measuredHeight)) }
+        }
+    }
+
+    /**
+     * Keeps the views the spans hold in the layer, and takes out those no
+     * span holds any more, as an edit that took a block's text away.
+     */
+    private fun refreshHostedViews() {
+        hostPool.clear()
+        val editable = text
+        if (hostedEntries.isEmpty() && addedHosted.isEmpty() && hostedSet.isEmpty()) return
+        hostedEntries.removeAll { editable == null || editable.getSpanStart(it.span) < 0 }
+        hostedEntries.addAll(addedHosted)
+        addedHosted.clear()
+        val layer = hostLayer
+        val kept: MutableSet<View> = Collections.newSetFromMap(IdentityHashMap())
+        for (entry in hostedEntries) kept.add(entry.view)
+        for (view in hostedSet) if (view !in kept) (view.parent as? ViewGroup)?.takeIf { it === layer }?.removeView(view)
+        hostedSet.clear()
+        hostedSet.addAll(kept)
+        if (layer != null) {
+            for (view in kept) {
+                if (view.parent === layer) continue
+                (view.parent as? ViewGroup)?.removeView(view)
+                // Out of sight until it's placed.
+                view.visibility = View.INVISIBLE
+                layer.addView(view)
+            }
+        }
+        hostRectsDirty = true
+        placeHostedViews()
+    }
+
+    /**
+     * Lays the hosted views over their items, as far as the text scrolled.
+     * Views out of sight hide.
+     */
+    private fun placeHostedViews() {
+        if (hostedEntries.isEmpty()) return
+        val layer = hostLayer ?: return
+        val layout = layout ?: return
+        val editable = text ?: return
+        if (!originIn(layer, hostOrigin)) return
+        val relocate = hostRectsDirty
+        hostRectsDirty = false
+        val top = (scrollY - totalPaddingTop).toFloat()
+        val bottom = top + height
+        for (entry in hostedEntries) {
+            val view = entry.view
+            if ((relocate || !entry.located) && !locate(entry, layout, editable)) {
+                view.visibility = View.INVISIBLE
+                continue
+            }
+            val rect = entry.rect
+            if (rect.height() <= 0f || rect.bottom <= top || rect.top >= bottom) {
+                if (view.visibility != View.INVISIBLE) view.visibility = View.INVISIBLE
+                continue
+            }
+            val width = rect.width().roundToInt()
+            val height = rect.height().roundToInt()
+            if (view.width != width || view.height != height || view.isLayoutRequested) {
+                view.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+                )
+                view.layout(0, 0, width, height)
+            }
+            view.translationX = (hostOrigin.x + rect.left).roundToInt().toFloat()
+            view.translationY = (hostOrigin.y + rect.top).roundToInt().toFloat()
+            if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
+        }
+    }
+
+    /** Where the layout's origin is in [layer], as the text scrolled. */
+    private fun originIn(layer: ViewGroup, out: PointF): Boolean {
+        var x = (totalPaddingLeft - scrollX).toFloat()
+        var y = (totalPaddingTop - scrollY).toFloat()
+        var view: View = this
+        while (view !== layer) {
+            x += view.left + view.translationX
+            y += view.top + view.translationY
+            val parent = view.parent as? View ?: return false
+            if (parent !== layer) {
+                x -= parent.scrollX
+                y -= parent.scrollY
+            }
+            view = parent
+        }
+        out.set(x, y)
+        return true
+    }
+
+    /** Finds where [entry]'s view goes: over its card, or centred on its line as a formula's pill is. */
+    private fun locate(entry: HostedEntry, layout: Layout, text: Spanned): Boolean {
+        val start = text.getSpanStart(entry.span)
+        val end = text.getSpanEnd(entry.span)
+        if (start < 0 || end <= start) return false
+        when (val span = entry.span) {
+            is LineSpan -> {
+                val lineTop = layout.getLineTop(layout.getLineForOffset(start)).toFloat()
+                val lineBottom = layout.getLineBottom(layout.getLineForOffset(end - 1)).toFloat()
+                val margin = styleContext.dp(Cards.MARGIN)
+                entry.rect.set(span.mark.indent, lineTop + margin, styleContext.width, lineBottom - margin)
+            }
+            is GlyphSpan -> {
+                val line = layout.getLineForOffset(start)
+                val x = layout.getPrimaryHorizontal(start) + span.lead
+                val lineHeight = (layout.getLineBottom(line) - layout.getLineTop(line)).toFloat()
+                val height = min(entry.natural.toFloat(), lineHeight)
+                val center = layout.getLineBaseline(line) - styleContext.metrics(span.font).xHeight / 2
+                entry.rect.set(x, center - height / 2, x + span.width, center + height / 2)
+            }
+            else -> return false
+        }
+        entry.located = true
+        return true
+    }
+
+    /**
+     * Measures the listener's views again and lays the text out around
+     * their new sizes, for the cards and inline items [matching] picks. A
+     * view calls for this when what it shows changes size.
+     *
+     * Experimental: its shape may change in a minor version.
+     */
+    fun reloadHostedViews(matching: (HostedItem) -> Boolean) {
+        val editable = text ?: return
+        val ranges = ArrayList<Utf16Range>()
+        for (entry in hostedEntries) {
+            when (val span = entry.span) {
+                is LineSpan -> cardBlock(editable, span)?.takeIf { matching(HostedItem.Block(it)) }
+                    ?.let { ranges.add(it.range.utf16) }
+                is GlyphSpan -> {
+                    val glyph = span.glyph as? Glyph.Formula ?: continue
+                    val start = editable.getSpanStart(span)
+                    val end = editable.getSpanEnd(span)
+                    if (start < 0) continue
+                    if (matching(HostedItem.Atom(InlineAtom(InlineAtom.Kind.Formula(glyph.source), start, end)))) {
+                        ranges.add(Utf16Range(start, end))
+                    }
+                }
+            }
+        }
+        if (ranges.isNotEmpty()) restyle(ranges, currentSelection, wholeLines = true)
+    }
+
+    /**
+     * The views the listener gave that the editor still holds, by where
+     * their items start in the text. An edit moves them with their items;
+     * an item the edit changed has none until it's restyled.
+     *
+     * Experimental: its shape may change in a minor version.
+     */
+    fun hostedViews(): List<HostedView> {
+        val editable = text ?: return emptyList()
+        return hostedEntries.mapNotNull { entry ->
+            val start = editable.getSpanStart(entry.span)
+            if (start < 0) null else HostedView(start, entry.inline, entry.view)
+        }
+    }
+
+    /**
+     * Lets go of every view the listener gave and asks for them again, as
+     * when which items it draws changed.
+     *
+     * Experimental: its shape may change in a minor version.
+     */
+    fun reloadAllHostedViews() {
+        hostedEntries.clear()
+        refreshHostedViews()
+        restyleAll()
     }
 
     // MARK: Keys
@@ -1022,6 +1331,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private val radii = FloatArray(8)
 
     override fun onDraw(canvas: Canvas) {
+        if (ready && hostRectsDirty) placeHostedViews()
         val layout = layout
         val editable = text
         if (ready && layout != null && editable != null && editable.isNotEmpty()) {
@@ -1057,7 +1367,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
             mark.card?.let { card ->
                 val margin = context.dp(Cards.MARGIN)
                 box.set(mark.indent, lineTop + margin, width, lineBottom - margin)
-                if (box.height() > 0) Cards.draw(canvas, card, box, context)
+                if (box.height() > 0 && card.hosted == null) Cards.draw(canvas, card, box, context)
                 return@let
             }
             if (mark.card != null) continue

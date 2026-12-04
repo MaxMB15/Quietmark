@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Max Boksem
+
+package dev.quietmark.view
+
+import android.app.Activity
+import android.content.Context
+import android.os.Looper
+import android.os.SystemClock
+import android.text.Spanned
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import dev.quietmark.Cards
+import dev.quietmark.GlyphSpan
+import dev.quietmark.InlineAtom
+import dev.quietmark.LineSpan
+import dev.quietmark.QuietmarkEditText
+import dev.quietmark.ffi.BlockKind
+import dev.quietmark.ffi.DrawnBlock
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.math.roundToInt
+
+/**
+ * An app's views laid inside the text: a card or a formula takes the
+ * view's size, the view sits over it as the text scrolls and changes,
+ * and a tap a view lets through edits what's under it.
+ */
+@RunWith(QuietmarkTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w400dp-h800dp-xhdpi")
+class HostingTest {
+    private lateinit var activity: Activity
+    private lateinit var layer: Layer
+    private val views = ArrayList<QuietmarkEditText>()
+
+    /** Lays out the editor only, as a host layer has to. */
+    private class Layer(context: Context) : ViewGroup(context) {
+        var editor: QuietmarkEditText? = null
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            editor?.measure(
+                MeasureSpec.makeMeasureSpec(WIDTH, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(HEIGHT, MeasureSpec.EXACTLY),
+            )
+            setMeasuredDimension(WIDTH, HEIGHT)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            editor?.layout(0, 0, WIDTH, HEIGHT)
+        }
+    }
+
+    /** A view that wants a set size, as an app's view does. */
+    private class Box(context: Context, var wide: Int, var tall: Int) : View(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            fun pick(spec: Int, wanted: Int) =
+                if (MeasureSpec.getMode(spec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(spec) else wanted
+            setMeasuredDimension(pick(widthMeasureSpec, wide), pick(heightMeasureSpec, tall))
+        }
+    }
+
+    private class Asked {
+        val blocks = ArrayList<DrawnBlock>()
+        val atoms = ArrayList<InlineAtom>()
+        val pressed = ArrayList<DrawnBlock>()
+    }
+
+    @Before
+    fun setUp() {
+        activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        layer = Layer(activity)
+        activity.setContentView(layer)
+    }
+
+    @After
+    fun tearDown() {
+        views.forEach { it.model.close() }
+    }
+
+    private fun editor(
+        text: String,
+        asked: Asked = Asked(),
+        block: (DrawnBlock) -> View? = { null },
+        atom: (InlineAtom) -> View? = { null },
+    ): QuietmarkEditText {
+        val view = QuietmarkEditText(activity)
+        views.add(view)
+        view.listener = object : QuietmarkEditText.Listener {
+            override fun viewForBlock(view: QuietmarkEditText, block: DrawnBlock): View? {
+                asked.blocks.add(block)
+                return block(block)
+            }
+
+            override fun viewForAtom(view: QuietmarkEditText, atom: InlineAtom): View? {
+                asked.atoms.add(atom)
+                return atom(atom)
+            }
+
+            override fun onBlockPressed(view: QuietmarkEditText, block: DrawnBlock): Boolean {
+                asked.pressed.add(block)
+                return true
+            }
+        }
+        layer.editor = view
+        layer.addView(view)
+        view.hostLayer = layer
+        view.markdown = text
+        settle()
+        return view
+    }
+
+    private fun settle() {
+        idle()
+        layer.measure(
+            View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY),
+        )
+        layer.layout(0, 0, WIDTH, HEIGHT)
+        idle()
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun <T> spans(view: QuietmarkEditText, kind: Class<T>): List<T> {
+        val text = view.text as Spanned
+        return text.getSpans(0, text.length, kind).toList()
+    }
+
+    private fun card(view: QuietmarkEditText): LineSpan = spans(view, LineSpan::class.java).single { it.mark.card != null }
+
+    private fun margin(view: QuietmarkEditText): Int = (view.resources.displayMetrics.density * Cards.MARGIN).roundToInt()
+
+    /** Where a card's view has to be in the layer, as the text scrolled. */
+    private fun cardTop(view: QuietmarkEditText, span: LineSpan): Float {
+        val text = view.text as Spanned
+        val line = view.layout.getLineForOffset(text.getSpanStart(span))
+        return (view.totalPaddingTop - view.scrollY + view.layout.getLineTop(line) + margin(view)).toFloat()
+    }
+
+    private fun tap(target: View, x: Float, y: Float) {
+        val time = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = MotionEvent.obtain(time, time + 50, MotionEvent.ACTION_UP, x, y, 0)
+        target.dispatchTouchEvent(down)
+        target.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+        idle()
+    }
+
+    private val math = { block: DrawnBlock -> block.kind is BlockKind.Math }
+
+    @Test
+    fun aHostedCardTakesItsViewsHeight() {
+        val box = Box(activity, 0, 200)
+        val asked = Asked()
+        val view = editor("$$\nx^2\n$$\n\nafter", asked, block = { if (math(it)) box else null })
+        val span = card(view)
+        assertSame(box, span.mark.card?.hosted)
+        assertEquals(200 + margin(view) * 2, span.mark.height)
+        assertSame(layer, box.parent)
+        assertEquals(View.VISIBLE, box.visibility)
+        assertEquals(200, box.height)
+        assertEquals(view.width - view.totalPaddingLeft - view.totalPaddingRight, box.width)
+        assertEquals(cardTop(view, span), box.translationY)
+        assertEquals(view.totalPaddingLeft.toFloat(), box.translationX)
+
+        // A view that grows lays the text out again around it.
+        val after = (view.text as Spanned).indexOf("after")
+        val below = view.layout.getLineTop(view.layout.getLineForOffset(after))
+        box.tall = 300
+        view.reloadHostedViews { true }
+        settle()
+        assertEquals(300 + margin(view) * 2, card(view).mark.height)
+        assertEquals(below + 100, view.layout.getLineTop(view.layout.getLineForOffset(after)))
+        assertEquals(300, box.height)
+        assertEquals(1, asked.blocks.size)
+    }
+
+    @Test
+    fun aHostedFormulaKeepsItsViewsWidth() {
+        val box = Box(activity, 120, 24)
+        val asked = Asked()
+        val view = editor("A \$x^2\$ in a line", asked, atom = { box })
+        val span = spans(view, GlyphSpan::class.java).single { it.hosted != null }
+        assertSame(box, span.hosted)
+        assertEquals(120f, span.width)
+        assertEquals(InlineAtom(InlineAtom.Kind.Formula("x^2"), 2, 7), asked.atoms.single())
+        val start = (view.text as Spanned).getSpanStart(span)
+        val x = view.totalPaddingLeft + view.layout.getPrimaryHorizontal(start)
+        assertEquals(x.roundToInt().toFloat(), box.translationX)
+        assertEquals(120, box.width)
+        assertEquals(24, box.height)
+        // The text after it starts past the view.
+        val next = view.layout.getPrimaryHorizontal((view.text as Spanned).getSpanEnd(span))
+        assertEquals(view.layout.getPrimaryHorizontal(start) + 120f, next, 1f)
+    }
+
+    @Test
+    fun aHostedViewMovesAsTheTextScrolls() {
+        val box = Box(activity, 0, 120)
+        val filler = (1..40).joinToString("\n\n") { "Line $it" }
+        val view = editor("$filler\n\n$$\nx^2\n$$\n\nafter", block = { if (math(it)) box else null })
+        val span = card(view)
+        assertTrue(view.layout.height > HEIGHT)
+        // Below the fold, out of sight.
+        assertEquals(View.INVISIBLE, box.visibility)
+        val line = view.layout.getLineForOffset((view.text as Spanned).getSpanStart(span))
+        view.scrollTo(0, view.layout.getLineTop(line) - 100)
+        assertEquals(View.VISIBLE, box.visibility)
+        assertEquals(cardTop(view, span), box.translationY)
+        assertEquals(view.totalPaddingTop + 100f + margin(view), box.translationY)
+        view.scrollTo(0, view.layout.getLineTop(line) - 40)
+        assertEquals(view.totalPaddingTop + 40f + margin(view), box.translationY)
+        view.scrollTo(0, view.layout.getLineBottom(line) + 10)
+        assertEquals(View.INVISIBLE, box.visibility)
+    }
+
+    @Test
+    fun aTapAViewLetsThroughEditsTheBlock() {
+        val box = Box(activity, 0, 120)
+        val asked = Asked()
+        val view = editor("before\n\n$$\nx^2\n$$\n\nafter", asked, block = { if (math(it)) box else null })
+        assertTrue(view.requestFocus())
+        view.setSelection(0)
+        settle()
+        val x = box.translationX + box.width / 2f
+        val y = box.translationY + box.height / 2f
+        tap(layer, x, y)
+        assertTrue(asked.pressed.single().kind is BlockKind.Math)
+        assertEquals(asked.pressed.single().caret.toInt(), view.selectionStart)
+        settle()
+        // The caret in the block shows its source: the view goes.
+        assertTrue(spans(view, LineSpan::class.java).none { it.mark.card != null })
+        assertNull(box.parent)
+        assertTrue(view.hostedViews().isEmpty())
+        // And comes back, asked for again, once the caret leaves.
+        view.setSelection(0)
+        settle()
+        assertSame(layer, box.parent)
+        assertEquals(2, asked.blocks.size)
+    }
+
+    @Test
+    fun hostedViewsFollowTheirItemsThroughEdits() {
+        val first = Box(activity, 0, 80)
+        val second = Box(activity, 0, 90)
+        val formula = Box(activity, 60, 20)
+        val asked = Asked()
+        val text = "intro\n\n$$\nx\n$$\n\nmid \$y\$ here\n\n$$\nz\n$$\n\nend"
+        val view = editor(
+            text, asked,
+            block = { if ((it.kind as? BlockKind.Math) != null && it.source.contains("x")) first else second },
+            atom = { formula },
+        )
+        assertTrue(view.requestFocus())
+        view.setSelection(0)
+        settle()
+        val before = view.hostedViews().sortedBy { it.location }
+        assertEquals(listOf(text.indexOf("$$"), text.indexOf("\$y"), text.lastIndexOf("$$\nz")), before.map { it.location })
+        assertEquals(listOf(false, true, false), before.map { it.inline })
+        view.onCreateInputConnection(EditorInfo())!!.commitText("more ", 1)
+        settle()
+        val after = view.hostedViews().sortedBy { it.location }
+        assertEquals(before.map { it.location + 5 }, after.map { it.location })
+        assertEquals(before.map { it.view }, after.map { it.view })
+        assertEquals(2, asked.blocks.size)
+        assertEquals(1, asked.atoms.size)
+        for (box in listOf(first, second, formula)) assertSame(layer, box.parent)
+    }
+
+    @Test
+    fun aViewGoesWithItsBlock() {
+        val box = Box(activity, 0, 80)
+        val view = editor("intro\n\n$$\nx\n$$\n\nend", block = { box })
+        assertSame(layer, box.parent)
+        val text = view.text!!
+        val start = text.indexOf("$$")
+        text.delete(start, start + "$$\nx\n$$\n\n".length)
+        settle()
+        assertNull(box.parent)
+        assertTrue(view.hostedViews().isEmpty())
+        assertEquals("intro\n\nend", view.markdown)
+    }
+
+    @Test
+    fun reloadingAllAsksForEveryViewAgain() {
+        val boxes = ArrayList<Box>()
+        val asked = Asked()
+        val view = editor("$$\nx\n$$\n\nend", asked, block = { Box(activity, 0, 50).also(boxes::add) })
+        assertEquals(1, boxes.size)
+        view.reloadAllHostedViews()
+        settle()
+        assertEquals(2, boxes.size)
+        assertNull(boxes[0].parent)
+        assertSame(layer, boxes[1].parent)
+        assertSame(boxes[1], view.hostedViews().single().view)
+    }
+
+    companion object {
+        private const val WIDTH = 720
+        private const val HEIGHT = 600
+    }
+}
