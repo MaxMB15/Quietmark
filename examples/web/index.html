@@ -5,36 +5,158 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Quietmark editor</title>
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="Quietmark is live-preview Markdown editing that never rewrites your text. Try the editor and watch the stored Markdown beside it."
+    />
+    <title>Quietmark: live-preview Markdown that keeps your text</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   </head>
   <body>
-    <header class="bar">
-      <h1>Quietmark</h1>
-      <p class="hint">Live preview that never rewrites the Markdown.</p>
-      <div class="controls">
-        <button type="button" id="pill">Add pill</button>
-        <button type="button" id="theme" aria-pressed="false">Dark</button>
-        <button type="button" id="readonly" aria-pressed="false">Read-only</button>
-        <button type="button" id="source" aria-pressed="true">Source</button>
+    <a class="skip" href="#try">Skip to the editor</a>
+
+    <header class="intro">
+      <div class="intro-text">
+        <h1><span class="hash" aria-hidden="true"># </span>Quietmark</h1>
+        <p class="lede">
+          Live-preview Markdown editing that never rewrites your text. Markers hide while the caret is
+          away and come back when it reaches them; the bytes stay exactly as you typed them.
+        </p>
+      </div>
+      <div class="intro-facts">
+        <div class="install">
+          <code id="install-command">npm install quietmark-prosemirror</code>
+          <button type="button" id="copy-install" class="quiet-button">Copy</button>
+          <span id="copy-status" class="copy-status" role="status"></span>
+        </div>
+        <ul class="links">
+          <li><a href="https://github.com/MaxMB15/Quietmark">Source on GitHub</a></li>
+          <li>
+            On npm:
+            <a href="https://www.npmjs.com/package/quietmark-prosemirror">quietmark-prosemirror</a>,
+            <a href="https://www.npmjs.com/package/expo-quietmark">expo-quietmark</a>,
+            <a href="https://www.npmjs.com/package/quietmark">quietmark</a>
+          </li>
+          <li>This page runs version <span class="version">%QUIETMARK_VERSION%</span></li>
+        </ul>
       </div>
     </header>
-    <main class="panes">
-      <section class="pane" aria-label="Editor">
-        <div id="editor"></div>
+
+    <main>
+      <section class="bench" id="try" aria-label="Try the editor" tabindex="-1">
+        <div class="toolbar">
+          <div class="tool-group" role="group" aria-label="Theme">
+            <button type="button" class="segment" data-theme-choice="system" aria-pressed="true">System</button>
+            <button type="button" class="segment" data-theme-choice="light" aria-pressed="false">Light</button>
+            <button type="button" class="segment" data-theme-choice="dark" aria-pressed="false">Dark</button>
+          </div>
+          <div class="tool-group">
+            <button type="button" id="readonly" class="toggle" aria-pressed="false">Read-only</button>
+            <button type="button" id="source" class="toggle" aria-pressed="true" aria-controls="source-pane">Show Markdown</button>
+          </div>
+          <div class="tool-group">
+            <button type="button" id="pill">Add pill</button>
+            <button type="button" id="big">Load a 100 KB note</button>
+            <button type="button" id="reset">Reset to the sample</button>
+          </div>
+          <p class="timing" id="timing">Type in the note to time a keystroke.</p>
+        </div>
+        <div class="panes">
+          <div class="pane editor-pane" id="editor"></div>
+          <section class="pane source" id="source-pane" aria-labelledby="source-title">
+            <div class="source-head">
+              <h2 id="source-title">Stored Markdown</h2>
+              <span id="bytes" class="bytes"></span>
+            </div>
+            <pre id="markdown" tabindex="0" aria-labelledby="source-title"></pre>
+            <div class="pills-head">
+              <h3 id="pills-title">Pills, kept beside the text</h3>
+            </div>
+            <pre id="marks" aria-labelledby="pills-title"></pre>
+          </section>
+        </div>
       </section>
-      <section class="pane source" id="source-pane" aria-label="The Markdown">
-        <div class="source-head">
-          <span>The Markdown, as stored</span>
-          <span id="bytes"></span>
-        </div>
-        <pre id="markdown"></pre>
-        <div class="source-head">
-          <span>The pills, kept beside it</span>
-        </div>
-        <pre id="marks"></pre>
+      <p class="keys-hint" id="keys-hint">
+        In the editor, Tab indents a list item. To leave it from the keyboard, press Esc, then Tab.
+      </p>
+      <p class="status" id="status" role="status"></p>
+
+      <section class="guide" aria-labelledby="web-title">
+        <h2 id="web-title"><span class="hash" aria-hidden="true">## </span>On the web</h2>
+        <p>
+          <code>quietmark-prosemirror</code> is a plugin for ProseMirror, with an extension for TipTap. Install it with
+          ProseMirror, load the core, and start an editor over your Markdown:
+        </p>
+        <pre class="code" data-lang="sh" tabindex="0"><code>npm install quietmark-prosemirror \
+  prosemirror-model prosemirror-state prosemirror-transform prosemirror-view</code></pre>
+        <pre class="code" data-lang="ts" tabindex="0"><code>import { init } from "quietmark";
+import wasmUrl from "quietmark/quietmark_bg.wasm?url";
+import { docOf, quietmark, schema } from "quietmark-prosemirror";
+import "quietmark-prosemirror/style.css";
+import { EditorState } from "prosemirror-state";
+import { EditorView } from "prosemirror-view";
+
+await init(wasmUrl);
+
+const view = new EditorView(document.querySelector("#editor"), {
+  state: EditorState.create({
+    schema,
+    doc: docOf("- [ ] milk\n"),
+    plugins: [quietmark()],
+  }),
+});</code></pre>
+        <p>
+          The <code>?url</code> import is Vite’s. With another bundler, pass <code>init</code> the module’s URL
+          the way that bundler gives one.
+        </p>
+      </section>
+
+      <section class="guide" aria-labelledby="native-title">
+        <h2 id="native-title"><span class="hash" aria-hidden="true">## </span>On iOS and Android</h2>
+        <p>
+          <code>expo-quietmark</code> is a native editor for React Native, on the same Rust core. It needs an Expo
+          app with a development build, since Expo Go can’t load native code:
+        </p>
+        <pre class="code" data-lang="sh" tabindex="0"><code>npx expo install expo-quietmark
+npx expo run:ios        # or: npx expo run:android</code></pre>
+        <pre class="code" data-lang="tsx" tabindex="0"><code>import { QuietmarkEditor } from "expo-quietmark";
+
+type Props = { initial: string; onChange: (text: string) => void };
+
+export function Note({ initial, onChange }: Props) {
+  return (
+    &lt;QuietmarkEditor
+      style={{ flex: 1 }}
+      defaultValue={initial}
+      onChangeText={onChange}
+    /&gt;
+  );
+}</code></pre>
+        <p>
+          Without React Native, the same editor is a UIKit view in a Swift package and an <code>EditText</code> in
+          an Android library. Both build from a checkout: see
+          <a href="https://github.com/MaxMB15/Quietmark/blob/main/apple/README.md">Quietmark for iOS</a> and
+          <a href="https://github.com/MaxMB15/Quietmark/blob/main/android/README.md">Quietmark for Android</a>.
+        </p>
+      </section>
+
+      <section class="guide" aria-labelledby="more-title">
+        <h2 id="more-title"><span class="hash" aria-hidden="true">## </span>The rest</h2>
+        <p>
+          Undo, options, links, drawing your own blocks and directives, read-only editors and styling are in the
+          <a href="https://github.com/MaxMB15/Quietmark#readme">README</a> and each package’s own.
+        </p>
       </section>
     </main>
-    <p class="status" id="status" role="status"></p>
+
+    <footer class="foot">
+      <p>
+        MIT licensed. This page is
+        <a href="https://github.com/MaxMB15/Quietmark/tree/main/examples/web">examples/web</a> in the repository.
+      </p>
+    </footer>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
