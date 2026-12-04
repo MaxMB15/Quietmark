@@ -198,6 +198,13 @@ open class QuietmarkEditText @JvmOverloads constructor(
      */
     private var keepScroll = false
 
+    /**
+     * Set when a drag or a fling leaves the caret out of sight, until the
+     * caret moves or the text changes. The text keeps its scroll, as on
+     * iOS, rather than scroll back to the caret as it lays out.
+     */
+    private var caretAway = false
+
     // The platform's constructor calls overridden methods before this
     // class's fields exist; they wait for this.
     private var ready = false
@@ -316,6 +323,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
             if (!ready || installing) return
             val inserted = s.subSequence(start, start + count).toString()
             stopFling()
+            caretAway = false
             remember(model.replace(Utf16Range(start, start + before), inserted))
             if (drawsDirectives && directiveIndex.follow(model, s)) directivesChanged = true
             moveStale(Utf16Range(start, start + before), count)
@@ -1003,6 +1011,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         super.onSelectionChanged(selStart, selEnd)
         if (!ready || installing) return
         keepScroll = false
+        caretAway = false
         stopFling()
         selectionMoved()
         if (!applying) listener?.onSelectionChanged(this)
@@ -1092,7 +1101,8 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
     // A text taller than the view scrolls to the caret each time it lays
     // out, and a view that grows makes it lay out.
-    override fun bringPointIntoView(offset: Int): Boolean = !keepScroll && !flinging && super.bringPointIntoView(offset)
+    override fun bringPointIntoView(offset: Int): Boolean =
+        !keepScroll && !caretAway && !flinging && super.bringPointIntoView(offset)
 
     /** Stops a fling, as a caret the user moves or text they edit does, so the view scrolls to the caret. */
     private fun stopFling() {
@@ -1102,58 +1112,24 @@ open class QuietmarkEditText @JvmOverloads constructor(
     }
 
     /**
-     * After a drag leaves the caret out of sight, Android moves it to the
-     * start of the first line in sight, or the end of the last. On a
-     * card's line the card would show its source and move the lines under
-     * it, so the caret takes the nearest line in sight that keeps every
-     * card. With none, it stays out of sight and the text keeps its
-     * scroll until the caret moves.
+     * After a drag or a fling leaves the caret out of sight, Android moves
+     * it onto a line in sight. On a card's line the card would show its
+     * source and move the lines under it, so the caret stays where it was,
+     * as on iOS, and the text keeps its scroll until the caret moves.
      */
     override fun moveCursorToVisibleOffset(): Boolean {
         val layout = layout
-        val start = selectionStart
-        if (!ready || layout == null || pendingStart >= 0 || start < 0 || start != selectionEnd) {
-            return super.moveCursorToVisibleOffset()
-        }
-        // Where Android looks, as TextView works it out.
-        val caretLine = layout.getLineForOffset(start)
-        val tall = layout.getLineTop(caretLine + 1) - layout.getLineTop(caretLine)
+        val end = selectionEnd
+        if (!ready || layout == null || pendingStart >= 0 || end < 0) return super.moveCursorToVisibleOffset()
+        // Out of sight as TextView works it out.
+        val line = layout.getLineForOffset(end)
+        val tall = layout.getLineTop(line + 1) - layout.getLineTop(line)
         val space = height - extendedPaddingTop - extendedPaddingBottom
         val slack = min(tall / 2, space / 4)
-        val above = layout.getLineTop(caretLine) < scrollY + slack
-        val below = layout.getLineTop(caretLine + 1) > scrollY + space - slack
-        if (!above && !below) return super.moveCursorToVisibleOffset()
-        val wide = width - compoundPaddingLeft - compoundPaddingRight
-        fun offset(line: Int): Int {
-            val left = layout.getOffsetForHorizontal(line, scrollX.toFloat())
-            val right = layout.getOffsetForHorizontal(line, (scrollX + wide).toFloat())
-            return if (above) min(left, right) else max(left, right)
+        if (layout.getLineTop(line) < scrollY + slack || layout.getLineTop(line + 1) > scrollY + space - slack) {
+            caretAway = true
         }
-        fun keepsCards(offset: Int) = model.flips(null, Utf16Range.caret(offset)).none { it.wholeLines }
-        val target = if (above) scrollY + slack + tall else scrollY + space - slack - tall
-        if (keepsCards(offset(layout.getLineForVertical(target)))) return super.moveCursorToVisibleOffset()
-        var nearest = -1
-        var distance = Int.MAX_VALUE
-        for (line in layout.getLineForVertical(scrollY)..layout.getLineForVertical(scrollY + space)) {
-            val top = layout.getLineTop(line)
-            val bottom = layout.getLineTop(line + 1)
-            // In sight with room to spare, as TextView wants a caret's line.
-            val margin = min((bottom - top) / 2, space / 4)
-            if (top < scrollY + margin || bottom > scrollY + space - margin) continue
-            val away = max(top - target, target - bottom).coerceAtLeast(0)
-            // A tie goes to the line further in.
-            if (away > distance || (away == distance && !above)) continue
-            if (!keepsCards(offset(line))) continue
-            nearest = line
-            distance = away
-        }
-        if (nearest < 0) {
-            // A pre-draw would scroll back to the caret.
-            keepScroll = true
-            return false
-        }
-        setSelection(offset(nearest))
-        return true
+        return false
     }
 
     private fun checkWidth() {

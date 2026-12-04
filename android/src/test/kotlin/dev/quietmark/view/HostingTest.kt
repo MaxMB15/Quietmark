@@ -755,29 +755,21 @@ class HostingTest {
     }
 
     /**
-     * A drag that leaves the caret out of sight moves the caret onto a line
-     * in sight, as Android does, but past a card rather than into it: the
-     * card keeps drawing and its view stays.
+     * A drag that leaves the caret out of sight leaves it there, as on
+     * iOS, so the card it's past keeps drawing and its view stays. The
+     * text keeps its scroll as cards lay out again, until the caret moves
+     * or the text changes.
      */
     @Test
-    fun aDragPutsTheCaretPastACard() {
+    fun aDragLeavesTheCaretOutOfSight() {
         val box = Box(activity, 0, 120)
         val before = (1..20).joinToString("\n\n") { "Line $it" }
         val after = (21..60).joinToString("\n\n") { "Line $it" }
         val text = "$before\n\n$$\nx^2\n$$\n\n$after"
         val view = editor(text, block = { if (math(it)) box else null })
         assertTrue(view.requestFocus())
-        val start = text.indexOf("$$")
-        val end = text.lastIndexOf("$$") + 2
-        val top = view.layout.getLineTop(view.layout.getLineForOffset(start))
-        val bottom = top + card(view).mark.height
+        val top = view.layout.getLineTop(view.layout.getLineForOffset(text.indexOf("$$")))
         val space = view.height - view.extendedPaddingTop - view.extendedPaddingBottom
-
-        fun inSight() {
-            val line = view.layout.getLineForOffset(view.selectionStart)
-            assertTrue(view.layout.getLineTop(line) >= view.scrollY)
-            assertTrue(view.layout.getLineBottom(line) <= view.scrollY + space)
-        }
 
         fun cardStays() {
             assertSame(box, card(view).mark.card?.hosted)
@@ -786,79 +778,65 @@ class HostingTest {
         }
 
         // The caret above: the drag ends with the card at the top, where
-        // Android would put the caret at the card's start.
+        // Android would have put the caret in the card.
         view.setSelection(0)
         frames(view)
         view.scrollTo(0, top - 10 - 80)
         frames(view)
         drag(view, -80f)
         assertEquals(top - 10, view.scrollY)
-        assertTrue(view.selectionStart > end)
-        inSight()
+        assertEquals(0, view.selectionStart)
         cardStays()
         frames(view)
         assertEquals(top - 10, view.scrollY)
 
-        // The caret below: the drag ends with the card at the bottom, where
-        // Android would put the caret at the card's end.
-        view.setSelection(text.length)
+        // The card growing lays the text out again, and the text stays.
+        box.tall = 200
+        view.reloadHostedViews { true }
         frames(view)
+        assertEquals(200, box.height)
+        assertEquals(top - 10, view.scrollY)
+        cardStays()
+        // Robolectric's frames don't draw the text, so the test does. That
+        // ends the hold a reload sets, and the caret's own hold goes on.
+        draw(view)
+        frames(view)
+        assertEquals(top - 10, view.scrollY)
+
+        // Deleting at the caret leaves it where it is and brings the text
+        // back to it.
+        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_FORWARD_DEL))
+        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_FORWARD_DEL))
+        frames(view)
+        assertEquals(0, view.selectionStart)
+        assertTrue(view.scrollY <= view.layout.getLineTop(0))
+
+        // The caret below: the drag ends with the card at the bottom.
+        view.setSelection(view.text!!.length)
+        frames(view)
+        val bottom = view.layout.getLineTop(view.layout.getLineForOffset(view.text!!.indexOf("$$"))) + card(view).mark.height
         val scrolled = bottom + 10 - space
         view.scrollTo(0, scrolled + 80)
         frames(view)
         drag(view, 80f)
         assertEquals(scrolled, view.scrollY)
-        assertTrue(view.selectionStart < start)
-        inSight()
+        assertEquals(view.text!!.length, view.selectionStart)
         cardStays()
         frames(view)
         assertEquals(scrolled, view.scrollY)
+
+        // Typing brings the text back to the caret.
+        view.onCreateInputConnection(EditorInfo())!!.commitText("x", 1)
+        frames(view)
+        val line = view.layout.getLineForOffset(view.selectionStart)
+        assertEquals(view.text!!.length, view.selectionStart)
+        assertTrue(view.layout.getLineBottom(line) <= view.scrollY + space)
     }
 
     /**
-     * Of the lines in sight that keep every card, the caret takes the one
-     * nearest where Android would put it, even back toward the edge it
-     * came from.
-     */
-    @Test
-    fun aDragPutsTheCaretOnTheNearestLine() {
-        val box = Box(activity, 0, 120)
-        val before = (1..20).joinToString("\n\n") { "Line $it" }
-        val after = (21..60).joinToString("\n\n") { "Line $it" }
-        val text = "# Title\n\n$before\n\n$$\nx^2\n$$\n\n$after"
-        val view = editor(text, block = { if (math(it)) box else null })
-        assertTrue(view.requestFocus())
-        view.setSelection(0)
-        frames(view)
-        val layout = view.layout
-        val cardLine = layout.getLineForOffset(text.indexOf("$$"))
-        val top = layout.getLineTop(cardLine)
-        val space = view.height - view.extendedPaddingTop - view.extendedPaddingBottom
-        // The caret's line is a heading, taller than a plain line, so
-        // Android looks far enough in to land on the card with the line
-        // above the card still in sight.
-        val tall = layout.getLineTop(1) - layout.getLineTop(0)
-        val slack = minOf(tall / 2, space / 4)
-        val scrolled = top + 5 - slack - tall
-        val lineAbove = cardLine - 1
-        val aboveTall = layout.getLineTop(cardLine) - layout.getLineTop(lineAbove)
-        assertTrue("the line above the card is in sight", layout.getLineTop(lineAbove) >= scrolled + aboveTall / 2)
-
-        view.scrollTo(0, scrolled - 80)
-        frames(view)
-        drag(view, -80f)
-        assertEquals(scrolled, view.scrollY)
-        assertEquals(layout.getLineStart(lineAbove), view.selectionStart)
-        assertSame(box, card(view).mark.card?.hosted)
-        assertSame(layer, box.parent)
-        frames(view)
-        assertEquals(scrolled, view.scrollY)
-    }
-
-    /**
-     * When a card fills the view, no line in sight keeps every card, so
-     * the caret stays out of sight and the text stays where the drag left
-     * it, until a key moves the caret.
+     * A card that fills the view keeps drawing as a drag leaves the caret
+     * above it, and the text stays where the drag left it, until a key
+     * moves the caret.
      */
     @Test
     fun aDragOverATallCardLeavesTheCaret() {
@@ -1105,7 +1083,7 @@ class HostingTest {
     /**
      * A fling carries on from where holding the text still put it, and
      * the views go with the text each frame. The caret it carries out of
-     * sight follows into sight once it stops.
+     * sight stays there once it stops, as after a drag.
      */
     @Test
     fun aFlingCarriesTheViewsWithTheHeldText() {
@@ -1145,8 +1123,13 @@ class HostingTest {
                 assertTrue("no piece changed the height above the screen", held > 0)
                 assertTrue("no views showed", shown > 0)
                 assertTrue("the fling never took the caret out of sight", left)
+                val caret = view.selectionStart
                 untilStill(view)
-                assertTrue("the caret stayed out of sight", inSight(view, view.selectionStart))
+                val still = view.scrollY
+                repeat(5) { frame(view) }
+                assertEquals("the caret moved", caret, view.selectionStart)
+                assertTrue("the caret came back into sight", !inSight(view, caret))
+                assertEquals("the text scrolled back to the caret", still, view.scrollY)
             }
         }
     }
