@@ -195,8 +195,36 @@ fn assert_reads_whole(document: &Document, context: &str) {
     }
     assert_eq!(
         document.look(),
-        crate::look(text, options),
+        crate::look_marked(document.text(), document.marks(), options),
         "the blocks' look differs from the whole text's for {text:?} with {options:?}{context}"
+    );
+}
+
+/// Asserts that every string the look hands out is as written, with no
+/// mark's masked bytes, but for the identifiers references match on, which
+/// are as the text reads.
+fn assert_written(look: &Look, context: &str) {
+    let mut look = look.clone();
+    for link in &mut look.defines.links {
+        link.id.clear();
+    }
+    for note in &mut look.defines.notes {
+        note.id.clear();
+    }
+    for link in &mut look.links {
+        if let crate::LinkTarget::Ref(id) = &mut link.target {
+            id.clear();
+        }
+    }
+    for marker in &mut look.markers {
+        if let Some(crate::Glyph::Footnote { id, .. }) = &mut marker.glyph {
+            id.clear();
+        }
+    }
+    let shown = format!("{look:?}");
+    assert!(
+        !shown.contains("\\u{1}"),
+        "a string holds a masked byte in {shown}{context}"
     );
 }
 
@@ -798,8 +826,10 @@ fn fences_toggled_read_as_a_new_document_does() {
             let before = text.clone();
             let old = document.blocks().to_vec();
             let context = format!(
-                "\nround {round} step {step}, seed {seed}, before {before:?}, options {options:?}"
+                "\nround {round} step {step}, seed {seed}, before {before:?}, marks {:?}, options {options:?}",
+                document.marks()
             );
+            let mut marked = None;
             let (range, insert): (Range, String) = match open {
                 // Most often the opener comes off again, whole or by its
                 // last mark.
@@ -817,6 +847,22 @@ fn fences_toggled_read_as_a_new_document_does() {
                 Some((at, len)) if text[at..].starts_with("~~") && rng.chance(30) => {
                     open = Some((at, len + 1));
                     (Range::caret(at + len), "~".to_owned())
+                }
+                // Or the marks on words it holds change, which the blocks
+                // that come back must read with.
+                Some((at, len)) if rng.chance(15) => {
+                    let held = at + len;
+                    let mut marks = Vec::new();
+                    let mut from = held;
+                    for word in text[held..].split_ascii_whitespace() {
+                        let at = from + text[from..].find(word).unwrap_or(0);
+                        from = at + word.len();
+                        if rng.chance(25) {
+                            marks.push(pill(&format!("m{step}.{at}"), at, from));
+                        }
+                    }
+                    marked = Some(document.set_marks(marks));
+                    (Range::caret(held), String::new())
                 }
                 // Or a definition it holds changes, or a new one goes in,
                 // which the blocks that come back must read with.
@@ -857,6 +903,8 @@ fn fences_toggled_read_as_a_new_document_does() {
                     let from = floor(&text, rng.below(text.len() + 1));
                     let span = if rng.chance(70) { 0 } else { rng.below(8) };
                     let to = floor(&text, from + span).max(from);
+                    // An edit that reaches into a mark takes it whole.
+                    let Range { from, to } = document.widen(Range::new(from, to));
                     let insert = if rng.chance(20) {
                         *rng.pick(SNIPPETS)
                     } else {
@@ -873,11 +921,16 @@ fn fences_toggled_read_as_a_new_document_does() {
                     (Range::new(from, to), insert.to_owned())
                 }
             };
+            let range = document.widen(range);
             text.replace_range(range.from..range.to, &insert);
-            let changed = document.replace(range, &insert);
+            let changed = match marked {
+                Some(changed) => changed,
+                None => document.replace(range, &insert),
+            };
             let shift = shift_of(&before, range, &insert);
             assert_eq!(document.text(), text, "{context}");
-            let fresh = Document::new(&text, options.clone());
+            let mut fresh = Document::new(&text, options.clone());
+            fresh.set_marks(document.marks().to_vec());
             assert_eq!(
                 document.blocks(),
                 fresh.blocks(),
@@ -1008,6 +1061,32 @@ fn a_fence_gives_back_a_read_only_of_the_text_as_it_reads_now() {
     assert_eq!(document.blocks(), fresh.blocks());
     assert!(document.look().spans.is_empty());
     assert_reads_whole(&document, "");
+}
+
+#[test]
+fn a_fence_gives_back_a_read_only_with_the_marks_as_they_are() {
+    // The fence keeps the directive's read with `@x` masked. While the
+    // fence holds it, the mark goes, or another as long takes its place,
+    // and either way the read can't come back.
+    let options = option_sets()[2].clone();
+    let text = "a\n\nsee :abbr[@x] here\n\nend";
+    let at = text.find("@x").expect("the text holds it") + 4;
+    for swap in [false, true] {
+        let mut document = Document::new(text, options.clone());
+        document.set_marks(vec![pill("x", at - 4, at - 2)]);
+        document.replace(Range::caret(0), "```\n");
+        if swap {
+            document.insert_mark(Range::new(at, at + 2), "y", "pill", "@y");
+        } else {
+            document.set_marks(Vec::new());
+        }
+        document.replace(Range::new(0, 4), "");
+        let mut fresh = Document::new(document.text(), options.clone());
+        fresh.set_marks(document.marks().to_vec());
+        assert_eq!(document.blocks(), fresh.blocks(), "swapped: {swap}");
+        assert_reads_whole(&document, "");
+        assert_written(&document.look(), "");
+    }
 }
 
 fn pill_of(id: &str, from: usize, to: usize, kind: &str) -> Mark {
@@ -1182,9 +1261,95 @@ fn marks_hold_through_edits() {
                 "blocks differ from a new document's for {text:?}{context}"
             );
             assert_reads_whole(&document, &context);
+            assert_written(&document.look(), &context);
             if !(before == text && changed == Changed::default()) {
                 assert_changed(&old, document.blocks(), &changed, &shift, &context);
             }
         }
     }
+}
+
+#[test]
+fn a_look_hands_out_marks_as_written() {
+    let text = ":abbr[a @p b]{#@p .x .@p title=\"@p q\"}\n\n::video[@p]{src=@p}\n\n\
+                :::toc{.k}\n@p body\n:::\n\n$$\n@p\n$$\n\nA $@p$ formula.\n\n\
+                ```@p\ncode @p\n```\n\n![@p alt](u)\n\n\
+                [link @p](u) and [d @p] and[^@p]\n\n[d @p]: u\n\n[^@p]: note\n\n\
+                ```mm @p\ngraph @p\n```\n\n<details>\n@p\n</details>\n";
+    let marks = (text.match_indices("@p").enumerate())
+        .map(|(n, (at, _))| pill(&format!("m{n}"), at, at + 2))
+        .collect();
+    let mut options = option_sets()[2].clone();
+    options.blocks.push(BlockRule::fence("mm"));
+    let mut document = Document::new(text, options);
+    document.set_marks(marks);
+    let look = document.look();
+    assert_written(&look, "");
+    assert_reads_whole(&document, "");
+    let mut directives = Vec::new();
+    let mut sources = Vec::new();
+    for marker in &look.markers {
+        match &marker.glyph {
+            Some(Glyph::Directive(directive)) => directives.push(directive.clone()),
+            Some(Glyph::Formula { source }) => sources.push(source.clone()),
+            Some(Glyph::Block(block)) => {
+                sources.push(block.source.clone());
+                match &block.kind {
+                    BlockKind::Directive(directive) => directives.push(directive.clone()),
+                    BlockKind::Image { alt, .. } => sources.push(alt.clone()),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    let [abbr, video, toc] = directives.as_slice() else {
+        panic!("three directives read: {directives:?}");
+    };
+    let label = abbr.label.as_ref().map(|label| label.text.as_str());
+    assert_eq!(label, Some("a @p b"));
+    assert_eq!(abbr.attributes.id.as_deref(), Some("@p"));
+    assert_eq!(abbr.attributes.classes, ["x", "@p"]);
+    let title = ("title".to_owned(), "@p q".to_owned());
+    assert_eq!(abbr.attributes.pairs, [title]);
+    assert_eq!(abbr.raw_attributes, "{#@p .x .@p title=\"@p q\"}");
+    let label = video.label.as_ref().map(|label| label.text.as_str());
+    assert_eq!(label, Some("@p"));
+    assert_eq!(
+        video.attributes.pairs,
+        [("src".to_owned(), "@p".to_owned())]
+    );
+    assert_eq!(video.raw_attributes, "{src=@p}");
+    assert_eq!(toc.raw_attributes, "{.k}");
+    assert_eq!(
+        sources,
+        [
+            "@p",
+            "@p body",
+            "@p",
+            "@p",
+            "![@p alt](u)",
+            "@p alt",
+            "graph @p",
+            "<details>\n@p\n</details>"
+        ]
+    );
+    let langs: Vec<&str> = look.code.iter().map(|code| code.lang.as_str()).collect();
+    assert_eq!(langs, ["@p", "mm"]);
+    let infos: Vec<&str> = (look.markers.iter())
+        .filter_map(|marker| match &marker.glyph {
+            Some(Glyph::Block(crate::Block {
+                kind: BlockKind::Fence { info },
+                ..
+            })) => Some(info.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(infos, ["mm @p"]);
+    let defined = &look.defines;
+    assert_eq!(defined.links[0].label, "d @p");
+    assert_eq!(defined.notes[0].label, "@p");
+    // The identifiers stay as the text reads, since references match on
+    // them across blocks.
+    assert_eq!(defined.links[0].id, "d \u{1}\u{1}");
 }

@@ -15,7 +15,7 @@ use markdown::mdast::{self, Node};
 use markdown::unist::Position;
 use markdown::{Constructs, ParseOptions};
 
-use super::Builder;
+use super::{Builder, masked};
 use crate::{Attributes, BlockKind, Directive, Form, Glyph, Labelled, Range};
 
 /// A container's opening line.
@@ -84,23 +84,34 @@ fn inside(label: Range) -> Range {
     )
 }
 
-/// Attributes as remark-directive reads them: the last id, every class,
-/// and the rest in order.
-fn attributes(entries: impl IntoIterator<Item = (String, String)>) -> Attributes {
-    let mut read = Attributes::default();
-    for (key, value) in entries {
-        match key.as_str() {
-            "id" => read.id = Some(value),
-            "class" => read
-                .classes
-                .extend(value.split_ascii_whitespace().map(str::to_owned)),
-            _ => read.pairs.push((key, value)),
-        }
-    }
-    read
-}
-
 impl Builder<'_> {
+    /// Attributes as remark-directive reads them: the last id, every class,
+    /// and the rest in order. Each value is as written in `raw`, the range
+    /// of their braces, whose masked bytes the values hold in order, and
+    /// classes split where the text reads white space.
+    fn attributes(&self, entries: &[(String, String)], raw: Option<Range>) -> Attributes {
+        let raw = raw.unwrap_or_default();
+        let mut skip = 0;
+        let mut written = |value: &str| {
+            let held = masked(value);
+            let value = self.unmasked(value.to_owned(), raw, skip);
+            skip += held;
+            value
+        };
+        let mut read = Attributes::default();
+        for (key, value) in entries {
+            let value = self.restore(value);
+            match key.as_str() {
+                "id" => read.id = Some(written(&value)),
+                "class" => read
+                    .classes
+                    .extend(value.split_ascii_whitespace().map(&mut written)),
+                _ => read.pairs.push((self.restore(key), written(&value))),
+            }
+        }
+        read
+    }
+
     /// Where a position from the tree is in the text.
     fn position_range(&self, position: &Position) -> Option<Range> {
         let from = position.start.offset.checked_sub(self.base)?;
@@ -123,27 +134,21 @@ impl Builder<'_> {
             .map(|label| {
                 let range = inside(label);
                 Labelled {
-                    text: self.slice(range).to_owned(),
+                    text: self.written(range),
                     range,
                 }
             });
-        let raw_attributes = node
+        let raw = node
             .attributes_position
             .as_ref()
-            .and_then(|position| self.position_range(position))
-            .map(|range| self.slice(range).to_owned())
-            .unwrap_or_default();
-        let entries = node
-            .attributes
-            .iter()
-            .map(|(key, value)| (self.restore(key), self.restore(value)));
+            .and_then(|position| self.position_range(position));
         Directive {
             name: self.restore(&node.name),
             form,
             range,
             label,
-            attributes: attributes(entries),
-            raw_attributes,
+            attributes: self.attributes(&node.attributes, raw),
+            raw_attributes: raw.map(|raw| self.written(raw)).unwrap_or_default(),
             body: None,
             caret,
         }
@@ -181,13 +186,15 @@ impl Builder<'_> {
         let line = self.lines.of(range.from);
         let caret = self.lines.content_end(line);
         let directive = self.directive(node, Form::Leaf, range, caret);
-        let source = directive
-            .label
-            .as_ref()
-            .map(|label| label.text.clone())
-            .unwrap_or_default();
+        let from = directive.label.as_ref().map_or(range, |label| label.range);
+        let source = self.slice(from).to_owned();
+        let source = if directive.label.is_some() {
+            source
+        } else {
+            String::new()
+        };
         let kind = BlockKind::Directive(directive);
-        self.block(top, kind, source, (line, line), caret)
+        self.block(top, kind, (source, from), (line, line), caret)
     }
 
     /// Each top-level container whose name the app registered draws whole,
@@ -252,10 +259,8 @@ impl Builder<'_> {
         }
         let start = self.lines.start(first);
         let in_text = |range: Range| Range::new(range.from + start, range.to + start);
-        let raw_attributes = opener
-            .raw_attributes
-            .map(|range| self.slice(in_text(range)).to_owned())
-            .unwrap_or_default();
+        let raw = opener.raw_attributes.map(in_text);
+        let raw_attributes = raw.map(|raw| self.written(raw)).unwrap_or_default();
         // A container with no body draws from its label and attributes
         // alone, and its caret goes to the end of its opening line.
         let body = (last > first + 1)
@@ -273,7 +278,7 @@ impl Builder<'_> {
             self.lines.start(first + 1)
         };
         let label = opener.label.map(in_text).map(|range| Labelled {
-            text: self.slice(range).to_owned(),
+            text: self.written(range),
             range,
         });
         let directive = Directive {
@@ -281,15 +286,16 @@ impl Builder<'_> {
             form: Form::Container,
             range: self.lines.range(first, last),
             label,
-            attributes: attributes(opener.attributes),
+            attributes: self.attributes(&opener.attributes, raw),
             raw_attributes,
             body,
             caret,
         };
+        let from = body.unwrap_or_default();
         self.block(
             true,
             BlockKind::Directive(directive),
-            source,
+            (source, from),
             (first, last),
             caret,
         );

@@ -142,6 +142,14 @@ impl Document {
         self.masked.as_deref().unwrap_or(&self.text)
     }
 
+    /// The text from `from` to `to` as written, when a mark there makes it
+    /// differ from what reads.
+    fn written(&self, from: usize, to: usize) -> Option<&str> {
+        let masked = self.masked.as_deref()?;
+        let written = &self.text[from..to];
+        (masked[from..to] != *written).then_some(written)
+    }
+
     pub fn options(&self) -> &Options {
         &self.options
     }
@@ -340,6 +348,7 @@ impl Document {
                 index,
                 Keep {
                     text: text.to_owned(),
+                    written: self.written(range.from, range.to).map(str::to_owned),
                     after: self.after(range.to).to_owned(),
                     after_held: match index {
                         0 => after_held,
@@ -535,7 +544,8 @@ impl Document {
         if !kept.is_empty() && to - from <= self.options.max_block {
             let text = &self.source()[from..to];
             let dollar = self.stand_in(text, self.dollar);
-            if let Some(taken) = kept.take(text, self.after(to), after_held, dollar) {
+            let written = self.written(from, to);
+            if let Some(taken) = kept.take(text, written, self.after(to), after_held, dollar) {
                 let read = Read {
                     look: taken.look,
                     calls: taken.calls,
@@ -559,6 +569,7 @@ impl Document {
         let prefix = self.labels.prefix(text);
         reading::read(
             text,
+            &self.text[from..to],
             &self.options,
             &prefix,
             self.dollar,

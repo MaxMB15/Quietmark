@@ -92,6 +92,30 @@ Run :abbr[x] or ⟦:abbr⟧ now‸
 text abbr 16..24 [y]
 ```
 
+## A directive hands out a mark as written
+
+The label and the value read with the mark masked, so its `*` styles
+nothing, and what the directive hands out is the text as written.
+
+Pending: web, apple, android
+
+```options
+directive abbr text
+```
+
+```text
+:abbr[see @*a*]{title="@*a*"} x‸
+```
+
+```marks
+one 10..14 file
+two 23..27 file
+```
+
+```directives
+text abbr 0..29 [see @*a*] title="@*a*"
+```
+
 ## A mark keeps its lines
 
 Pending: web, apple, android

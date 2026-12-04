@@ -110,7 +110,7 @@ export interface Directive {
   range: Range;
   label: Labelled | null;
   attributes: Attributes;
-  /** What stood between the braces, as written. */
+  /** Its `{attributes}` as written, braces and all, or empty. */
   rawAttributes: string;
   /** A container's lines between its fences. */
   body: Range | null;

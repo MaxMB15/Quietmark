@@ -11,6 +11,7 @@
 //! steps over it.
 
 use super::{Changed, Document};
+use crate::look::MASK;
 use crate::{Change, Edit, Key, Range};
 
 /// A range of the text the app keeps whole. The app says what it means and
@@ -21,10 +22,6 @@ pub struct Mark {
     pub range: Range,
     pub kind: String,
 }
-
-/// What each byte of a mark reads as. It is neither space nor punctuation,
-/// so it opens, closes and continues nothing, and a mark reads as a word.
-const MASK: u8 = 0x01;
 
 impl Document {
     /// The marks, in text order.

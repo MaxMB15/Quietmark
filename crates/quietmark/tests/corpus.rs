@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use quietmark::{
     BlockKind, BlockRule, Directive, DirectiveRule, Document, Edit, Form, Glyph, Key, Look, Mark,
-    Options, Range, key, look, toggle_task, view,
+    Options, Range, key, look_marked, toggle_task, view,
 };
 
 const CARET: char = '‸';
@@ -216,7 +216,7 @@ fn run(case: &Case) -> Result<(), Failure> {
                     "view" => {
                         checks += 1;
                         let marks = document.marks().to_vec();
-                        let whole = look(&mask(text, &marks), &options);
+                        let whole = look_marked(text, &marks, &options);
                         let got = view(text, &whole, *selection);
                         if got != step.body {
                             return Err(fail(differs("view", &step.body, &got)));
@@ -232,7 +232,7 @@ fn run(case: &Case) -> Result<(), Failure> {
                     }
                     "directives" => {
                         checks += 1;
-                        let whole = look(&mask(text, document.marks()), &options);
+                        let whole = look_marked(text, document.marks(), &options);
                         let got = show_directives(text, &whole);
                         if got != step.body {
                             return Err(fail(differs("directives", &step.body, &got)));
@@ -241,7 +241,7 @@ fn run(case: &Case) -> Result<(), Failure> {
                     "keys" => {
                         for line in step.body.lines().filter(|line| !line.trim().is_empty()) {
                             press(text, selection, document, line).map_err(fail)?;
-                            let whole = look(&mask(text, document.marks()), &options);
+                            let whole = look_marked(text, document.marks(), &options);
                             same_look(document, &whole, *selection, line).map_err(fail)?;
                         }
                     }
@@ -612,20 +612,6 @@ fn show_directives(text: &str, look: &Look) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// The text as it reads with marks: each byte of a mark but a line break
-/// reads as a byte that styles nothing.
-fn mask(text: &str, marks: &[Mark]) -> String {
-    let mut bytes = text.as_bytes().to_vec();
-    for mark in marks {
-        for byte in &mut bytes[mark.range.from..mark.range.to] {
-            if !matches!(*byte, b'\n' | b'\r') {
-                *byte = 0x01;
-            }
-        }
-    }
-    String::from_utf8(bytes).expect("a mask keeps the text UTF-8")
 }
 
 /// Checks that the document's text kept up with the case's.

@@ -27,6 +27,8 @@ mod view;
 
 pub use document::{BlockLook, Changed, Document, Mark};
 pub use edit::{Change, Edit, Key, key, toggle_task};
+#[doc(hidden)]
+pub use look::look_marked;
 pub use look::{look, look_with};
 pub use utf16::Utf16Map;
 pub use view::view;
