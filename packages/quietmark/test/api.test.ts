@@ -261,6 +261,20 @@ describe("marks", () => {
     set.free();
   });
 
+  test("setting marks names each block a mark came or went on", () => {
+    // A mark over a plain word reads as the word did, but its block is
+    // named all the same.
+    const doc = new Document("😀 a\n\nb\n\nc\n\nd");
+    const mark = (id: string, from: number) => ({ id, kind: "file", range: { from, to: from + 1 } });
+    const only = (reread: number[]) => ({ at: 0, removed: 0, added: 0, reread });
+    expect(doc.setMarks([mark("a", 3), mark("d", 12)])).toEqual(only([0, 3]));
+    expect(doc.setMarks([mark("d", 12)])).toEqual(only([0]));
+    expect(doc.setMarks([mark("b", 6), mark("d", 12)])).toEqual(only([1]));
+    expect(doc.setMarks([mark("b", 6), mark("d", 12)])).toEqual(only([]));
+    expect(doc.setMarks([])).toEqual(only([1, 3]));
+    doc.free();
+  });
+
   test("a replace that reaches into a mark takes the whole mark", () => {
     const doc = new Document("see @main.rs now");
     doc.setMarks([{ id: "m", kind: "file", range: { from: 4, to: 12 } }]);

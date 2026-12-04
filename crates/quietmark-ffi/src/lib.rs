@@ -270,7 +270,9 @@ impl Document {
     }
 
     /// Sets the marks. One that is empty, off the text or overlapping an
-    /// earlier one is left out.
+    /// earlier one is left out. Each block a mark that came or went
+    /// touches is in the added run or in `reread`, even if it reads as it
+    /// did, so a view can redraw a mark's block from this alone.
     pub fn set_marks(&self, marks: Vec<Mark>) -> Changed {
         let mut state = self.lock();
         let marks = marks_to_bytes(&state.map, state.units, &marks);

@@ -233,7 +233,12 @@ export class Document {
     return this.#inner.marks() as Mark[];
   }
 
-  /** Replaces every mark. An empty one, or one overlapping another, is dropped. */
+  /**
+   * Replaces every mark. An empty one, or one overlapping another, is dropped.
+   * Each block a mark that came or went touches is in the added run or in
+   * `reread`, even if it reads as it did, so a view can redraw a mark's
+   * block from this alone.
+   */
   setMarks(marks: Mark[]): Changed {
     return this.#inner.setMarks(marks) as Changed;
   }
