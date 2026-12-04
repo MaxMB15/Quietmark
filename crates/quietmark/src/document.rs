@@ -476,6 +476,66 @@ impl Document {
         for block in &mut self.blocks {
             patch(&mut block.look, &self.numbers);
         }
+        self.keep_held();
+    }
+
+    /// Reads what a fence nothing closes holds, as it reads without the
+    /// fence, and keeps those reads, as the change that opened the fence
+    /// would have. Closing or taking off a fence a note was opened with
+    /// then takes them back rather than reading the rest of the note again,
+    /// and opening the note costs what it would without the fence.
+    fn keep_held(&mut self) {
+        let Some(last) = self.blocks.last() else {
+            return;
+        };
+        let block = &self.source()[last.range.from..last.range.to];
+        let Some(after) = split::unclosed_fence(block, self.options.math) else {
+            return;
+        };
+        let from = last.range.from + after;
+        let line = last.line + block[..after].matches('\n').count();
+        // The definitions the fence holds count once it goes, so its text
+        // reads with those a look at each line finds, as a new document's
+        // reads start.
+        let found = Labels::new(&scan_definitions(self.source()));
+        let labels = std::mem::replace(&mut self.labels, found);
+        let keep = self.read_held(from, line);
+        self.labels = labels;
+        self.kept.keep(keep, 2 * self.text.len());
+    }
+
+    /// The reads of the blocks from `from`, the start of line `line`, to
+    /// keep.
+    fn read_held(&self, from: usize, line: usize) -> Vec<Keep> {
+        let source = self.source();
+        let mut split = Split::new(source, &self.options, from, line);
+        let mut after_held = false;
+        let mut keep = Vec::new();
+        while let Some(piece) = split.next() {
+            let (block, read, _) =
+                self.read_block(&mut Kept::default(), piece, &mut split, after_held);
+            let range = block.range;
+            // As a change keeps them: not one too long to parse, nor one at
+            // the text's end, which may have read as open.
+            if range.to < source.len() && range.len() <= self.options.max_block {
+                let text = &source[range.from..range.to];
+                keep.push(Keep {
+                    text: text.to_owned(),
+                    written: self.written(range.from, range.to).map(str::to_owned),
+                    after: self.after(range.to).to_owned(),
+                    after_held,
+                    dollar: self.stand_in(text, self.dollar),
+                    read: KeptRead {
+                        look: block.look,
+                        calls: read.calls,
+                        held: read.held,
+                        prefix: self.labels.prefix(text),
+                    },
+                });
+            }
+            after_held = read.held;
+        }
+        keep
     }
 
     /// Reads blocks from `at`, the start of line `line`, after a block that

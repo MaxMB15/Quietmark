@@ -140,15 +140,19 @@ fn main() {
         // the text it held is at hand.
         let mut held = text.clone();
         held.insert_str(line, "\n\n~~~");
-        let mut cold: Vec<Duration> = (0..ROUNDS.min(20))
+        let (mut opening, mut cold): (Vec<Duration>, Vec<Duration>) = (0..ROUNDS.min(20))
             .map(|_| {
+                let start = Instant::now();
                 let mut document = Document::new(&held, options.clone());
+                let opened = start.elapsed();
                 let start = Instant::now();
                 document.replace(Range::new(line + 4, line + 5), "");
-                start.elapsed()
+                (opened, start.elapsed())
             })
-            .collect();
+            .unzip();
+        opening.sort();
         cold.sort();
+        report("open it with that fence", size, &opening, whole);
         report("take off a fence it opened with", size, &cold, whole);
     }
     directives();
