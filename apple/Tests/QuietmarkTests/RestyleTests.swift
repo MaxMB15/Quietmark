@@ -76,6 +76,30 @@ final class RestyleTests: XCTestCase {
         check(edits)
     }
 
+    /// Text left to restyle later that an edit deletes whole goes with it,
+    /// and restyling what's left comes to an end.
+    func testDeletingTextLeftToRestyle() {
+        let (threshold, step) = (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep)
+        defer { (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (threshold, step) }
+        (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (64, 96)
+        let view = Self.view(mixedNote)
+        view.selectedRange = NSRange(location: (mixedNote as NSString).range(of: "Intro paragraph").end, length: 0)
+        view.insertText("\n\n~~~")
+        view.layoutIfNeeded()
+        view.restyleStale(pieces: 2)
+        guard let gone = view.stale.last else { return XCTFail("nothing left to restyle") }
+        view.selectedRange = gone
+        view.deleteBackward()
+        view.layoutIfNeeded()
+        XCTAssertFalse(view.stale.contains { $0.length == 0 })
+        view.restyleStale(pieces: 10_000)
+        XCTAssertEqual(view.stale, [])
+        let text = view.textStorage.string
+        if let difference = Self.difference(Self.snapshot(view), Self.snapshot(Self.view(text)), in: text as NSString) {
+            XCTFail(difference)
+        }
+    }
+
     /// Applies each edit to a view through its input methods, and after
     /// each one compares its styling with a fresh view of the same text.
     /// Small paces restyle in pieces of a hundred units or so, which cut
