@@ -18,6 +18,8 @@ import android.text.style.UpdateLayout
 import android.view.View
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.LinkTarget
+import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 // What the styler leaves on the text. Each span is the editor's own, so a
@@ -104,8 +106,22 @@ internal class GlyphSpan(
     val trail: Float = 0f,
     /** The listener's view drawn in the glyph's place, which the editor lays over it. */
     val hosted: View? = null,
+    /** The height [hosted] wants, in pixels. */
+    val hostedHeight: Int = 0,
 ) : ReplacementSpan(), QuietmarkSpan {
     val size: Int = (lead + width + trail).roundToInt()
+
+    /**
+     * Where [hosted]'s middle sits, above the baseline: on the middle of
+     * the text's lower case letters, as a formula's pill is.
+     */
+    val middle: Float get() = context.metrics(font).xHeight / 2
+
+    /** How far the hosted view reaches above the baseline, in whole pixels. */
+    val reachAbove: Int get() = if (hosted == null) 0 else ceil(hostedHeight / 2f + middle).toInt()
+
+    /** How far the hosted view reaches below the baseline, in whole pixels. */
+    val reachBelow: Int get() = if (hosted == null) 0 else ceil(hostedHeight / 2f - middle).toInt()
 
     override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int = size
 
@@ -154,6 +170,8 @@ internal class LineMark(
     val card: CardMark? = null,
     /** The paragraph folds away, taking no height. */
     val folded: Boolean = false,
+    /** A glyph in the paragraph is drawn by the listener's view, which its line grows to fit. */
+    val hostsViews: Boolean = false,
 ) {
     val drawsSomething: Boolean
         get() = quote > 0 || code || callout != null || table != null || card != null
@@ -185,12 +203,24 @@ internal class LineSpan(val mark: LineMark) : LineHeightSpan, LeadingMarginSpan,
                 fm.bottom = 0
             }
             else -> {
-                val first = (text as? Spanned)?.getSpanStart(this) == start
-                val above = mark.above + if (first) mark.spacingBefore else 0
+                val spanned = text as? Spanned
+                val first = spanned?.getSpanStart(this) == start
+                var above = mark.above
+                var below = mark.height - mark.above
+                // A view taller than the line makes the line taller, by as
+                // much as it reaches past the line above and below.
+                if (mark.hostsViews && spanned != null) {
+                    for (glyph in spanned.getSpans(start, end, GlyphSpan::class.java)) {
+                        if (glyph.hosted == null || spanned.getSpanStart(glyph) < start) continue
+                        above = max(above, glyph.reachAbove)
+                        below = max(below, glyph.reachBelow)
+                    }
+                }
+                above += if (first) mark.spacingBefore else 0
                 fm.ascent = -above
                 fm.top = -above
-                fm.descent = mark.height - mark.above
-                fm.bottom = mark.height - mark.above
+                fm.descent = below
+                fm.bottom = below
             }
         }
     }
