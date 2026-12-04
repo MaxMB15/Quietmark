@@ -48,15 +48,23 @@ class EditorModel(val document: Document) : AutoCloseable {
 
     val options: Options get() = document.options()
 
-    /** The marks, in text order, where edits have moved them. */
-    val marks: List<Mark> get() = document.marks()
+    /**
+     * The marks, in text order, where edits have moved them. They're kept
+     * here, so a text without marks asks the document nothing.
+     */
+    var marks: List<Mark> = document.marks()
+        private set
 
     /**
      * Replaces every mark. A mark that is empty, off the text, or overlaps
      * an earlier one is left out. Returns the ranges whose look may differ:
      * the blocks the marks changed.
      */
-    fun setMarks(marks: List<Mark>): List<Utf16Range> = absorb(document.setMarks(marks), Dirty.Blocks)
+    fun setMarks(marks: List<Mark>): List<Utf16Range> {
+        val dirty = absorb(document.setMarks(marks), Dirty.Blocks)
+        this.marks = if (marks.isEmpty()) emptyList() else document.marks()
+        return dirty
+    }
 
     /**
      * Mirrors a replacement the view made in its own text as a mark of [id]
@@ -65,17 +73,20 @@ class EditorModel(val document: Document) : AutoCloseable {
      */
     fun insertMark(range: Utf16Range, id: String, kind: String, text: String): List<Utf16Range> {
         val changed = document.insertMark(range.toTextRange(), id, kind, text)
+        marks = document.marks()
         return absorb(changed, Dirty.Around(Utf16Range(range.start, range.start + text.length)))
     }
 
     /** The selection with each end inside a mark moved to its nearer edge. */
-    fun snap(selection: Utf16Range): Utf16Range = document.snap(selection.toTextRange()).utf16
+    fun snap(selection: Utf16Range): Utf16Range =
+        if (marks.isEmpty()) selection else document.snap(selection.toTextRange()).utf16
 
     /**
      * [range] widened over each mark whose inside it touches: what an edit
      * of [range] takes. A caret inside a mark widens to the whole mark.
      */
-    fun widen(range: Utf16Range): Utf16Range = document.widen(range.toTextRange()).utf16
+    fun widen(range: Utf16Range): Utf16Range =
+        if (marks.isEmpty()) range else document.widen(range.toTextRange()).utf16
 
     /**
      * Block [index]'s look, counted from the block's start. It's read from
@@ -133,11 +144,16 @@ class EditorModel(val document: Document) : AutoCloseable {
      */
     fun replace(range: Utf16Range, insert: String): List<Utf16Range> {
         val changed = document.replace(range.toTextRange(), insert)
+        // An edit moves marks or takes them, and never adds one.
+        if (marks.isNotEmpty()) marks = document.marks()
         return absorb(changed, Dirty.Around(Utf16Range(range.start, range.start + insert.length)))
     }
 
     /** Replaces the whole text. Everything draws again. */
-    fun setText(text: String): List<Utf16Range> = absorb(document.setText(text), Dirty.All)
+    fun setText(text: String): List<Utf16Range> {
+        marks = emptyList()
+        return absorb(document.setText(text), Dirty.All)
+    }
 
     fun setOptions(options: Options): List<Utf16Range> = absorb(document.setOptions(options), Dirty.All)
 
@@ -145,7 +161,11 @@ class EditorModel(val document: Document) : AutoCloseable {
      * Applies an edit to the document alone, for a view that keeps no text
      * of its own.
      */
-    fun apply(edit: Edit): List<Utf16Range> = absorb(document.apply(edit), Dirty.All)
+    fun apply(edit: Edit): List<Utf16Range> {
+        val changed = document.apply(edit)
+        if (marks.isNotEmpty()) marks = document.marks()
+        return absorb(changed, Dirty.All)
+    }
 
     /** What a change says may look different. */
     private sealed interface Dirty {

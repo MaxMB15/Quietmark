@@ -106,6 +106,28 @@ class EditorModelTest {
     }
 
     @Test
+    fun theMarksFollowEachEdit() {
+        EditorModel("Ask @a.rs now", noteOptions(), listOf(mark("a", 4, 9))).use { model ->
+            model.replace(Utf16Range.caret(0), "So ")
+            assertEquals(listOf(mark("a", 7, 12)), model.marks)
+            model.replace(model.widen(Utf16Range(8, 9)), "")
+            assertEquals(emptyList<Mark>(), model.marks)
+            model.insertMark(Utf16Range.caret(7), "b", "file", "@b")
+            assertEquals(listOf(mark("b", 7, 9)), model.marks)
+            model.setText("plain")
+            assertEquals(emptyList<Mark>(), model.marks)
+        }
+    }
+
+    @Test
+    fun withoutMarksSnapAndWidenChangeNothing() {
+        EditorModel("Ask @a.rs now", noteOptions()).use { model ->
+            assertEquals(Utf16Range(5, 7), model.snap(Utf16Range(5, 7)))
+            assertEquals(Utf16Range.caret(5), model.widen(Utf16Range.caret(5)))
+        }
+    }
+
+    @Test
     fun aCaretInsideAMarkSnapsToItsNearerEdge() {
         EditorModel("Ask @main.rs now", noteOptions(), listOf(mark("a", 4, 12))).use { model ->
             assertEquals(Utf16Range.caret(4), model.snap(Utf16Range.caret(5)))
