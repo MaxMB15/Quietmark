@@ -12,7 +12,7 @@ import XCTest
 final class HostingTests: XCTestCase {
     /// A view that fits at one size, as an app's view with constraints does.
     private final class Fixed: UIView {
-        let size: CGSize
+        var size: CGSize
 
         init(_ size: CGSize) {
             self.size = size
@@ -163,6 +163,408 @@ final class HostingTests: XCTestCase {
                     shown: shown)
             }
             .sorted { ($0.location, $0.inline ? 1 : 0) < ($1.location, $1.inline ? 1 : 0) }
+    }
+
+    // MARK: Directives
+
+    /// Draws what the test says, and counts what the editor tells it.
+    private final class Directives: QuietmarkTextViewDelegate {
+        var block: (DrawnBlock) -> UIView? = { _ in nil }
+        var atom: (InlineAtom) -> UIView? = { _ in nil }
+        var allows: (URL) -> Bool = { _ in false }
+        var blocks: [DrawnBlock] = []
+        var atoms: [InlineAtom] = []
+        var changes = 0
+
+        func quietmarkTextView(_ textView: QuietmarkTextView, viewFor block: DrawnBlock) -> UIView? {
+            blocks.append(block)
+            return self.block(block)
+        }
+
+        func quietmarkTextView(_ textView: QuietmarkTextView, viewFor atom: InlineAtom) -> UIView? {
+            atoms.append(atom)
+            return self.atom(atom)
+        }
+
+        func quietmarkTextView(_ textView: QuietmarkTextView, allowsFileURL url: URL) -> Bool { allows(url) }
+
+        func quietmarkTextViewDidChangeDirectives(_ textView: QuietmarkTextView) { changes += 1 }
+    }
+
+    private static var directiveOptions: Options {
+        var options = noteOptions()
+        options.directives = [
+            DirectiveRule(name: "card", forms: [.container]),
+            DirectiveRule(name: "video", forms: [.leaf]),
+            DirectiveRule(name: "abbr", forms: [.text]),
+        ]
+        return options
+    }
+
+    /// A view of `text` drawing the directives `host` gives views for,
+    /// laid out whole.
+    private static func view(_ text: String, directives host: Directives, inset: UIEdgeInsets? = nil) -> QuietmarkTextView {
+        let view = QuietmarkTextView(options: directiveOptions)
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        if let inset { view.textContainerInset = inset }
+        view.editorDelegate = host
+        view.markdown = text
+        layOutAll(view)
+        return view
+    }
+
+    private static func name(_ block: DrawnBlock) -> String? {
+        guard case .directive(let name, _, _) = block.kind else { return nil }
+        return name
+    }
+
+    /// The mark on the character that keeps the hosted item's space.
+    private static func hostedMark(_ view: QuietmarkTextView) -> (index: Int, mark: GlyphMark)? {
+        var found: (Int, GlyphMark)?
+        view.textStorage.enumerateAttribute(.quietmarkGlyph, in: NSRange(location: 0, length: view.textStorage.length)) {
+            value, range, stop in
+            if let mark = value as? GlyphMark, mark.hosted {
+                found = (range.location, mark)
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    /// The card drawn on the line at `location`.
+    private static func card(_ view: QuietmarkTextView, at location: Int) -> CardMark? {
+        (view.textStorage.attribute(.quietmarkLine, at: location, effectiveRange: nil) as? LineMark)?.card
+    }
+
+    /// The laid-out line holding the character at `index`, and where its
+    /// layout fragment is in the text container.
+    private static func line(_ view: QuietmarkTextView, at index: Int) -> (line: NSTextLineFragment, origin: CGPoint, start: Int)? {
+        guard let layout = view.textLayoutManager,
+              let location = layout.location(layout.documentRange.location, offsetBy: index),
+              let fragment = layout.textLayoutFragment(for: location)
+        else { return nil }
+        let start = layout.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
+        guard let line = fragment.textLineFragments.first(where: { $0.characterRange.contains(index - start) }) else { return nil }
+        return (line, fragment.layoutFragmentFrame.origin, start)
+    }
+
+    /// Where the character at `index` starts across its line, in the
+    /// text container.
+    private static func x(_ view: QuietmarkTextView, at index: Int) -> CGFloat? {
+        guard let (line, origin, start) = line(view, at: index) else { return nil }
+        let local = index - start
+        return origin.x + line.typographicBounds.minX + (line.glyphStarts([local])[local] ?? 0)
+    }
+
+    /// The height of the line holding the character at `index`.
+    private static func lineHeight(_ view: QuietmarkTextView, at index: Int) -> CGFloat? {
+        line(view, at: index)?.line.typographicBounds.height
+    }
+
+    /// Each form the app registered asks for a view from the core's own
+    /// data, and the editor lists the directive under an id.
+    func testDirectivesAskForViewsInEachForm() throws {
+        let pill = Fixed(CGSize(width: 90, height: 14))
+        let video = Fixed(CGSize(width: 0, height: 80))
+        let card = Fixed(CGSize(width: 0, height: 150))
+        let host = Directives()
+        host.atom = { _ in pill }
+        host.block = { block in
+            switch Self.name(block) {
+            case "video": return video
+            case "card": return card
+            default: return nil
+            }
+        }
+        let text = "Say :abbr[HT]{k=v} here\n\n::video[Intro]{src=a.mp4}\n\n:::card{n=1}\nbody\n:::\n\nend"
+        let view = Self.view(text, directives: host)
+        let atom = try XCTUnwrap(host.atoms.last)
+        guard case .directive(let directive) = atom.kind else { return XCTFail("not a directive: \(atom)") }
+        XCTAssertEqual(directive.name, "abbr")
+        XCTAssertEqual(directive.form, .text)
+        XCTAssertEqual(atom.range, NSRange(location: 4, length: 14))
+        // Counted from the text's start, as the item is.
+        XCTAssertEqual(directive.range, TextRange(from: 4, to: 18))
+        XCTAssertEqual(directive.label?.text, "HT")
+        XCTAssertEqual(Self.hostedMark(view)?.mark.width, 90)
+        XCTAssertTrue(pill.superview === view)
+        XCTAssertFalse(pill.isHidden)
+        XCTAssertEqual(pill.frame.width, 90)
+
+        XCTAssertEqual(Set(host.blocks.compactMap(Self.name)), ["video", "card"])
+        XCTAssertEqual(video.frame.height, 80)
+        XCTAssertEqual(card.frame.height, 150)
+
+        XCTAssertEqual(view.directives.map(\.name), ["abbr", "video", "card"])
+        XCTAssertEqual(host.changes, 1)
+        XCTAssertEqual(view.directive(at: 4, form: .text)?.directive.range, TextRange(from: 0, to: 14))
+        let videoAt = (text as NSString).range(of: "::video").location
+        XCTAssertEqual(view.directive(at: videoAt, form: .leaf)?.name, "video")
+        XCTAssertNil(view.directive(at: videoAt, form: .container))
+        let cardAt = (text as NSString).range(of: ":::card").location
+        XCTAssertEqual(view.directive(at: cardAt, form: .container)?.content, "body")
+    }
+
+    /// A name or a form the app didn't register stays source, and asks for
+    /// no view.
+    func testAnUnregisteredDirectiveStaysSource() {
+        let host = Directives()
+        host.atom = { _ in Fixed(CGSize(width: 40, height: 14)) }
+        host.block = { _ in Fixed(CGSize(width: 0, height: 100)) }
+        let view = Self.view("Say :other[HT] and ::abbr[x]\n\n:::video\nbody\n:::\n\nend", directives: host)
+        XCTAssertTrue(host.atoms.isEmpty)
+        XCTAssertTrue(host.blocks.isEmpty)
+        XCTAssertTrue(view.directives.isEmpty)
+        XCTAssertNil(Self.hostedMark(view))
+        XCTAssertEqual(host.changes, 0)
+    }
+
+    /// Before the app sizes its view, an inline directive keeps its
+    /// label's width and a block a line's height, so the text moves less
+    /// when the view shows.
+    func testAnUnsizedViewKeepsRoomForItsItem() throws {
+        let pill = Fixed(.zero)
+        let card = Fixed(.zero)
+        let host = Directives()
+        host.atom = { _ in pill }
+        host.block = { _ in card }
+        let text = "Say :abbr[HT] here\n\n:::card\nbody\n:::\n\nend"
+        let view = Self.view(text, directives: host)
+        let plain = RestyleTests.view("Say HT here")
+        Self.layOutAll(plain)
+        let here = (text as NSString).range(of: " here").location
+        let want = try XCTUnwrap(Self.x(plain, at: 6))
+        XCTAssertEqual(try XCTUnwrap(Self.x(view, at: here)), want, accuracy: 1)
+        let cardAt = (text as NSString).range(of: ":::card").location
+        let lineHeight = view.styleContextLineHeight
+        XCTAssertEqual(Self.card(view, at: cardAt)?.height, lineHeight + Cards.margin * 2)
+
+        pill.size = CGSize(width: 50, height: 14)
+        card.size = CGSize(width: 0, height: 120)
+        view.reloadHostedViews { _ in true }
+        Self.layOutAll(view)
+        XCTAssertEqual(Self.hostedMark(view)?.mark.width, 50)
+        XCTAssertEqual(Self.card(view, at: cardAt)?.height, 120 + Cards.margin * 2)
+        XCTAssertEqual(pill.frame.width, 50)
+        XCTAssertEqual(card.frame.height, 120)
+    }
+
+    /// An inline view taller than its line grows that line, and only that
+    /// one, and shows whole, on the text's middle.
+    func testATallInlineViewGrowsItsLine() throws {
+        let pill = Fixed(CGSize(width: 60, height: 120))
+        let host = Directives()
+        host.atom = { _ in pill }
+        let words = Array(repeating: "words", count: 40).joined(separator: " ")
+        let text = "Before\n\n\(words) :abbr[HT] \(words)\n\nAfter"
+        let view = Self.view(text, directives: host)
+        let plainHeight = try XCTUnwrap(Self.lineHeight(view, at: 0))
+        XCTAssertLessThan(plainHeight, 120)
+        let (index, mark) = try XCTUnwrap(Self.hostedMark(view))
+        let grown = try XCTUnwrap(Self.lineHeight(view, at: index))
+        XCTAssertGreaterThanOrEqual(grown, 120, "the line is \(grown) points")
+        // The paragraph's other lines and the next paragraph keep theirs.
+        XCTAssertEqual(try XCTUnwrap(Self.lineHeight(view, at: 10)), plainHeight)
+        let last = (text as NSString).range(of: "words\n\nAfter").location
+        XCTAssertEqual(try XCTUnwrap(Self.lineHeight(view, at: last)), plainHeight)
+        XCTAssertEqual(try XCTUnwrap(Self.lineHeight(view, at: text.utf16.count - 1)), plainHeight)
+        // Whole, inside its line, on the text's middle.
+        let (line, origin, _) = try XCTUnwrap(Self.line(view, at: index))
+        let top = view.textContainerInset.top + origin.y + line.typographicBounds.minY
+        XCTAssertEqual(pill.frame.height, 120)
+        XCTAssertGreaterThanOrEqual(pill.frame.minY, top - 1)
+        XCTAssertLessThanOrEqual(pill.frame.maxY, top + grown + 1)
+        let middle = view.textContainerInset.top + origin.y + mark.baseline(on: line) - mark.font.xHeight / 2
+        XCTAssertEqual(pill.frame.midY, middle, accuracy: 1)
+        // The words around it sit on the same baseline.
+        XCTAssertEqual(mark.baseline(on: line), line.typographicBounds.minY + line.glyphOrigin.y - (mark.rise ?? 0))
+
+        // Shrunk back, the line is as before.
+        pill.size = CGSize(width: 60, height: 14)
+        view.reloadHostedViews { _ in true }
+        Self.layOutAll(view)
+        XCTAssertEqual(try XCTUnwrap(Self.lineHeight(view, at: index)), plainHeight)
+    }
+
+    /// Where the line holding `index` is on screen, from the view's top.
+    private static func onScreen(_ view: QuietmarkTextView, at index: Int) -> CGFloat? {
+        guard let (line, origin, _) = line(view, at: index) else { return nil }
+        return view.textContainerInset.top + origin.y + line.typographicBounds.minY - view.contentOffset.y
+    }
+
+    /// A view above the first line in sight that grows, as a card or a
+    /// line's own view, leaves the text in sight where it was.
+    func testAViewGrowingAboveTheScreenKeepsTheTextInSightStill() throws {
+        let card = Fixed(CGSize(width: 0, height: 120))
+        let pill = Fixed(CGSize(width: 40, height: 14))
+        let host = Directives()
+        host.atom = { _ in pill }
+        host.block = { _ in card }
+        let after = (1...80).map { "Line \($0)" }.joined(separator: "\n\n")
+        let text = ":::card\nbody\n:::\n\nSay :abbr[HT] here\n\n\(after)"
+        let view = Self.view(text, directives: host)
+        let first = (text as NSString).range(of: "Line 5\n").location
+        let (line, origin, _) = try XCTUnwrap(Self.line(view, at: first))
+        view.contentOffset.y = view.textContainerInset.top + origin.y + line.typographicBounds.minY - 3
+        view.layoutIfNeeded()
+        let shown = try XCTUnwrap(Self.onScreen(view, at: first))
+        let scrolled = view.contentOffset.y
+
+        card.size.height = 300
+        view.reloadHostedViews { _ in true }
+        view.layoutIfNeeded()
+        XCTAssertEqual(try XCTUnwrap(Self.onScreen(view, at: first)), shown, accuracy: 0.5)
+        XCTAssertEqual(view.contentOffset.y, scrolled + 180, accuracy: 0.5)
+
+        pill.size.height = 200
+        view.reloadHostedViews { _ in true }
+        view.layoutIfNeeded()
+        XCTAssertEqual(try XCTUnwrap(Self.onScreen(view, at: first)), shown, accuracy: 0.5)
+        XCTAssertGreaterThan(view.contentOffset.y, scrolled + 180)
+    }
+
+    /// A view that grows in sight moves the text below it, and not the
+    /// text above it.
+    func testAViewGrowingInSightKeepsTheTextAboveStill() throws {
+        let card = Fixed(CGSize(width: 0, height: 120))
+        let host = Directives()
+        host.block = { _ in card }
+        let before = (1...6).map { "Line \($0)" }.joined(separator: "\n\n")
+        let after = (7...80).map { "Line \($0)" }.joined(separator: "\n\n")
+        let text = "\(before)\n\n:::card\nbody\n:::\n\n\(after)"
+        let view = Self.view(text, directives: host)
+        let top = (text as NSString).range(of: "Line 1").location
+        let shown = try XCTUnwrap(Self.onScreen(view, at: top))
+        card.size.height = 300
+        view.reloadHostedViews { _ in true }
+        view.layoutIfNeeded()
+        XCTAssertEqual(try XCTUnwrap(Self.onScreen(view, at: top)), shown, accuracy: 0.5)
+        XCTAssertEqual(view.contentOffset.y, -view.adjustedContentInset.top, accuracy: 0.5)
+    }
+
+    /// Every view sits inside the text's area, clear of the inset around
+    /// it, which scrolls with the text.
+    func testViewsStayInsideTheTextsArea() {
+        let inset = UIEdgeInsets(top: 20, left: 16, bottom: 30, right: 24)
+        let host = Directives()
+        var views: [UIView] = []
+        host.atom = { _ in
+            let view = Fixed(CGSize(width: 2_000, height: 14))
+            views.append(view)
+            return view
+        }
+        host.block = { _ in
+            let view = Fixed(CGSize(width: 0, height: 200))
+            views.append(view)
+            return view
+        }
+        let words = Array(repeating: "words", count: 30).joined(separator: " ")
+        let view = Self.view(":::card\nbody\n:::\n\n\(words) :abbr[HT]\n\n:::card\nend\n:::", directives: host, inset: inset)
+        XCTAssertEqual(views.count, 3)
+        let area = CGRect(
+            x: inset.left, y: inset.top, width: view.bounds.width - inset.left - inset.right,
+            height: view.contentSize.height - inset.top - inset.bottom)
+        for shown in views where !shown.isHidden {
+            XCTAssertTrue(area.contains(shown.frame), "\(shown.frame) is out of \(area)")
+        }
+    }
+
+    /// The delegate hears when a directive comes, goes or reads
+    /// differently, and not when text typed elsewhere only moves it.
+    func testTheDelegateHearsWhenADirectiveReadsDifferently() {
+        let host = Directives()
+        host.atom = { _ in Fixed(CGSize(width: 40, height: 14)) }
+        host.block = { _ in Fixed(CGSize(width: 0, height: 100)) }
+        let view = Self.view("Say :abbr[HT] here\n\n:::card\nbody\n:::\n\nend", directives: host)
+        XCTAssertEqual(host.changes, 1)
+        let ids = view.directives.map(\.id)
+        func type(_ text: String, at location: Int, replacing length: Int = 0) {
+            view.selectedRange = NSRange(location: location, length: length)
+            view.insertText(text)
+        }
+        type(" more", at: view.textStorage.length)
+        type("Now ", at: 0)
+        XCTAssertEqual(host.changes, 1)
+        XCTAssertEqual(view.directives.map(\.id), ids)
+        let label = (view.textStorage.string as NSString).range(of: "HT")
+        type("HTML", at: label.location, replacing: label.length)
+        XCTAssertEqual(host.changes, 2)
+        XCTAssertEqual(view.directives.first?.directive.label?.text, "HTML")
+        XCTAssertEqual(view.directives.first?.id, ids[0])
+        // Taking its first character away ends it.
+        let start = (view.textStorage.string as NSString).range(of: ":abbr").location
+        view.selectedRange = NSRange(location: start, length: 1)
+        view.deleteBackward()
+        XCTAssertEqual(host.changes, 3)
+        XCTAssertEqual(view.directives.map(\.id), [ids[1]])
+        // A whole new text matches by what each reads. Only moving the
+        // card is no news; a new directive is.
+        view.markdown = "Top\n\n:::card\nbody\n:::"
+        XCTAssertEqual(host.changes, 3)
+        XCTAssertEqual(view.directives.map(\.id), [ids[1]])
+        view.markdown = "Top :abbr[New]\n\n:::card\nbody\n:::"
+        XCTAssertEqual(host.changes, 4)
+        XCTAssertEqual(view.directives.last?.id, ids[1])
+        XCTAssertFalse(ids.contains(view.directives[0].id))
+        // Registering none forgets them.
+        view.options = noteOptions()
+        XCTAssertEqual(host.changes, 5)
+        XCTAssertTrue(view.directives.isEmpty)
+    }
+
+    /// Editing a directive's source puts the caret where it says, which
+    /// shows the source.
+    func testEditingADirectivesSourceShowsIt() throws {
+        let host = Directives()
+        host.block = { _ in Fixed(CGSize(width: 0, height: 100)) }
+        let text = "Top\n\n:::card{n=1}\nbody\n:::\n\nend"
+        let view = Self.view(text, directives: host)
+        let entry = try XCTUnwrap(view.directives.first)
+        XCTAssertNotNil(Self.card(view, at: entry.location))
+        XCTAssertTrue(view.editDirectiveSource(id: entry.id))
+        XCTAssertEqual(view.selectedRange, NSRange(location: entry.location + Int(entry.directive.caret), length: 0))
+        // A view out of a window can't take the keyboard, so the source
+        // shows only where it can.
+        if view.isFirstResponder {
+            XCTAssertNil(Self.card(view, at: entry.location))
+        }
+        XCTAssertFalse(view.editDirectiveSource(id: -1))
+        view.isEditable = false
+        XCTAssertFalse(view.editDirectiveSource(id: entry.id))
+    }
+
+    /// A picture refused as a file loads once the delegate allows it and
+    /// the editor tries again.
+    func testReloadingImagesTriesARefusedPictureAgain() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let picture = folder.appendingPathComponent("allowed.png")
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        }
+        try XCTUnwrap(image.pngData()).write(to: picture)
+        var allowed = false
+        let host = Directives()
+        host.allows = { _ in allowed }
+        let view = Self.view("![A picture](\(picture.absoluteString))\n\nend", directives: host)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertNil(Self.card(view, at: 0)?.image)
+        allowed = true
+        view.reloadImages()
+        let deadline = Date().addingTimeInterval(10)
+        while Self.card(view, at: 0)?.image == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertNotNil(Self.card(view, at: 0)?.image)
+    }
+}
+
+extension QuietmarkTextView {
+    /// A line of body text's height.
+    var styleContextLineHeight: CGFloat {
+        StyleContext(theme: theme, traits: traitCollection).lineHeight
     }
 }
 #endif
