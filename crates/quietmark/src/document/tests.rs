@@ -1271,7 +1271,7 @@ fn marks_hold_through_edits() {
 
 #[test]
 fn a_look_hands_out_marks_as_written() {
-    let text = ":abbr[a @p b]{#@p .x .@p title=\"@p q\"}\n\n::video[@p]{src=@p}\n\n\
+    let text = ":abbr[a @p b]{#@p .x .@p k@p=@p title=\"@p q\"}\n\n::video[@p]{src=@p}\n\n\
                 :::toc{.k}\n@p body\n:::\n\n$$\n@p\n$$\n\nA $@p$ formula.\n\n\
                 ```@p\ncode @p\n```\n\n![@p alt](u)\n\n\
                 [link @p](u) and [d @p] and[^@p]\n\n[d @p]: u\n\n[^@p]: note\n\n\
@@ -1310,9 +1310,10 @@ fn a_look_hands_out_marks_as_written() {
     assert_eq!(label, Some("a @p b"));
     assert_eq!(abbr.attributes.id.as_deref(), Some("@p"));
     assert_eq!(abbr.attributes.classes, ["x", "@p"]);
-    let title = ("title".to_owned(), "@p q".to_owned());
-    assert_eq!(abbr.attributes.pairs, [title]);
-    assert_eq!(abbr.raw_attributes, "{#@p .x .@p title=\"@p q\"}");
+    let pairs =
+        [("k@p", "@p"), ("title", "@p q")].map(|(key, value)| (key.to_owned(), value.to_owned()));
+    assert_eq!(abbr.attributes.pairs, pairs);
+    assert_eq!(abbr.raw_attributes, "{#@p .x .@p k@p=@p title=\"@p q\"}");
     let label = video.label.as_ref().map(|label| label.text.as_str());
     assert_eq!(label, Some("@p"));
     assert_eq!(

@@ -86,9 +86,9 @@ fn inside(label: Range) -> Range {
 
 impl Builder<'_> {
     /// Attributes as remark-directive reads them: the last id, every class,
-    /// and the rest in order. Each value is as written in `raw`, the range
-    /// of their braces, whose masked bytes the values hold in order, and
-    /// classes split where the text reads white space.
+    /// and the rest in order. Each key and value is as written in `raw`,
+    /// the range of their braces, whose masked bytes they hold in order,
+    /// and classes split where the text reads white space.
     fn attributes(&self, entries: &[(String, String)], raw: Option<Range>) -> Attributes {
         let raw = raw.unwrap_or_default();
         let mut skip = 0;
@@ -106,7 +106,10 @@ impl Builder<'_> {
                 "class" => read
                     .classes
                     .extend(value.split_ascii_whitespace().map(&mut written)),
-                _ => read.pairs.push((self.restore(key), written(&value))),
+                _ => {
+                    let key = written(&self.restore(key));
+                    read.pairs.push((key, written(&value)));
+                }
             }
         }
         read
