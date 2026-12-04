@@ -224,8 +224,10 @@ pnpm --filter quietmark-example-web dev
 ```
 
 `pnpm --filter quietmark-example-web pages` builds the page as Pages
-serves it, under `/Quietmark/`, and checks it in Chromium and WebKit.
-It needs Playwright's Chromium and WebKit.
+serves it, under `/Quietmark/`, and checks it in Chromium and WebKit:
+the tour, a note of your own kept across a reload, opening, downloading
+and copying a note, a browser that keeps nothing, and that the page asks
+no other site for anything. It needs Playwright's Chromium and WebKit.
 
 `pnpm --filter quietmark-example-web bench` opens a 100 KB note with 200
 directives in a headless browser, times typing in it, and prints a table

@@ -4,6 +4,12 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- The page asks for nothing outside its own site. Notes stay in the
+         browser, and a picture a note points to elsewhere doesn't load. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <meta
@@ -45,6 +51,22 @@
 
     <main>
       <section class="bench" id="try" aria-label="Try the editor" tabindex="-1">
+        <div class="toolbar notebar">
+          <div class="tool-group" role="group" aria-label="Note">
+            <button type="button" class="segment" data-note="tour" aria-pressed="true">Sample tour</button>
+            <button type="button" class="segment" data-note="mine" aria-pressed="false">My note</button>
+            <button type="button" class="segment" data-note="big" aria-pressed="false">100 KB note</button>
+          </div>
+          <div class="tool-group">
+            <button type="button" id="open-file">Open a file</button>
+            <input type="file" id="file" accept=".md,.markdown,.mdown,.mkd,.txt,text/markdown,text/plain" hidden />
+            <button type="button" id="download">Download .md</button>
+            <button type="button" id="copy-markdown">Copy Markdown</button>
+            <button type="button" id="reset">Reset the tour</button>
+            <button type="button" id="clear" hidden>Clear my note</button>
+          </div>
+          <p class="kept" id="kept">Your note stays in this browser. Nothing is sent anywhere.</p>
+        </div>
         <div class="toolbar">
           <div class="tool-group" role="group" aria-label="Theme">
             <button type="button" class="segment" data-theme-choice="system" aria-pressed="true">System</button>
@@ -54,15 +76,11 @@
           <div class="tool-group">
             <button type="button" id="readonly" class="toggle" aria-pressed="false">Read-only</button>
             <button type="button" id="source" class="toggle" aria-pressed="true" aria-controls="source-pane">Show Markdown</button>
-          </div>
-          <div class="tool-group">
             <button type="button" id="pill">Add pill</button>
-            <button type="button" id="big">Load a 100 KB note</button>
-            <button type="button" id="reset">Reset to the sample</button>
           </div>
           <p class="timing" id="timing">Type in the note to time a keystroke.</p>
         </div>
-        <div class="panes">
+        <div class="panes" data-drop="Drop a Markdown file to open it as My note">
           <div class="pane editor-pane" id="editor"></div>
           <section class="pane source" id="source-pane" aria-labelledby="source-title">
             <div class="source-head">
@@ -81,6 +99,16 @@
         In the editor, Tab indents a list item. To leave it from the keyboard, press Esc, then Tab.
       </p>
       <p class="status" id="status" role="status"></p>
+
+      <dialog class="ask" id="ask" aria-labelledby="ask-text">
+        <form method="dialog">
+          <p id="ask-text"></p>
+          <div class="ask-buttons">
+            <button value="keep" id="ask-keep" autofocus>Keep my note</button>
+            <button value="go" id="ask-go" class="ask-go">Replace it</button>
+          </div>
+        </form>
+      </dialog>
 
       <section class="guide" aria-labelledby="web-title">
         <h2 id="web-title"><span class="hash" aria-hidden="true">## </span>On the web</h2>

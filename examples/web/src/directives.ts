@@ -11,7 +11,8 @@
 // date in place when the directive's text changes. The same drawings also
 // go by the names the 100 KB note uses (see note.ts): box, figure and chip.
 
-import { type DirectiveData, defineDirective, safeImage } from "quietmark-prosemirror";
+import { type DirectiveData, defineDirective } from "quietmark-prosemirror";
+import { NOT_LOADED, pictureLoads } from "./pictures.js";
 
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string) => {
   const dom = document.createElement(tag);
@@ -72,11 +73,12 @@ const cardNamed = (name: string) =>
     render(d, ctx) {
       const dom = element("figure", "card");
       const image = element("img", "card-image");
+      const held = element("p", "card-held", NOT_LOADED);
       const caption = element("figcaption", "card-caption");
       const edit = element("button", "card-edit", "Edit");
       edit.type = "button";
       edit.addEventListener("click", () => ctx.editSource());
-      dom.append(image, caption, edit);
+      dom.append(image, held, caption, edit);
       fillCard(dom, d, ctx.readonly);
       return dom;
     },
@@ -91,8 +93,11 @@ function fillCard(dom: HTMLElement, d: DirectiveData, readonly: boolean): void {
   const caption = dom.querySelector("figcaption");
   const edit = dom.querySelector("button");
   const src = attribute(d, "src");
+  // Only a picture the page loads (see pictures.ts); any other is said so.
+  const loads = pictureLoads(src);
+  dom.dataset.held = String(!loads && src.trim() !== "");
   if (image) {
-    if (safeImage(src)) image.src = src;
+    if (loads) image.src = src;
     else image.removeAttribute("src");
     image.alt = d.label?.text ?? "";
   }

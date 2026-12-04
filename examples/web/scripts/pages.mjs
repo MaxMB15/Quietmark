@@ -3,11 +3,14 @@
 
 // Checks the page as GitHub Pages serves it: built under /Quietmark/,
 // served from there, and driven in Chromium and WebKit. In each browser it
-// loads the page, types in the note and watches the stored Markdown follow,
-// opens the 100 KB note, works the switches, and fails on a console error
-// or a request that doesn't load. It then takes screenshots, wide and phone
-// width, light and dark, and one with the caret in a directive. Run it after
-// `pnpm build` at the top:
+// loads the page, types in the tour and watches the stored Markdown follow,
+// opens the 100 KB note, and works the switches. It writes in My note and
+// reloads to see it back, opens a file by its button and by a drop,
+// downloads and copies the note, clears it, and runs again with a storage
+// that throws. It fails on a console error, a request that doesn't load,
+// and any request that isn't a GET to the page's own site. It then takes
+// screenshots, wide and phone width, light and dark, with the caret in a
+// directive, and of My note. Run it after `pnpm build` at the top:
 //
 //   pnpm pages [folder]
 //
@@ -40,26 +43,40 @@ const check = (ok, what) => {
   if (!ok) failures.push(what);
 };
 
-/** A page that records console errors and anything that didn't load. */
-async function open(browser, name, options) {
+/**
+ * A page that records console errors, anything that didn't load, and any
+ * request that leaves the page's site or isn't a GET: the page says it
+ * sends nothing anywhere. `init` runs in the page before its own script.
+ */
+async function open(browser, name, options, init) {
   const context = await browser.newContext(options);
+  if (init) await context.addInitScript(init);
   const page = await context.newPage();
   const problems = [];
+  const asked = [];
+  const origin = new URL(url).origin;
   page.on("pageerror", (error) => problems.push(`${name}: ${error.message}`));
   page.on("console", (message) => {
     if (message.type() === "error") problems.push(`${name}: console: ${message.text()}`);
+  });
+  page.on("request", (request) => {
+    const where = new URL(request.url());
+    if (where.protocol === "blob:" || where.protocol === "data:") return;
+    asked.push(where.pathname);
+    if (where.origin !== origin) problems.push(`${name}: asked ${where.origin} for ${where.pathname}`);
+    else if (request.method() !== "GET") problems.push(`${name}: sent a ${request.method()} to ${where.pathname}`);
   });
   page.on("requestfailed", (request) => problems.push(`${name}: didn't load ${request.url()}`));
   page.on("response", (response) => {
     const where = new URL(response.url());
     if (response.status() >= 400) problems.push(`${name}: ${response.status()} for ${where.pathname}`);
-    else if (where.origin === new URL(url).origin && !where.pathname.startsWith(base)) {
+    else if (where.origin === origin && !where.pathname.startsWith(base)) {
       problems.push(`${name}: ${where.pathname} is outside ${base}`);
     }
   });
   await page.goto(url);
   await page.waitForFunction(() => "demo" in window);
-  return { context, page, problems };
+  return { context, page, problems, asked };
 }
 
 const settle = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -71,6 +88,7 @@ async function drive(browser, name) {
     check((await page.locator(".version").textContent()) === version, `${name}: the version isn't ${version}`);
     check(!(await page.content()).includes("%QUIETMARK_"), `${name}: a build-time placeholder is left on the page`);
 
+
     // A prerelease installs from npm's `next` tag, and Copy copies just that.
     const install = `npm install quietmark-prosemirror${version.includes("-") ? "@next" : ""}`;
     check((await page.locator("#install-command").textContent()) === install, `${name}: the install line isn't "${install}"`);
@@ -80,7 +98,7 @@ async function drive(browser, name) {
         value: { writeText: async (text) => void (window.copied = text) },
       });
     });
-    await page.getByRole("button", { name: "Copy" }).click();
+    await page.getByRole("button", { name: "Copy", exact: true }).click();
     check((await page.evaluate(() => window.copied)) === install, `${name}: Copy didn't copy "${install}"`);
 
     // Links into the repository point at the tag this page was built from.
@@ -104,7 +122,7 @@ async function drive(browser, name) {
     check((await page.locator("#bytes").textContent()) !== before, `${name}: the byte count didn't change`);
 
     // The 100 KB note, then a keystroke in it.
-    await page.getByRole("button", { name: "Load a 100 KB note" }).click();
+    await page.getByRole("button", { name: "100 KB note" }).click();
     await settle(page);
     const size = Number((await page.locator("#bytes").textContent()).replace(/\D/g, ""));
     check(size > 100_000, `${name}: the long note holds ${size} bytes`);
@@ -113,9 +131,15 @@ async function drive(browser, name) {
     await page.keyboard.type("x");
     await settle(page);
     check(/^Last keystroke: /.test(await page.locator("#timing").textContent()), `${name}: no keystroke time in the long note`);
-    await page.getByRole("button", { name: "Reset to the sample" }).click();
+
+    // Back to the tour, as it was left, and then as it started.
+    await page.getByRole("button", { name: "Sample tour" }).click();
     await settle(page);
-    check((await stored(page)).startsWith("# A quiet note\n"), `${name}: reset didn't bring the sample back`);
+    check((await stored(page)).startsWith("# A quiet note her\n"), `${name}: the tour lost its edit on the way back`);
+    check(await page.locator(".qm-editor .panel").first().isVisible(), `${name}: the tour's panel didn't draw again`);
+    await page.getByRole("button", { name: "Reset the tour" }).click();
+    await settle(page);
+    check((await stored(page)).startsWith("# A quiet note\n"), `${name}: reset didn't bring the tour back`);
 
     // The switches.
     await page.getByRole("button", { name: "Dark" }).click();
@@ -151,8 +175,234 @@ async function drive(browser, name) {
   }
 }
 
-async function shoot(browser, name, { fullPage = false, ...options }, steps) {
-  const { context, page, problems } = await open(browser, name, options);
+const KEEPING = "Your note stays in this browser. Nothing is sent anywhere.";
+const STARTER = "# My note\n\n";
+const pressed = (page, name) => page.getByRole("button", { name, exact: true }).getAttribute("aria-pressed");
+const savedNote = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("quietmark-demo-note") ?? "null"));
+const ask = (page) => page.locator("#ask");
+const answer = (page, name) => ask(page).getByRole("button", { name, exact: true }).click();
+const stubClipboard = (page) =>
+  page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text) => void (window.copied = text) },
+    });
+  });
+// A drop of a file on the editor, as a browser sends one.
+const drop = (page, text, fileName) =>
+  page.evaluate(
+    ([text, fileName]) => {
+      const data = new DataTransfer();
+      data.items.add(new File([text], fileName, { type: "text/markdown" }));
+      const target = document.querySelector(".qm-editor");
+      for (const type of ["dragenter", "dragover", "drop"]) {
+        target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
+      }
+    },
+    [text, fileName],
+  );
+
+/** My note: written, kept across a reload, switched, opened, downloaded, copied and cleared. */
+async function mine(browser, name) {
+  const { context, page, problems, asked } = await open(browser, `${name} my note`, { viewport: { width: 1280, height: 900 } });
+  const say = (what) => `${name} my note: ${what}`;
+  try {
+    check((await page.locator("#kept").textContent()) === KEEPING, say("the line by the editor doesn't say the note stays here"));
+    check((await pressed(page, "Sample tour")) === "true", say("a first visit doesn't start on the tour"));
+
+    // Written in, with a pill, and saved.
+    await page.getByRole("button", { name: "My note", exact: true }).click();
+    await settle(page);
+    check((await stored(page)) === STARTER, say(`it doesn't start as ${JSON.stringify(STARTER)}`));
+    check((await page.locator(".qm-editor").getAttribute("aria-label")) === "Markdown editor: my note", say("the editor isn't named for it"));
+    check(await page.getByRole("button", { name: "Clear my note" }).isVisible(), say("no Clear button"));
+    check(!(await page.getByRole("button", { name: "Reset the tour" }).isVisible()), say("Reset shows on it"));
+    await page.evaluate(() => window.demo.caret("# My note", "# My note".length));
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.type("Lunch with Ada on Friday");
+    await page.evaluate(() => window.demo.caret("Ada on", 0));
+    for (let step = 0; step < 3; step++) await page.keyboard.press("Shift+ArrowRight");
+    await page.getByRole("button", { name: "Add pill" }).click();
+    await settle(page);
+    const written = "# My note\n\nLunch with Ada on Friday";
+    check((await stored(page)) === written, say("the stored Markdown didn't follow the typing"));
+    await page.waitForTimeout(500);
+    const saved = await savedNote(page);
+    check(saved?.text === written, say("the note isn't saved"));
+    check(saved?.marks?.length === 1 && saved.marks[0].range.from === written.indexOf("Ada"), say("the pill isn't saved"));
+
+    // Back after a reload.
+    await page.reload();
+    await page.waitForFunction(() => "demo" in window);
+    await settle(page);
+    check((await pressed(page, "My note")) === "true", say("a reload doesn't come back to it"));
+    check((await stored(page)) === written, say("a reload lost its text"));
+    check((await page.locator("#marks").textContent()).includes('"Ada"'), say("a reload lost its pill"));
+
+    // Switched away and back, both ways, and the 100 KB note beside it.
+    await page.getByRole("button", { name: "Sample tour" }).click();
+    await page.evaluate(() => window.demo.caret("Every character", 0));
+    await page.keyboard.type("So: ");
+    await page.getByRole("button", { name: "My note", exact: true }).click();
+    await settle(page);
+    check((await stored(page)) === written, say("the tour's typing reached it"));
+    await page.getByRole("button", { name: "Sample tour" }).click();
+    await settle(page);
+    check((await stored(page)).includes("So: Every character"), say("the tour lost its typing"));
+    await page.getByRole("button", { name: "100 KB note" }).click();
+    await page.evaluate(() => window.demo.caret("Planning went well", 0));
+    await page.keyboard.type("x");
+    await page.waitForTimeout(500);
+    check((await savedNote(page))?.text === written, say("the 100 KB note wrote over it"));
+    check(!(await page.getByRole("button", { name: "Clear my note" }).isVisible()), say("Clear shows on the 100 KB note"));
+    await page.getByRole("button", { name: "My note", exact: true }).click();
+    await settle(page);
+    check((await stored(page)) === written, say("the 100 KB note changed it"));
+
+    // A file opened by the button: asked first, kept, then replaced.
+    const plan = "# Plan\r\n\r\nStep one.\r\n\r\n![A map](./map.png)\r\n\r\n![A photo](https://example.com/photo.png)\r\n";
+    const file = { name: "plan.md", mimeType: "text/markdown", buffer: Buffer.from(plan) };
+    await page.locator("#file").setInputFiles(file);
+    await ask(page).waitFor();
+    check(
+      await page.evaluate(() => document.activeElement?.textContent === "Keep my note"),
+      say("the question doesn't start on Keep my note"),
+    );
+    await answer(page, "Keep my note");
+    await settle(page);
+    check((await stored(page)) === written, say("Keep my note didn't keep it"));
+    await page.getByRole("button", { name: "Open a file" }).waitFor();
+    await page.locator("#file").setInputFiles(file);
+    await answer(page, "Replace my note");
+    await settle(page);
+    const opened = plan.replace(/\r\n/g, "\n");
+    check((await stored(page)) === opened, say("the file didn't open with plain line breaks"));
+    const told = await page.locator("#status").textContent();
+    check(told.includes("Opened plan.md as My note.") && told.includes("line endings"), say(`the status said "${told}"`));
+    check(told.includes("placeholders"), say("the status didn't say its pictures stay placeholders"));
+    check((await page.locator(".qm-editor .picture-held").count()) === 2, say("its pictures aren't placeholders"));
+    check(!asked.some((path) => path.endsWith("/map.png")), say("its picture was asked for"));
+    await page.waitForTimeout(500);
+    check((await savedNote(page))?.text === opened, say("the opened file isn't saved"));
+
+    // Downloaded and copied.
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download .md" }).click()]);
+    check(download.suggestedFilename() === "plan.md", say(`it downloads as ${download.suggestedFilename()}`));
+    check(readFileSync(await download.path(), "utf8") === opened, say("the download doesn't hold the note"));
+    await stubClipboard(page);
+    await page.getByRole("button", { name: "Copy Markdown" }).click();
+    check((await page.evaluate(() => window.copied)) === opened, say("Copy Markdown didn't copy the note"));
+
+    // A file dropped on the editor.
+    const dropped = "# Dropped\n\nIt landed.\n";
+    await drop(page, dropped, "dropped.md");
+    await answer(page, "Replace my note");
+    await settle(page);
+    check((await stored(page)) === dropped, say("the dropped file didn't open"));
+    check(!(await page.locator("#try").getAttribute("class")).includes("dropping"), say("the drop outline stayed"));
+
+    // Reset the tour leaves it alone.
+    await page.getByRole("button", { name: "Sample tour" }).click();
+    await page.getByRole("button", { name: "Reset the tour" }).click();
+    await settle(page);
+    check(!(await stored(page)).includes("So: "), say("Reset didn't reset the tour"));
+    await page.getByRole("button", { name: "My note", exact: true }).click();
+    await settle(page);
+    check((await stored(page)) === dropped, say("Reset the tour changed it"));
+
+    // Cleared, after a question.
+    await page.getByRole("button", { name: "Clear my note" }).click();
+    await answer(page, "Keep my note");
+    await settle(page);
+    check((await stored(page)) === dropped, say("Keep my note didn't keep it from clearing"));
+    await page.getByRole("button", { name: "Clear my note" }).click();
+    await answer(page, "Clear my note");
+    await settle(page);
+    check((await stored(page)) === STARTER, say("Clear didn't clear it"));
+    check((await savedNote(page)) === null, say("Clear left it in storage"));
+    const [empty] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download .md" }).click()]);
+    check(empty.suggestedFilename() === "my-note.md", say(`a cleared note downloads as ${empty.suggestedFilename()}`));
+    await page.reload();
+    await page.waitForFunction(() => "demo" in window);
+    await settle(page);
+    check((await stored(page)) === STARTER, say("a reload after clearing doesn't start it over"));
+  } finally {
+    failures.push(...problems);
+    await context.close();
+  }
+}
+
+// Storage that throws, as with site data blocked: the page still works and
+// says it can't keep the note.
+const noStorage = () => {
+  Object.defineProperty(window, "localStorage", {
+    configurable: true,
+    get() {
+      throw new DOMException("The operation is insecure.", "SecurityError");
+    },
+  });
+};
+
+async function withoutStorage(browser, name) {
+  const { context, page, problems } = await open(browser, `${name} no storage`, { viewport: { width: 1280, height: 900 } }, noStorage);
+  const say = (what) => `${name} no storage: ${what}`;
+  try {
+    check((await page.locator("#kept").textContent()).startsWith("This browser isn’t keeping your note"), say("the line by the editor doesn't say so"));
+    await page.getByRole("button", { name: "My note", exact: true }).click();
+    await settle(page);
+    check((await stored(page)) === STARTER, say("My note doesn't start"));
+    await page.evaluate(() => window.demo.caret("# My note", "# My note".length));
+    await page.keyboard.type(" here");
+    await page.waitForTimeout(500);
+    await settle(page);
+    check((await stored(page)) === "# My note here\n\n", say("typing in it didn't work"));
+    await page.getByRole("button", { name: "Dark" }).click();
+    check((await page.evaluate(() => document.documentElement.dataset.theme)) === "dark", say("Dark didn't set the theme"));
+    await page.getByRole("button", { name: "Sample tour" }).click();
+    await page.getByRole("button", { name: "My note", exact: true }).click();
+    await settle(page);
+    check((await stored(page)) === "# My note here\n\n", say("switching lost the note"));
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download .md" }).click()]);
+    check(download.suggestedFilename() === "my-note-here.md", say(`it downloads as ${download.suggestedFilename()}`));
+  } finally {
+    failures.push(...problems);
+    await context.close();
+  }
+}
+
+// A note for the screenshots, put in storage before the page loads.
+const seeded = () => {
+  const text = [
+    "# Week of 7 December",
+    "",
+    "Ana is back on **Tuesday**, so the review moves to Wednesday.",
+    "",
+    "## To do",
+    "",
+    "- [x] Send the draft to Ana",
+    "- [ ] Book the room for Wednesday",
+    "- [ ] Read the notes from Friday",
+    "",
+    "> [!TIP]",
+    "> Bring a printed copy. The projector in room 4 is still broken.",
+    "",
+    "| Day | Who | What |",
+    "| --- | --- | --- |",
+    "| Tue | Ana | Back from leave |",
+    "| Wed | Everyone | The review |",
+    "",
+  ].join("\n");
+  const from = text.indexOf("Ana");
+  localStorage.setItem(
+    "quietmark-demo-note",
+    JSON.stringify({ text, marks: [{ id: "person-1", kind: "person", range: { from, to: from + 3 } }], name: null }),
+  );
+  localStorage.setItem("quietmark-demo-shown", "mine");
+};
+
+async function shoot(browser, name, { fullPage = false, init, ...options }, steps) {
+  const { context, page, problems } = await open(browser, name, options, init);
   try {
     await steps(page);
     await settle(page);
@@ -168,6 +418,13 @@ async function shoot(browser, name, { fullPage = false, ...options }, steps) {
 }
 
 const away = (page) => page.evaluate(() => window.demo.blur());
+// Away from the note, with the editor's frame at the top.
+const toBench = (page) =>
+  page.evaluate(() => {
+    window.demo.blur();
+    const bench = document.getElementById("try");
+    window.scrollTo(0, bench.getBoundingClientRect().top + window.scrollY - 12);
+  });
 // The caret in the panel's source, with the editor brought into view and
 // the caret's line in the middle of it.
 const inDirective = (page) =>
@@ -188,6 +445,8 @@ for (const [kind, launcher] of [
   const browser = await launcher.launch();
   try {
     await drive(browser, kind);
+    await mine(browser, kind);
+    await withoutStorage(browser, kind);
     const desktop = { viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 };
     const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
     for (const scheme of ["light", "dark"]) {
@@ -197,6 +456,8 @@ for (const [kind, launcher] of [
     await shoot(browser, `${kind}-desktop-directive`, { ...desktop, colorScheme: "light" }, inDirective);
     await shoot(browser, `${kind}-phone-directive`, { ...phone, colorScheme: "dark" }, inDirective);
     await shoot(browser, `${kind}-desktop-full`, { ...desktop, colorScheme: "light", fullPage: true }, away);
+    await shoot(browser, `${kind}-desktop-mynote`, { ...desktop, colorScheme: "light", init: seeded }, away);
+    await shoot(browser, `${kind}-phone-mynote-dark`, { ...phone, colorScheme: "dark", init: seeded }, toBench);
   } finally {
     await browser.close();
   }
