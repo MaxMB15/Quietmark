@@ -82,13 +82,26 @@ pub struct Marker {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Glyph {
     Bullet,
-    TaskBox { checked: bool },
+    TaskBox {
+        checked: bool,
+    },
     Rule,
     CellBorder,
     LineBreak,
-    Footnote { id: String, number: u32 },
-    Formula { source: String },
-    Block { block: DrawnBlock },
+    Footnote {
+        id: String,
+        number: u32,
+    },
+    Formula {
+        source: String,
+    },
+    Block {
+        block: DrawnBlock,
+    },
+    /// A text directive the app registered, such as `:abbr[HTML]`.
+    Directive {
+        directive: Directive,
+    },
 }
 
 /// A block on lines of its own, drawn whole while the selection is off it.
@@ -108,11 +121,92 @@ pub struct DrawnBlock {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum BlockKind {
     Math,
-    Image { url: String, alt: String },
-    Callout { kind: String },
+    Image {
+        url: String,
+        alt: String,
+    },
+    Callout {
+        kind: String,
+    },
     Html,
-    Fence { info: String },
-    Directive { name: String, attributes: String },
+    Fence {
+        info: String,
+    },
+    /// A container or leaf directive the app registered. `name` and
+    /// `attributes`, what follows the name on its opening line, stay for one
+    /// version; `directive` says it all.
+    Directive {
+        name: String,
+        attributes: String,
+        directive: Directive,
+    },
+}
+
+/// One of the three ways a directive is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Form {
+    /// `:::name` on a line of its own, through a closing line of colons.
+    Container,
+    /// `::name[label]{attributes}` on a line of its own.
+    Leaf,
+    /// `:name[label]{attributes}` in a sentence.
+    Text,
+}
+
+/// A directive the app draws itself, and the forms it draws in.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct DirectiveRule {
+    pub name: String,
+    pub forms: Vec<Form>,
+}
+
+/// A directive as remark-directive reads it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Directive {
+    pub name: String,
+    pub form: Form,
+    /// Its whole source, through a container's closing line.
+    pub range: TextRange,
+    pub label: Option<Labelled>,
+    pub attributes: Attributes,
+    /// Its `{attributes}` as written, braces and all, or empty.
+    pub raw_attributes: String,
+    /// A container's lines between its opening and closing ones.
+    pub body: Option<TextRange>,
+    /// Where the caret goes to edit it.
+    pub caret: u32,
+}
+
+/// A directive's label: its Markdown as written, and where that is.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Labelled {
+    pub text: String,
+    pub range: TextRange,
+}
+
+/// A directive's `{attributes}`, with character references decoded.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct Attributes {
+    /// The last `#id` or `id=`.
+    pub id: Option<String>,
+    /// Each `.class`, and each word of each `class=`.
+    pub classes: Vec<String>,
+    /// The other attributes in the order written. The last of a key wins.
+    pub pairs: Vec<Attribute>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Attribute {
+    pub key: String,
+    pub value: String,
+}
+
+/// A range the app keeps whole, such as a pill naming a file.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Mark {
+    pub id: String,
+    pub range: TextRange,
+    pub kind: String,
 }
 
 /// The code of a fence that names its language.
@@ -218,6 +312,11 @@ pub enum Key {
     Tab,
     ShiftTab,
     Backspace,
+    /// Deletes forward. Only a mark gives it a meaning.
+    Delete,
+    /// The arrows, which step over a mark in one press.
+    Left,
+    Right,
 }
 
 /// One replacement, by its range in the text before the edit.
@@ -246,6 +345,9 @@ pub struct Options {
     pub html: bool,
     /// Blocks the app draws itself.
     pub blocks: Vec<BlockRule>,
+    /// Directives the app draws itself, by name and form.
+    #[uniffi(default)]
+    pub directives: Vec<DirectiveRule>,
     /// The longest block, in characters, that reads as Markdown. A longer
     /// one stays plain, all but a fence it starts with.
     #[uniffi(default = 50000)]
@@ -256,6 +358,7 @@ pub struct Options {
 pub enum BlockRule {
     /// A fence whose info string starts with these words.
     Fence { info: String },
-    /// A `:::name` container.
+    /// A `:::name` container, as a [`DirectiveRule`] with only
+    /// [`Form::Container`] is.
     Directive { name: String },
 }

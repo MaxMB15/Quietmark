@@ -7,9 +7,10 @@
 use quietmark::Utf16Map;
 
 use crate::types::{
-    Align, BlockKind, BlockRule, Change, CodeLine, DrawnBlock, Edit, FenceCode, Glyph, LineStyle,
-    Link, LinkDefinition, LinkTarget, Look, Marker, NoteDefinition, Options, SpanStyle, StyleSpan,
-    Table, TableRow, TextRange,
+    Align, Attribute, Attributes, BlockKind, BlockRule, Change, CodeLine, Directive, DirectiveRule,
+    DrawnBlock, Edit, FenceCode, Form, Glyph, Labelled, LineStyle, Link, LinkDefinition,
+    LinkTarget, Look, Marker, NoteDefinition, Options, SpanStyle, StyleSpan, Table, TableRow,
+    TextRange,
 };
 
 /// A count as the bindings carry it. A text past 4 GiB doesn't fit an
@@ -181,12 +182,15 @@ impl<'a> Units<'a> {
             quietmark::Glyph::Formula { source } => Glyph::Formula {
                 source: source.clone(),
             },
+            quietmark::Glyph::Directive(directive) => Glyph::Directive {
+                directive: self.directive(directive),
+            },
             quietmark::Glyph::Block(block) => {
                 let first = self.line_bytes(block.first);
                 let last = self.line_bytes(block.last);
                 Glyph::Block {
                     block: DrawnBlock {
-                        kind: block_kind(&block.kind),
+                        kind: self.block_kind(&block.kind),
                         source: block.source.clone(),
                         range: self.range(quietmark::Range::new(first.from, last.to)),
                         first_line: unit(block.first),
@@ -195,6 +199,52 @@ impl<'a> Units<'a> {
                     },
                 }
             }
+        }
+    }
+
+    fn block_kind(&self, kind: &quietmark::BlockKind) -> BlockKind {
+        match kind {
+            quietmark::BlockKind::Math => BlockKind::Math,
+            quietmark::BlockKind::Image { url, alt } => BlockKind::Image {
+                url: url.clone(),
+                alt: alt.clone(),
+            },
+            quietmark::BlockKind::Callout { kind } => BlockKind::Callout { kind: kind.clone() },
+            quietmark::BlockKind::Html => BlockKind::Html,
+            quietmark::BlockKind::Fence { info } => BlockKind::Fence { info: info.clone() },
+            quietmark::BlockKind::Directive(directive) => BlockKind::Directive {
+                name: directive.name.clone(),
+                attributes: after_name(directive),
+                directive: self.directive(directive),
+            },
+        }
+    }
+
+    pub fn directive(&self, directive: &quietmark::Directive) -> Directive {
+        let attributes = &directive.attributes;
+        Directive {
+            name: directive.name.clone(),
+            form: form_to(directive.form),
+            range: self.range(directive.range),
+            label: directive.label.as_ref().map(|label| Labelled {
+                text: label.text.clone(),
+                range: self.range(label.range),
+            }),
+            attributes: Attributes {
+                id: attributes.id.clone(),
+                classes: attributes.classes.clone(),
+                pairs: attributes
+                    .pairs
+                    .iter()
+                    .map(|(key, value)| Attribute {
+                        key: key.clone(),
+                        value: value.clone(),
+                    })
+                    .collect(),
+            },
+            raw_attributes: directive.raw_attributes.clone(),
+            body: directive.body.map(|body| self.range(body)),
+            caret: self.at(directive.caret),
         }
     }
 
@@ -237,20 +287,30 @@ fn span_style(style: &quietmark::SpanStyle) -> SpanStyle {
     }
 }
 
-fn block_kind(kind: &quietmark::BlockKind) -> BlockKind {
-    match kind {
-        quietmark::BlockKind::Math => BlockKind::Math,
-        quietmark::BlockKind::Image { url, alt } => BlockKind::Image {
-            url: url.clone(),
-            alt: alt.clone(),
-        },
-        quietmark::BlockKind::Callout { kind } => BlockKind::Callout { kind: kind.clone() },
-        quietmark::BlockKind::Html => BlockKind::Html,
-        quietmark::BlockKind::Fence { info } => BlockKind::Fence { info: info.clone() },
-        quietmark::BlockKind::Directive { name, attributes } => BlockKind::Directive {
-            name: name.clone(),
-            attributes: attributes.clone(),
-        },
+/// What follows a directive's name on its opening line, as the old
+/// `attributes` field gave it: its label in brackets, then its attributes.
+fn after_name(directive: &quietmark::Directive) -> String {
+    let label = directive
+        .label
+        .as_ref()
+        .map(|label| format!("[{}]", label.text))
+        .unwrap_or_default();
+    format!("{label}{}", directive.raw_attributes)
+}
+
+pub fn form_to(form: quietmark::Form) -> Form {
+    match form {
+        quietmark::Form::Container => Form::Container,
+        quietmark::Form::Leaf => Form::Leaf,
+        quietmark::Form::Text => Form::Text,
+    }
+}
+
+pub fn form_from(form: Form) -> quietmark::Form {
+    match form {
+        Form::Container => quietmark::Form::Container,
+        Form::Leaf => quietmark::Form::Leaf,
+        Form::Text => quietmark::Form::Text,
     }
 }
 
@@ -327,6 +387,14 @@ pub fn options_from(options: &Options) -> quietmark::Options {
                 BlockRule::Directive { name } => quietmark::BlockRule::directive(name),
             })
             .collect(),
+        directives: options
+            .directives
+            .iter()
+            .map(|rule| quietmark::DirectiveRule {
+                name: rule.name.clone(),
+                forms: rule.forms.iter().copied().map(form_from).collect(),
+            })
+            .collect(),
         max_block: usize::try_from(options.max_block).unwrap_or(usize::MAX),
     }
 }
@@ -347,6 +415,14 @@ pub fn options_to(options: &quietmark::Options) -> Options {
                 quietmark::BlockRule::Directive { name } => {
                     BlockRule::Directive { name: name.clone() }
                 }
+            })
+            .collect(),
+        directives: options
+            .directives
+            .iter()
+            .map(|rule| DirectiveRule {
+                name: rule.name.clone(),
+                forms: rule.forms.iter().copied().map(form_to).collect(),
             })
             .collect(),
         max_block: u64::try_from(options.max_block).unwrap_or(u64::MAX),

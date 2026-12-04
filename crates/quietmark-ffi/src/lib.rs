@@ -19,9 +19,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use quietmark::Utf16Map;
 
 pub use types::{
-    Align, BlockInfo, BlockKind, BlockRule, Change, Changed, CodeLine, DrawnBlock, Edit, FenceCode,
-    Glyph, Key, LineStyle, Link, LinkDefinition, LinkTarget, Look, Marker, NoteDefinition, Options,
-    SpanStyle, StyleSpan, Table, TableRow, TextRange,
+    Align, Attribute, Attributes, BlockInfo, BlockKind, BlockRule, Change, Changed, CodeLine,
+    Directive, DirectiveRule, DrawnBlock, Edit, FenceCode, Form, Glyph, Key, Labelled, LineStyle,
+    Link, LinkDefinition, LinkTarget, Look, Mark, Marker, NoteDefinition, Options, SpanStyle,
+    StyleSpan, Table, TableRow, TextRange,
 };
 
 use convert::{Units, bytes, edit_to_bytes, edit_to_units, options_from, options_to, unit};
@@ -75,6 +76,9 @@ impl State {
     /// Replaces bytes in the document and follows the change in the map,
     /// which a keystroke shouldn't pay for by reading the whole text again.
     fn replace(&mut self, range: quietmark::Range, insert: &str) -> Changed {
+        // The document takes a mark the range touches whole, so the map
+        // follows the widened range.
+        let range = self.document.widen(range);
         let before = self.document.text().len();
         let start = self.map.to_utf16(range.from);
         let removed = self.map.to_utf16(range.to) - start;
@@ -213,9 +217,65 @@ impl Document {
             Key::Tab => quietmark::Key::Tab,
             Key::ShiftTab => quietmark::Key::ShiftTab,
             Key::Backspace => quietmark::Key::Backspace,
+            Key::Delete => quietmark::Key::Delete,
+            Key::Left => quietmark::Key::Left,
+            Key::Right => quietmark::Key::Right,
         };
         let edit = state.document.key(selection, key)?;
         Some(edit_to_units(&edit, &state.map, state.document.text()))
+    }
+
+    /// The marks, in text order.
+    pub fn marks(&self) -> Vec<Mark> {
+        let state = self.lock();
+        let units = Units::new(&state.map, state.document.text(), 0);
+        state
+            .document
+            .marks()
+            .iter()
+            .map(|mark| Mark {
+                id: mark.id.clone(),
+                range: units.range(mark.range),
+                kind: mark.kind.clone(),
+            })
+            .collect()
+    }
+
+    /// Sets the marks. One that is empty, off the text or overlapping an
+    /// earlier one is left out.
+    pub fn set_marks(&self, marks: Vec<Mark>) -> Changed {
+        let mut state = self.lock();
+        let marks = marks
+            .iter()
+            .filter_map(|mark| {
+                Some(quietmark::Mark {
+                    id: mark.id.clone(),
+                    range: bytes(&state.map, state.units, mark.range)?,
+                    kind: mark.kind.clone(),
+                })
+            })
+            .collect();
+        let changed = state.document.set_marks(marks);
+        State::convert(&changed)
+    }
+
+    /// The selection with each end inside a mark moved to its nearer edge.
+    pub fn snap(&self, selection: TextRange) -> TextRange {
+        let state = self.lock();
+        let Some(range) = bytes(&state.map, state.units, selection) else {
+            return selection;
+        };
+        Units::new(&state.map, state.document.text(), 0).range(state.document.snap(range))
+    }
+
+    /// The range an edit of `range` replaces, widened over each mark whose
+    /// inside it touches. A view widens a change this way before making it.
+    pub fn widen(&self, range: TextRange) -> TextRange {
+        let state = self.lock();
+        let Some(bytes) = bytes(&state.map, state.units, range) else {
+            return range;
+        };
+        Units::new(&state.map, state.document.text(), 0).range(state.document.widen(bytes))
     }
 
     /// Ticks or clears the task box on the line holding `at`.

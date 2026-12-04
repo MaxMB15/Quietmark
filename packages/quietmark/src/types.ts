@@ -75,8 +75,48 @@ export type DrawnBlock = DrawnBlockBase &
     | { kind: "callout"; callout: string }
     | { kind: "html" }
     | { kind: "fence"; info: string }
-    | { kind: "directive"; name: string; attributes: string }
+    | {
+        kind: "directive";
+        directive: Directive;
+        /** @deprecated Read `directive.name`. */
+        name: string;
+        /** @deprecated What followed the name; read `directive` instead. */
+        attributes: string;
+      }
   );
+
+/** Where a directive stands: `:::name` around lines, `::name` on a line, `:name` in one. */
+export type Form = "container" | "leaf" | "text";
+
+/** `{#id .class key=value}`, read the way remark-directive reads it. */
+export interface Attributes {
+  id: string | null;
+  classes: string[];
+  /** Every other key, in source order. A later key repeats over an earlier one. */
+  pairs: [string, string][];
+}
+
+/** A directive's `[label]`: its text, and its range inside the brackets. */
+export interface Labelled {
+  text: string;
+  range: Range;
+}
+
+/** A directive the app registered, read whole. */
+export interface Directive {
+  name: string;
+  form: Form;
+  /** All of it, from its first colon. */
+  range: Range;
+  label: Labelled | null;
+  attributes: Attributes;
+  /** What stood between the braces, as written. */
+  rawAttributes: string;
+  /** A container's lines between its fences. */
+  body: Range | null;
+  /** Where the caret goes to edit it. */
+  caret: number;
+}
 
 /** What draws in a hidden marker's place. */
 export type Glyph =
@@ -87,7 +127,8 @@ export type Glyph =
   | { kind: "lineBreak" }
   | { kind: "footnote"; id: string; number: number }
   | { kind: "formula"; source: string }
-  | { kind: "block"; block: DrawnBlock };
+  | { kind: "block"; block: DrawnBlock }
+  | { kind: "directive"; directive: Directive };
 
 /**
  * Syntax that hides while the selection is off `reveal`, and may draw
@@ -207,8 +248,25 @@ export interface Edit {
   selection: Range;
 }
 
-/** A key that means something in Markdown. */
-export type Key = "Enter" | "Tab" | "ShiftTab" | "Backspace";
+/** A key that means something in Markdown, or steps over a mark. */
+export type Key = "Enter" | "Tab" | "ShiftTab" | "Backspace" | "Delete" | "Left" | "Right";
+
+/**
+ * A run of text the app owns, such as a pill for a file or a person. The
+ * reader sees it as plain characters, the caret steps over it whole, and an
+ * edit that reaches into it removes all of it.
+ */
+export interface Mark {
+  id: string;
+  range: Range;
+  kind: string;
+}
+
+/** A directive the app draws, in the forms it draws it in. */
+export interface DirectiveRule {
+  name: string;
+  forms: Form[];
+}
 
 /** A block the app draws itself: `{ fence: "mermaid" }` or `{ directive: "note" }`. */
 export type BlockRule = { fence: string } | { directive: string };
@@ -229,6 +287,8 @@ export interface Options {
   html: boolean;
   /** Blocks the app draws itself. */
   blocks: BlockRule[];
+  /** Directives the app draws. `{ directive: "note" }` in `blocks` is a container rule. */
+  directives: DirectiveRule[];
   /**
    * The longest block, in characters, that reads as Markdown. A longer one
    * stays plain, all but a fence it starts with.

@@ -15,7 +15,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use quietmark::{
-    BlockRule, Document, Edit, Key, Look, Options, Range, key, look, toggle_task, view,
+    BlockRule, DirectiveRule, Document, Edit, Form, Key, Look, Mark, Options, Range, key, look,
+    toggle_task, view,
 };
 
 const CARET: char = '‸';
@@ -95,7 +96,7 @@ struct Step {
     line: usize,
 }
 
-const KINDS: [&str; 5] = ["options", "text", "view", "keys", "expect"];
+const KINDS: [&str; 6] = ["options", "text", "view", "keys", "expect", "marks"];
 
 type Failure = (usize, String);
 
@@ -150,6 +151,9 @@ struct State {
     text: String,
     selection: Range,
     document: Document,
+    /// Whether a step since the text has done anything, after which a
+    /// `marks` fence says what the marks are rather than setting them.
+    stepped: bool,
 }
 
 fn run(case: &Case) -> Result<(), Failure> {
@@ -173,6 +177,7 @@ fn run(case: &Case) -> Result<(), Failure> {
                     text,
                     selection,
                     document,
+                    stepped: false,
                 });
             }
             kind => {
@@ -180,30 +185,48 @@ fn run(case: &Case) -> Result<(), Failure> {
                     text,
                     selection,
                     document,
+                    stepped,
                 }) = state.as_mut()
                 else {
                     return Err(fail(format!("a `{kind}` fence before the case's `text`")));
                 };
+                let setting = kind == "marks" && !*stepped;
+                *stepped = true;
                 match kind {
+                    "marks" if setting => {
+                        let marks = read_marks(text, &step.body).map_err(fail)?;
+                        document.set_marks(marks);
+                        *selection = document.snap(*selection);
+                    }
+                    "marks" => {
+                        checks += 1;
+                        let got = show_marks(text, document.marks());
+                        if got != step.body {
+                            return Err(fail(differs("marks", &step.body, &got)));
+                        }
+                    }
                     "view" => {
                         checks += 1;
-                        let whole = look(text, &options);
+                        let marks = document.marks().to_vec();
+                        let whole = look(&mask(text, &marks), &options);
                         let got = view(text, &whole, *selection);
                         if got != step.body {
                             return Err(fail(differs("view", &step.body, &got)));
                         }
                         same_look(document, &whole, *selection, "as edited").map_err(fail)?;
-                        let fresh = Document::new(text, options.clone());
+                        let mut fresh = Document::new(text, options.clone());
+                        fresh.set_marks(marks.clone());
                         same_look(&fresh, &whole, *selection, "read at once").map_err(fail)?;
-                        for (from, how) in reached(text, &options) {
+                        for (mut from, how) in reached(text, &options) {
+                            from.set_marks(marks.clone());
                             same_look(&from, &whole, *selection, how).map_err(fail)?;
                         }
                     }
                     "keys" => {
                         for line in step.body.lines().filter(|line| !line.trim().is_empty()) {
                             press(text, selection, document, line).map_err(fail)?;
-                            same_look(document, &look(text, &options), *selection, line)
-                                .map_err(fail)?;
+                            let whole = look(&mask(text, document.marks()), &options);
+                            same_look(document, &whole, *selection, line).map_err(fail)?;
                         }
                     }
                     "expect" => {
@@ -327,7 +350,21 @@ fn read_options(body: &str) -> Result<Options, String> {
             ("no-blocks", _) => options.blocks.clear(),
             ("fence", _) if !rest.is_empty() => options.blocks.push(BlockRule::fence(rest)),
             ("directive", _) if !rest.is_empty() => {
-                options.blocks.push(BlockRule::directive(rest));
+                let mut words = rest.split_whitespace();
+                let name = words.next().unwrap_or_default();
+                let forms = words
+                    .map(|word| match word {
+                        "container" => Ok(Form::Container),
+                        "leaf" => Ok(Form::Leaf),
+                        "text" => Ok(Form::Text),
+                        _ => Err(format!("a directive form it doesn't know: {word}")),
+                    })
+                    .collect::<Result<Vec<Form>, String>>()?;
+                if forms.is_empty() {
+                    options.blocks.push(BlockRule::directive(name));
+                } else {
+                    options.directives.push(DirectiveRule::new(name, &forms));
+                }
             }
             ("fold_lines", Some(on)) => options.fold_lines = on,
             ("bullets", Some(on)) => options.bullets = on,
@@ -359,7 +396,7 @@ fn press(
             .and_then(|inner| inner.strip_suffix('"'))
             .unwrap_or(typed);
         for char in typed.chars() {
-            let range = *selection;
+            let range = document.widen(*selection);
             document.replace(range, char.encode_utf8(&mut [0; 4]));
             replace(text, selection, range, char.encode_utf8(&mut [0; 4]));
         }
@@ -370,6 +407,9 @@ fn press(
         "Tab" => Key::Tab,
         "Shift-Tab" => Key::ShiftTab,
         "Backspace" => Key::Backspace,
+        "Delete" => Key::Delete,
+        "Left" => Key::Left,
+        "Right" => Key::Right,
         "Toggle" => {
             let edit = toggle_task(text, selection.from);
             let ticked = document.toggle_task(selection.from);
@@ -386,8 +426,14 @@ fn press(
         }
         _ => return Err(format!("a key it doesn't know: {line}")),
     };
-    let edit = key(text, *selection, pressed);
     let pressed_in = document.key(*selection, pressed);
+    // Only the document knows the marks, so with any the whole text has
+    // nothing to agree with.
+    let edit = if document.marks().is_empty() {
+        key(text, *selection, pressed)
+    } else {
+        pressed_in.clone()
+    };
     if pressed_in != edit {
         return Err(format!(
             "the document's {line} gives {pressed_in:?} where the whole text's gives {edit:?}"
@@ -399,19 +445,101 @@ fn press(
         return in_step(text, document);
     }
     // What a plain text view does with the key.
+    let before = text[..selection.from].char_indices().next_back();
+    let after = text[selection.to..].chars().next();
     let (range, insert) = match pressed {
         Key::Enter => (*selection, "\n"),
         Key::Tab => (*selection, "\t"),
         Key::ShiftTab => return Ok(()),
-        Key::Backspace if !selection.is_empty() => (*selection, ""),
-        Key::Backspace => match text[..selection.from].char_indices().next_back() {
+        Key::Backspace | Key::Delete if !selection.is_empty() => (*selection, ""),
+        Key::Backspace => match before {
             Some((before, _)) => (Range::new(before, selection.from), ""),
             None => return Ok(()),
         },
+        Key::Delete => match after {
+            Some(char) => (Range::new(selection.to, selection.to + char.len_utf8()), ""),
+            None => return Ok(()),
+        },
+        Key::Left => {
+            *selection = match before {
+                Some(_) if !selection.is_empty() => Range::caret(selection.from),
+                Some((before, _)) => Range::caret(before),
+                None => Range::caret(selection.from),
+            };
+            return Ok(());
+        }
+        Key::Right => {
+            *selection = match after {
+                Some(_) if !selection.is_empty() => Range::caret(selection.to),
+                Some(char) => Range::caret(selection.to + char.len_utf8()),
+                None => Range::caret(selection.to),
+            };
+            return Ok(());
+        }
     };
+    let range = document.widen(range);
     document.replace(range, insert);
     replace(text, selection, range, insert);
     in_step(text, document)
+}
+
+/// The marks a `marks` fence sets, one per line as `id from..to kind`,
+/// counting characters.
+fn read_marks(text: &str, body: &str) -> Result<Vec<Mark>, String> {
+    let byte = |at: usize| {
+        text.char_indices()
+            .map(|(at, _)| at)
+            .chain([text.len()])
+            .nth(at)
+            .ok_or_else(|| format!("a mark past the text's end: {at}"))
+    };
+    let mut marks = Vec::new();
+    for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let [id, range, kind] = words[..] else {
+            return Err(format!("a mark it can't read: {line}"));
+        };
+        let Some((from, to)) = range.split_once("..") else {
+            return Err(format!("a mark's range it can't read: {line}"));
+        };
+        let number = |at: &str| {
+            at.parse::<usize>()
+                .map_err(|_| format!("not a number: {at}"))
+        };
+        marks.push(Mark {
+            id: id.to_owned(),
+            range: Range::new(byte(number(from)?)?, byte(number(to)?)?),
+            kind: kind.to_owned(),
+        });
+    }
+    Ok(marks)
+}
+
+/// The marks as a `marks` fence writes them.
+fn show_marks(text: &str, marks: &[Mark]) -> String {
+    let chars = |at: usize| text[..at].chars().count();
+    marks
+        .iter()
+        .map(|mark| {
+            let (from, to) = (chars(mark.range.from), chars(mark.range.to));
+            format!("{} {from}..{to} {}", mark.id, mark.kind)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The text as it reads with marks: each byte of a mark but a line break
+/// reads as a byte that styles nothing.
+fn mask(text: &str, marks: &[Mark]) -> String {
+    let mut bytes = text.as_bytes().to_vec();
+    for mark in marks {
+        for byte in &mut bytes[mark.range.from..mark.range.to] {
+            if !matches!(*byte, b'\n' | b'\r') {
+                *byte = 0x01;
+            }
+        }
+    }
+    String::from_utf8(bytes).expect("a mask keeps the text UTF-8")
 }
 
 /// Checks that the document's text kept up with the case's.

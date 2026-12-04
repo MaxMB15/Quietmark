@@ -14,7 +14,7 @@
 
 mod convert;
 
-use convert::{BlockLookJs, ChangedJs, EditJs, LookJs, OptionsJs, Units};
+use convert::{BlockLookJs, ChangedJs, EditJs, LookJs, MarkJs, OptionsJs, RangeJs, Units};
 use quietmark::{Key, Options, Range, Utf16Map};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
@@ -91,9 +91,11 @@ impl JsDocument {
     }
 
     /// Replaces `from..to` with `insert`. A range past the text's end
-    /// changes nothing and returns an empty change.
+    /// changes nothing and returns an empty change. A range that reaches
+    /// into a mark takes the whole mark with it.
     pub fn replace(&mut self, from: usize, to: usize, insert: &str) -> Result<JsValue, JsError> {
         let range = Range::new(self.map.to_byte(from), self.map.to_byte(to));
+        let range = self.document.widen(range);
         let changed = self.document.replace(range, insert);
         self.remap();
         to_js(&ChangedJs::from(changed))
@@ -126,6 +128,39 @@ impl JsDocument {
         let edit = self.document.toggle_task(self.map.to_byte(at));
         self.edit_to_js(edit)
     }
+
+    /// The marks, in text order, where edits have moved them.
+    pub fn marks(&self) -> Result<JsValue, JsError> {
+        let marks: Vec<MarkJs> = self
+            .document
+            .marks()
+            .iter()
+            .map(|mark| MarkJs::new(mark, &self.map))
+            .collect();
+        to_js(&marks)
+    }
+
+    /// Replaces every mark. An empty mark, or one that overlaps an earlier
+    /// one, is dropped.
+    #[wasm_bindgen(js_name = setMarks)]
+    pub fn set_marks(&mut self, marks: JsValue) -> Result<JsValue, JsError> {
+        let marks: Vec<MarkJs> = serde_wasm_bindgen::from_value(marks)?;
+        let marks = marks.iter().map(|mark| mark.to_mark(&self.map)).collect();
+        to_js(&ChangedJs::from(self.document.set_marks(marks)))
+    }
+
+    /// The selection with each end inside a mark moved to the mark's
+    /// nearer edge.
+    pub fn snap(&self, from: usize, to: usize) -> Result<JsValue, JsError> {
+        let range = self.document.snap(self.range(from, to));
+        to_js(&self.range_to_js(range))
+    }
+
+    /// The range grown to take in each mark it reaches into.
+    pub fn widen(&self, from: usize, to: usize) -> Result<JsValue, JsError> {
+        let range = self.document.widen(self.range(from, to));
+        to_js(&self.range_to_js(range))
+    }
 }
 
 impl JsDocument {
@@ -135,6 +170,10 @@ impl JsDocument {
 
     fn range(&self, from: usize, to: usize) -> Range {
         Range::new(self.map.to_byte(from), self.map.to_byte(to))
+    }
+
+    fn range_to_js(&self, range: Range) -> RangeJs {
+        Units::whole(&self.map).range(range)
     }
 
     fn edit_to_js(&self, edit: Option<quietmark::Edit>) -> Result<JsValue, JsError> {
@@ -219,8 +258,11 @@ fn key_from(name: &str) -> Result<Key, JsError> {
         "Tab" => Ok(Key::Tab),
         "ShiftTab" => Ok(Key::ShiftTab),
         "Backspace" => Ok(Key::Backspace),
+        "Delete" => Ok(Key::Delete),
+        "Left" => Ok(Key::Left),
+        "Right" => Ok(Key::Right),
         other => Err(JsError::new(&format!(
-            "unknown key {other:?}; expected Enter, Tab, ShiftTab or Backspace"
+            "unknown key {other:?}; expected Enter, Tab, ShiftTab, Backspace, Delete, Left or Right"
         ))),
     }
 }

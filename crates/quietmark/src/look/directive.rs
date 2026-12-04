@@ -9,7 +9,7 @@
 use markdown::mdast::Node;
 
 use super::Builder;
-use crate::{BlockKind, BlockRule, Range};
+use crate::{Attributes, BlockKind, Directive, Form, Range};
 
 /// A container's opening line.
 pub(crate) struct Opener<'a> {
@@ -96,16 +96,7 @@ impl Builder<'_> {
     /// Says whether a container is still open at the text's end, which a
     /// later line might close.
     pub(super) fn directives(&mut self, nodes: &[&Node]) -> bool {
-        let registered: Vec<&str> = self
-            .options
-            .blocks
-            .iter()
-            .filter_map(|rule| match rule {
-                BlockRule::Directive { name } => Some(name.as_str()),
-                BlockRule::Fence { .. } => None,
-            })
-            .collect();
-        if registered.is_empty() || !self.text.contains(":::") {
+        if !self.options.draws_any(Form::Container) || !self.text.contains(":::") {
             return false;
         }
         // A `:::` line in code, a formula or raw HTML is their text.
@@ -146,7 +137,7 @@ impl Builder<'_> {
             let Some((first, name, attributes)) = outer.take() else {
                 continue;
             };
-            if !registered.contains(&name.as_str()) {
+            if !self.options.draws(&name, Form::Container) {
                 continue;
             }
             // A container with no body draws from its attributes alone, and
@@ -166,9 +157,22 @@ impl Builder<'_> {
             } else {
                 self.lines.start(first + 1)
             };
+            let range = self.lines.range(first, line);
+            let body = (line > first + 1)
+                .then(|| Range::new(self.lines.start(first + 1), self.lines.end(line - 1)));
+            let directive = Directive {
+                name,
+                form: Form::Container,
+                range,
+                label: None,
+                attributes: Attributes::default(),
+                raw_attributes: attributes,
+                body,
+                caret,
+            };
             self.block(
                 true,
-                BlockKind::Directive { name, attributes },
+                BlockKind::Directive(directive),
                 source,
                 (first, line),
                 caret,

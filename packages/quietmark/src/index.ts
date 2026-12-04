@@ -21,6 +21,7 @@ import type {
   Edit,
   Key,
   Look,
+  Mark,
   Marker,
   Options,
   Range,
@@ -197,7 +198,10 @@ export class Document {
     return this.#inner.setOptions(options) as Changed;
   }
 
-  /** Replaces `range` with `insert`. A range past the end changes nothing. */
+  /**
+   * Replaces `range` with `insert`. A range past the end changes nothing,
+   * and a range that reaches into a mark takes the whole mark.
+   */
   replace(range: Range, insert: string): Changed {
     this.#text = undefined;
     return this.#inner.replace(range.from, range.to, insert) as Changed;
@@ -217,6 +221,26 @@ export class Document {
   /** Ticks or clears the task box on the line holding `at`. */
   toggleTask(at: number): Edit | undefined {
     return this.#inner.toggleTask(at) as Edit | undefined;
+  }
+
+  /** The marks, in text order, where edits have moved them. */
+  get marks(): Mark[] {
+    return this.#inner.marks() as Mark[];
+  }
+
+  /** Replaces every mark. An empty one, or one overlapping another, is dropped. */
+  setMarks(marks: Mark[]): Changed {
+    return this.#inner.setMarks(marks) as Changed;
+  }
+
+  /** The selection with each end inside a mark moved to its nearer edge. */
+  snap(selection: Range): Range {
+    return this.#inner.snap(selection.from, selection.to) as Range;
+  }
+
+  /** The range grown to take in each mark it reaches into. */
+  widen(range: Range): Range {
+    return this.#inner.widen(range.from, range.to) as Range;
   }
 
   /** Releases the module's memory for this document. */

@@ -305,7 +305,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         case .fence(let info):
             payload["kind"] = "fence"
             payload["info"] = info
-        case .directive(let name, let attributes):
+        case .directive(let name, let attributes, _):
             payload["kind"] = "directive"
             payload["name"] = name
             payload["attributes"] = attributes
