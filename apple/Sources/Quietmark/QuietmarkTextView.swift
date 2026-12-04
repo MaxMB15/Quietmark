@@ -8,6 +8,7 @@
 import QuietmarkCore
 #endif
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// What a `QuietmarkTextView` tells its app. Every method has a default.
 public protocol QuietmarkTextViewDelegate: AnyObject {
@@ -80,10 +81,29 @@ public extension QuietmarkTextViewDelegate {
 open class QuietmarkTextView: UITextView {
     public weak var editorDelegate: QuietmarkTextViewDelegate?
 
-    /// The Markdown. Setting it replaces the text and clears undo.
+    /// The Markdown. Setting it replaces the text, takes the marks and
+    /// clears undo.
     public var markdown: String {
         get { pendingText ?? textStorage.string }
         set { setMarkdown(newValue) }
+    }
+
+    /// The marks, in text order: runs of text that stand for something of
+    /// the app's, such as a mention or a file, and edit and select whole.
+    /// Ranges are UTF-16 offsets into the Markdown. Setting them tells the
+    /// delegate nothing, and a caret inside one goes to its nearer edge.
+    public var marks: [Mark] {
+        get { pendingText == nil ? model.marks : pendingMarks }
+        set { setMarks(newValue) }
+    }
+
+    /// How each kind of mark draws, by kind. A kind missing here draws as
+    /// plain text.
+    public var markStyles: [String: QuietmarkMarkStyle] = [:] {
+        didSet {
+            guard markStyles != oldValue, !model.marks.isEmpty else { return }
+            restyle(model.marks.map(\.range.nsRange), selection: currentSelection)
+        }
     }
 
     public var options: Options {
@@ -144,6 +164,8 @@ open class QuietmarkTextView: UITextView {
     /// from the text's end it stops, which edits after it don't move.
     private var pending: (start: Int, tail: Int)?
     private var pendingText: String?
+    /// The marks of the text being read, set since if the app set them.
+    private var pendingMarks: [Mark] = []
     private var generation = 0
     private var lastWidth: CGFloat = 0
     private var hosted: [HostKey: UIView] = [:]
@@ -159,6 +181,51 @@ open class QuietmarkTextView: UITextView {
     /// Where each inline item's view sits in its laid-out line, which
     /// holds while that line's layout does.
     private var atomPlaces: [AtomKey: AtomPlace] = [:]
+
+    // What the delegate hears: one change, then at most one selection
+    // change, for each edit.
+
+    /// The selection the delegate last heard of.
+    private var reportedSelection = NSRange(location: 0, length: 0)
+    /// The text changed and the delegate hasn't heard yet, so a selection
+    /// change waits to follow it.
+    private var changePending = false
+    /// While the view moves the selection itself, for a reason the app
+    /// already knows of.
+    private var quiet = false
+
+    // Keeping the selection out of marks.
+
+    /// The selection before its latest change, which tells an arrow key's
+    /// step into a mark from a tap inside it.
+    private var lastSelection = NSRange(location: 0, length: 0)
+    /// While the view moves a selection end out of a mark.
+    private var settling = false
+    private lazy var touchWatcher = TouchWatcher()
+
+    // Marks in undo. The text view's own undo restores the text; the marks
+    // an edit took or added ride in the same step.
+
+    /// The marks and selection before the edit under way.
+    private var editStart: MarksState?
+    /// The mark the text going in becomes.
+    private var insertingMark: (id: String, kind: String)?
+    /// Pieces of marks an edit left behind, which the model already took,
+    /// to take from the text too once the edit is done.
+    private var remnants: [NSRange] = []
+    private var repairing = false
+    private var undoing = false
+    /// What the undo step under way puts back.
+    private var restoring: MarksState?
+    private var changedWhileUndoing = false
+    /// An undo step that has ended, whose events and selection wait until
+    /// the text view has placed its own selection.
+    private var undoEnd: (selection: NSRange?, changed: Bool)?
+
+    private struct MarksState {
+        var marks: [Mark]
+        var selection: NSRange
+    }
 
     private final class AtomPlace {
         weak var line: NSTextLineFragment?
@@ -241,6 +308,12 @@ open class QuietmarkTextView: UITextView {
 
         tapRecognizer.delegate = coordinator
         addGestureRecognizer(tapRecognizer)
+        addGestureRecognizer(touchWatcher)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(undoWillChange(_:)), name: .NSUndoManagerWillUndoChange, object: nil)
+        center.addObserver(self, selector: #selector(undoWillChange(_:)), name: .NSUndoManagerWillRedoChange, object: nil)
+        center.addObserver(self, selector: #selector(undoDidChange(_:)), name: .NSUndoManagerDidUndoChange, object: nil)
+        center.addObserver(self, selector: #selector(undoDidChange(_:)), name: .NSUndoManagerDidRedoChange, object: nil)
         imageLoader.onLoad = { [weak self] url in self?.imageLoaded(url) }
         restyleAll()
     }
@@ -265,25 +338,33 @@ open class QuietmarkTextView: UITextView {
 
     // MARK: Text
 
-    /// Replaces the text. A long one is read off the main thread, and the
-    /// view shows it once it's ready; `markdown` returns it meanwhile.
-    public func setMarkdown(_ text: String) {
+    /// Replaces the text and its marks, telling the delegate nothing. A
+    /// long text is read off the main thread, and the view shows it once
+    /// it's ready; `markdown` and `marks` return it meanwhile.
+    public func setMarkdown(_ text: String, marks: [Mark] = []) {
         generation += 1
         let length = (text as NSString).length
         guard length >= Self.backgroundReadThreshold else {
             pendingText = nil
-            install(EditorModel(text: text, options: model.options), text: text)
+            pendingMarks = []
+            install(EditorModel(text: text, options: model.options, marks: marks), text: text)
             return
         }
         pendingText = text
+        pendingMarks = marks
         let options = model.options
         let current = generation
         DispatchQueue.global(qos: .userInitiated).async {
-            let model = EditorModel(text: text, options: options)
+            let model = EditorModel(text: text, options: options, marks: marks)
             for index in model.blocks.indices { _ = model.look(ofBlock: index) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == current else { return }
+                // The app may have set the marks again while the text was
+                // read.
+                let newer = self.pendingMarks
                 self.pendingText = nil
+                self.pendingMarks = []
+                if newer != marks { model.setMarks(newer) }
                 self.install(model, text: text)
             }
         }
@@ -297,12 +378,59 @@ open class QuietmarkTextView: UITextView {
         textStorage.beginEditing()
         textStorage.replaceCharacters(in: NSRange(location: 0, length: textStorage.length), with: text)
         textStorage.endEditing()
+        selectedRange = model.snap(NSRange(location: caret, length: 0))
         installing = false
-        selectedRange = NSRange(location: caret, length: 0)
+        reportedSelection = selectedRange
+        lastSelection = selectedRange
+        changePending = false
+        editStart = nil
+        remnants.removeAll()
         undoManager?.removeAllActions()
         removeHostedViews()
         restyleAll()
         updatePlaceholder()
+    }
+
+    /// Sets the marks without telling the delegate, and moves a selection
+    /// end inside one to its nearer edge.
+    private func setMarks(_ marks: [Mark]) {
+        if pendingText != nil {
+            pendingMarks = marks
+            return
+        }
+        if marks.isEmpty, model.marks.isEmpty { return }
+        restyle(model.setMarks(marks), selection: currentSelection, soon: true)
+        guard !composing, markedTextRange == nil else { return }
+        let snapped = model.snap(selectedRange)
+        if snapped != selectedRange {
+            quiet = true
+            selectedRange = snapped
+            quiet = false
+        }
+        reportedSelection = selectedRange
+    }
+
+    /// Puts a mark's text in place of the selection, widened over any mark
+    /// it reaches into, as one undo step, and the caret after it. The
+    /// delegate hears of the change, then of the selection.
+    public func insertMark(id: String, kind: String, text: String) {
+        guard !text.isEmpty, pendingText == nil else { return }
+        if markedTextRange != nil { unmarkText() }
+        let range = model.widen(selectedRange)
+        guard let textRange = textRange(for: range) else { return }
+        applying = true
+        let undo = undoManager
+        undo?.beginUndoGrouping()
+        insertingMark = (id, kind)
+        super.replace(textRange, withText: text)
+        insertingMark = nil
+        selectedRange = NSRange(location: range.location + (text as NSString).length, length: 0)
+        closeEdit(insertedMark: true)
+        undo?.endUndoGrouping()
+        applying = false
+        flush()
+        selectionMoved()
+        emitChange()
     }
 
     /// Inserts Markdown at the selection, as typing it would, so it undoes.
@@ -321,10 +449,31 @@ open class QuietmarkTextView: UITextView {
         guard !installing else { return }
         let old = NSRange(location: edited.location, length: edited.length - delta)
         let inserted = (storage.string as NSString).substring(with: edited)
-        let dirty = model.replace(old, with: inserted)
+        if !undoing, !repairing {
+            changePending = true
+            if editStart == nil { editStart = MarksState(marks: model.marks, selection: selectedRange) }
+        }
+        var dirty: [NSRange] = []
+        if repairing {
+            // The model took these characters with the mark they were in.
+            dirty = [NSRange(location: edited.location, length: 0)]
+        } else if let mark = insertingMark {
+            dirty = model.insertMark(old, id: mark.id, kind: mark.kind, text: inserted)
+        } else {
+            // An edit that reaches into a mark takes all of it. The model
+            // widens it itself; what's left of the mark in the text goes
+            // once the edit is done.
+            let wide = model.widen(old)
+            if wide != old, !undoing {
+                let after = NSRange(location: edited.end, length: wide.end - old.end)
+                let before = NSRange(location: wide.location, length: old.location - wide.location)
+                remnants += [after, before].filter { $0.length > 0 }
+            }
+            dirty = model.replace(old, with: inserted)
+        }
         moveHostedViews(after: old, by: delta)
         moveStale(replacing: old, with: edited.length)
-        if applying || composing || markedTextRange != nil {
+        if applying || composing || markedTextRange != nil || repairing || !remnants.isEmpty {
             remember(dirty)
             return
         }
@@ -389,7 +538,8 @@ open class QuietmarkTextView: UITextView {
             Styler(
                 context: styleContext, model: model, text: text, target: storage, width: width,
                 card: { [unowned self] in self.cardMark(for: $0, width: width) },
-                atom: { [unowned self] in self.hostedAtomSize(for: $0, width: width) }
+                atom: { [unowned self] in self.hostedAtomSize(for: $0, width: width) },
+                markStyles: markStyles
             ).style(range, selection: selection)
             markFresh(range)
         }
@@ -741,6 +891,31 @@ open class QuietmarkTextView: UITextView {
 
     // MARK: Keys
 
+    open override func replace(_ range: UITextRange, withText text: String) {
+        // An edit that reaches into a mark takes all of it.
+        guard !model.marks.isEmpty, !undoing, markedTextRange == nil else {
+            super.replace(range, withText: text)
+            return
+        }
+        let start = offset(from: beginningOfDocument, to: range.start)
+        let end = offset(from: beginningOfDocument, to: range.end)
+        let asked = NSRange(location: start, length: end - start)
+        let wide = model.widen(asked)
+        guard wide != asked, let widened = textRange(for: wide) else {
+            super.replace(range, withText: text)
+            return
+        }
+        super.replace(widened, withText: text)
+    }
+
+    /// The text range for a range of UTF-16 units.
+    func textRange(for range: NSRange) -> UITextRange? {
+        guard let start = position(from: beginningOfDocument, offset: range.location),
+              let end = position(from: start, offset: range.length)
+        else { return nil }
+        return textRange(from: start, to: end)
+    }
+
     open override func insertText(_ text: String) {
         if markedTextRange == nil, !applying {
             let key: Key? = text == "\n" ? .enter : text == "\t" ? .tab : nil
@@ -765,6 +940,12 @@ open class QuietmarkTextView: UITextView {
     }
 
     open override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        // Composition starts at the selection, which is never inside a
+        // mark: the one before it, if any, is whole.
+        if markedTextRange == nil, !model.marks.isEmpty {
+            let wide = model.widen(self.selectedRange)
+            if wide != self.selectedRange { self.selectedRange = wide }
+        }
         composing = true
         super.setMarkedText(markedText, selectedRange: selectedRange)
         if markedTextRange == nil { endComposing() }
@@ -791,7 +972,7 @@ open class QuietmarkTextView: UITextView {
         return (super.keyCommands ?? []) + [tab, back]
     }
 
-    @objc private func tabKey() {
+    @objc func tabKey() {
         guard markedTextRange == nil else { return }
         if let edit = model.document.key(selection: TextRange(selectedRange), key: .tab) {
             apply(edit)
@@ -800,7 +981,7 @@ open class QuietmarkTextView: UITextView {
         }
     }
 
-    @objc private func shiftTabKey() {
+    @objc func shiftTabKey() {
         guard markedTextRange == nil,
               let edit = model.document.key(selection: TextRange(selectedRange), key: .shiftTab)
         else { return }
@@ -816,20 +997,19 @@ open class QuietmarkTextView: UITextView {
         let undo = undoManager
         undo?.beginUndoGrouping()
         for change in edit.changes.reversed() {
-            let range = change.range.nsRange
-            guard let start = position(from: beginningOfDocument, offset: range.location),
-                  let end = position(from: start, offset: range.length),
-                  let textRange = textRange(from: start, to: end)
-            else { continue }
+            guard let textRange = textRange(for: change.range.nsRange) else { continue }
             replace(textRange, withText: change.insert)
         }
+        let after = keepingSelection ? before.clamped(to: textStorage.length) : edit.selectedRange
+        selectedRange = model.snap(after.clamped(to: textStorage.length))
+        closeEdit()
         undo?.endUndoGrouping()
-        selectedRange = keepingSelection ? before.clamped(to: textStorage.length) : edit.selectedRange
         applying = false
         flush()
         selectionMoved()
-        updatePlaceholder()
-        editorDelegate?.quietmarkTextViewDidChange(self)
+        // A key the core takes may change nothing, as Tab on a list's first
+        // item does.
+        if changePending { emitChange() } else { reportSelection() }
     }
 
     // MARK: Taps
@@ -1306,16 +1486,157 @@ open class QuietmarkTextView: UITextView {
     // MARK: Delegate callbacks
 
     fileprivate func didChange() {
-        guard !applying, !installing else { return }
+        guard !applying, !installing, !repairing else { return }
+        if undoing {
+            changedWhileUndoing = true
+            return
+        }
         if composing, markedTextRange == nil { endComposing() }
-        updatePlaceholder()
-        editorDelegate?.quietmarkTextViewDidChange(self)
+        repairMarks()
+        closeEdit()
+        emitChange()
     }
 
     fileprivate func didChangeSelection() {
+        // Settling sets the selection again; the call that settled carries on.
+        guard !settling else { return }
+        settle()
         selectionMoved()
-        guard !applying, !installing else { return }
+        if !quiet, !applying, !installing, !repairing, !undoing, undoEnd == nil, !changePending {
+            reportSelection()
+        }
+        lastSelection = selectedRange
+    }
+
+    /// Tells the delegate the text changed, then the selection if it moved.
+    private func emitChange() {
+        changePending = false
+        updatePlaceholder()
+        editorDelegate?.quietmarkTextViewDidChange(self)
+        reportSelection()
+    }
+
+    private func reportSelection() {
+        guard selectedRange != reportedSelection else { return }
+        reportedSelection = selectedRange
         editorDelegate?.quietmarkTextViewDidChangeSelection(self)
+    }
+
+    // MARK: Marks
+
+    /// Takes from the text what's left of the marks an edit reached into,
+    /// in the same undo step, so it holds what the model does. The
+    /// selection stays where the edit left it, less what goes.
+    private func repairMarks() {
+        guard !remnants.isEmpty else { return }
+        let cuts = remnants.sorted { $0.location > $1.location }
+        remnants.removeAll()
+        repairing = true
+        var selection = selectedRange
+        for cut in cuts {
+            guard let range = textRange(for: cut) else { continue }
+            super.replace(range, withText: "")
+            func moved(_ at: Int) -> Int {
+                at >= cut.end ? at - cut.length : min(at, cut.location)
+            }
+            let start = moved(selection.location)
+            selection = NSRange(location: start, length: moved(selection.end) - start)
+        }
+        if selectedRange != selection { selectedRange = selection.clamped(to: textStorage.length) }
+        repairing = false
+        flush()
+        selectionMoved()
+    }
+
+    /// Ends the edit under way. If it took a mark or added one, rather than
+    /// only moving them, its undo step puts the marks back as they were,
+    /// with the selection, and its redo step as they are now.
+    private func closeEdit(insertedMark: Bool = false) {
+        guard let start = editStart else { return }
+        editStart = nil
+        let now = model.marks
+        let moved = start.marks.count == now.count
+            && zip(start.marks, now).allSatisfy { $0.id == $1.id && $0.kind == $1.kind }
+        guard insertedMark || !moved else { return }
+        registerMarks(undo: start, redo: MarksState(marks: now, selection: selectedRange))
+    }
+
+    private func registerMarks(undo: MarksState, redo: MarksState) {
+        guard let manager = undoManager, manager.groupsByEvent || manager.groupingLevel > 0 else { return }
+        manager.registerUndo(withTarget: self) { view in
+            view.restoring = undo
+            view.registerMarks(undo: redo, redo: undo)
+        }
+    }
+
+    @objc private func undoWillChange(_ note: Notification) {
+        guard let manager = undoManager, note.object as AnyObject === manager else { return }
+        finishUndo()
+        undoing = true
+        restoring = nil
+        changedWhileUndoing = false
+    }
+
+    /// The text view has put the text back. The marks go back now; the
+    /// selection and the delegate wait for the text view to place its own
+    /// selection, which it does once the undo step returns.
+    @objc private func undoDidChange(_ note: Notification) {
+        guard undoing, let manager = undoManager, note.object as AnyObject === manager else { return }
+        undoing = false
+        let restored = restoring
+        restoring = nil
+        if let restored {
+            restyle(model.setMarks(restored.marks), selection: currentSelection, soon: true)
+        }
+        undoEnd = (restored?.selection, changedWhileUndoing || restored != nil)
+        changedWhileUndoing = false
+        DispatchQueue.main.async { [weak self] in self?.finishUndo() }
+    }
+
+    private func finishUndo() {
+        guard let end = undoEnd else { return }
+        if let selection = end.selection?.clamped(to: textStorage.length), selection != selectedRange {
+            selectedRange = selection
+        }
+        undoEnd = nil
+        settle()
+        if end.changed {
+            emitChange()
+        } else {
+            changePending = false
+            reportSelection()
+        }
+    }
+
+    /// Moves a selection end that lies inside a mark to one of its edges:
+    /// an arrow key's step in from one edge goes on to the other, and a
+    /// touch, or anything else, goes to the nearer.
+    private func settle() {
+        guard !applying, !installing, !repairing, !undoing, undoEnd == nil, !composing, markedTextRange == nil,
+              remnants.isEmpty, !model.marks.isEmpty
+        else { return }
+        let selection = selectedRange
+        let settled = Self.settle(selection, from: lastSelection, byTouch: touchWatcher.recent, model: model)
+        guard settled != selection else { return }
+        settling = true
+        selectedRange = settled
+        settling = false
+    }
+
+    static func settle(_ selection: NSRange, from last: NSRange, byTouch: Bool, model: EditorModel) -> NSRange {
+        func end(_ at: Int, was: Int) -> Int {
+            let mark = model.widen(NSRange(location: at, length: 0))
+            guard mark.length > 0 else { return at }
+            if !byTouch {
+                if was == mark.location { return mark.end }
+                if was == mark.end { return mark.location }
+            }
+            return model.snap(NSRange(location: at, length: 0)).location
+        }
+        let start = end(selection.location, was: last.location)
+        guard selection.length > 0 else { return NSRange(location: start, length: 0) }
+        let stop = end(selection.end, was: last.end)
+        return NSRange(location: min(start, stop), length: abs(stop - start))
     }
 
     fileprivate func didBeginEditing() {
@@ -1365,5 +1686,49 @@ private final class Coordinator: NSObject, UITextViewDelegate, NSTextStorageDele
     ) -> Bool {
         false
     }
+}
+/// Notes touches on the view without taking part in them, so the view can
+/// tell a selection a touch placed from one a key moved.
+private final class TouchWatcher: UIGestureRecognizer {
+    private var down = 0
+    private var lifted: TimeInterval = -.infinity
+
+    /// A touch is down, or lifted a moment ago, as a second tap's is
+    /// before the selection it makes.
+    var recent: Bool {
+        down > 0 || ProcessInfo.processInfo.systemUptime - lifted < 0.5
+    }
+
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        down += touches.count
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        lift(touches)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        lift(touches)
+    }
+
+    private func lift(_ touches: Set<UITouch>) {
+        down = max(down - touches.count, 0)
+        lifted = ProcessInfo.processInfo.systemUptime
+        if down == 0 { state = .failed }
+    }
+
+    override func reset() {
+        down = 0
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
 }
 #endif

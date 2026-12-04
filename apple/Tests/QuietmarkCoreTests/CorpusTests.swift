@@ -50,6 +50,17 @@ final class CorpusTests: XCTestCase {
         )
     }
 
+    /// The model and the view run every case, so none waits on them.
+    func testNoCaseIsPendingForApple() throws {
+        var pending: [String] = []
+        for file in Corpus.files() {
+            for item in try Corpus.parse(String(contentsOf: file, encoding: .utf8)) where item.pending {
+                pending.append("\(file.lastPathComponent): \(item.name)")
+            }
+        }
+        XCTAssertEqual(pending, [])
+    }
+
     func testACaseOnlyViewsRunIsMarkedAndAnotherOnlyIsAMistake() throws {
         let cases = try Corpus.parse("## a\n\nOnly: views\n\n```text\nx\n```\n\n## b\n\n```text\ny\n```\n")
         XCTAssertEqual(cases.map(\.name), ["a", "b"])

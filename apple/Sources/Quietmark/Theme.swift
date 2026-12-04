@@ -47,6 +47,21 @@ public struct QuietmarkTheme {
     }
 }
 
+/// How a kind of mark draws: a background behind its text, its corners
+/// rounded by `cornerRadius` points, and its text's color. Neither moves
+/// nor resizes the text.
+public struct QuietmarkMarkStyle: Equatable {
+    public var background: UIColor?
+    public var foreground: UIColor?
+    public var cornerRadius: CGFloat
+
+    public init(background: UIColor? = nil, foreground: UIColor? = nil, cornerRadius: CGFloat = 0) {
+        self.background = background
+        self.foreground = foreground
+        self.cornerRadius = cornerRadius
+    }
+}
+
 /// The fonts and colors of one styling pass: the theme at the current
 /// Dynamic Type size and appearance. Marks hold it so the layout fragments
 /// draw with the same values the text was styled with.

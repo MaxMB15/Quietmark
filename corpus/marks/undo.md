@@ -10,7 +10,7 @@ The core keeps no undo history, so only views run these cases.
 ## Undo brings back a mark Backspace took
 
 Only: views
-Pending: apple, android
+Pending: android
 
 ```text
 Ask @main.rs‸ now
@@ -57,7 +57,7 @@ Ask ‸ now
 ## Undo brings back a mark typed over inside it, and redo takes it again
 
 Only: views
-Pending: apple, android
+Pending: android
 
 ```text
 Ask @ma‸in‸.rs now
@@ -108,7 +108,7 @@ Ask x‸ now
 ## Undo takes back an inserted mark with its text
 
 Only: views
-Pending: apple, android
+Pending: android
 
 ```text
 Ask ‸ now
@@ -155,7 +155,7 @@ file 4..12 file
 ## Undo brings back two marks a deleted selection took
 
 Only: views
-Pending: apple, android
+Pending: android
 
 ```text
 Ask ‸@main.rs and @lib.rs‸ now
