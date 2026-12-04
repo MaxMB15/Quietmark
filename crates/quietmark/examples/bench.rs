@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Max Boksem
 
 //! Times the edits a person makes most in notes of 5, 20 and 100 KB, each
-//! through a document and, to compare, by reading the whole text again.
-//! Run it with `cargo run --release --example bench`.
+//! through a document and, to compare, by reading the whole text again;
+//! then a keystroke in a 100 KB note that draws 200 directives, and one in
+//! a 10 KB message full of marks. Run it with
+//! `cargo run --release --example bench`.
 //!
 //! Each edit is undone outside the timing, so every round starts from the
 //! same text.
@@ -11,7 +13,9 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use quietmark::{Document, Key, Options, Range, look};
+use quietmark::{
+    Block, BlockKind, DirectiveRule, Document, Form, Glyph, Key, Mark, Options, Range, look,
+};
 
 /// One section of a note, repeated until the note is long enough.
 const SECTION: &str = "## Week notes
@@ -47,6 +51,18 @@ Some `inline code`, a link to <https://example.com>, and ~~old~~ text.
 [^q]: Open questions go here.
 
 ";
+
+/// A text directive and a leaf one, after each section until a note has
+/// 200.
+const DIRECTIVES: &str = "See :abbr[HTML]{title=\"HyperText\"} in a sentence.
+
+::video[Intro]{#intro src=intro.mp4}
+
+";
+
+/// A paragraph of a message, repeated until it is long enough, with a mark
+/// on each `@` and `/` word.
+const MESSAGE_LINE: &str = "Look at @src/main.rs and @src/lib.rs, then /review the **diff**.\n\n";
 
 const ROUNDS: usize = 200;
 
@@ -119,6 +135,120 @@ fn main() {
         document.replace(Range::new(line, line + 4), "");
         assert_eq!(document.text(), text, "every edit was undone");
     }
+    directives();
+    marks();
+}
+
+/// A letter typed halfway down a 100 KB note with 200 directives, in a
+/// sentence that holds one.
+fn directives() {
+    let mut options = Options::note();
+    options
+        .directives
+        .push(DirectiveRule::new("abbr", &[Form::Text]));
+    options
+        .directives
+        .push(DirectiveRule::new("video", &[Form::Leaf]));
+    let mut text = String::new();
+    let mut count = 0;
+    while text.len() < 100 * 1024 {
+        text.push_str(SECTION);
+        if count < 200 {
+            text.push_str(DIRECTIVES);
+            count += 2;
+        }
+    }
+    let whole = time(50, || {
+        black_box(look(black_box(&text), &options));
+    });
+    let drawn = look(&text, &options)
+        .markers
+        .iter()
+        .filter(|marker| {
+            matches!(
+                &marker.glyph,
+                Some(Glyph::Directive(_))
+                    | Some(Glyph::Block(Block {
+                        kind: BlockKind::Directive(_),
+                        ..
+                    }))
+            )
+        })
+        .count();
+    assert_eq!(drawn, 200, "the note draws 200 directives");
+    let mut document = Document::new(&text, options);
+    let sentence = text[text.len() / 2..]
+        .find(" in a sentence")
+        .map(|at| text.len() / 2 + at + " in a".len())
+        .expect("the note has a directive halfway down");
+    let typed = rounds(&mut document, |document| {
+        let start = Instant::now();
+        document.replace(Range::caret(sentence), "x");
+        let took = start.elapsed();
+        document.replace(Range::new(sentence, sentence + 1), "");
+        took
+    });
+    report("type by 200 directives", 100, &typed, whole);
+    assert_eq!(document.text(), text, "every edit was undone");
+}
+
+/// A letter typed at the start of a 10 KB message, which moves every mark
+/// after it, and one typed at its end, which moves none, to compare with
+/// the same letter typed with no marks.
+fn marks() {
+    let options = Options::message();
+    let mut text = String::new();
+    let mut marks = Vec::new();
+    while text.len() < 10 * 1024 {
+        for word in ["@src/main.rs", "@src/lib.rs", "/review"] {
+            let at = text.len() + MESSAGE_LINE.find(word).expect("the line holds the word");
+            marks.push(Mark {
+                id: format!("m{}", marks.len()),
+                range: Range::new(at, at + word.len()),
+                kind: "file".into(),
+            });
+        }
+        text.push_str(MESSAGE_LINE);
+    }
+    let whole = time(50, || {
+        black_box(look(black_box(&text), &options));
+    });
+    let mut document = Document::new(&text, options);
+    document.set_marks(marks.clone());
+    assert_eq!(document.marks(), marks.as_slice(), "every mark holds");
+    let label = format!("type before {} marks", marks.len());
+    let first = rounds(&mut document, |document| {
+        let start = Instant::now();
+        document.replace(Range::caret(0), "x");
+        let took = start.elapsed();
+        document.replace(Range::new(0, 1), "");
+        took
+    });
+    report(&label, 10, &first, whole);
+    let end = text.len();
+    let last = rounds(&mut document, |document| {
+        let start = Instant::now();
+        document.replace(Range::caret(end), "x");
+        let took = start.elapsed();
+        document.replace(Range::new(end, end + 1), "");
+        took
+    });
+    report("type after them", 10, &last, whole);
+    assert_eq!(document.text(), text, "every edit was undone");
+    assert_eq!(
+        document.marks(),
+        marks.as_slice(),
+        "the marks came back to where they were"
+    );
+    document.set_marks(Vec::new());
+    let unmarked = rounds(&mut document, |document| {
+        let start = Instant::now();
+        document.replace(Range::caret(0), "x");
+        let took = start.elapsed();
+        document.replace(Range::new(0, 1), "");
+        took
+    });
+    report("type there with no marks", 10, &unmarked, whole);
 }
 
 /// A note of about `size` bytes, made of whole sections.
