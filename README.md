@@ -168,7 +168,8 @@ The rules live in one Rust core, so every platform behaves the same:
   for React Native.
 - `corpus/` holds the behaviour as plain Markdown cases: a text with a
   caret, keys to press, and what the text and the view should be after.
-  The Rust tests, both web packages and the Android tests run every case.
+  The Rust tests, both web packages and the iOS and Android tests run
+  every case.
   See [corpus/README.md](corpus/README.md).
 - `vendor/markdown` is the Markdown parser with three fixes. See
   [vendor/README.md](vendor/README.md).
@@ -184,7 +185,7 @@ cargo fmt --all --check
 ```
 
 Set `QUIETMARK_CASE` to part of a case's name to run only the corpus cases
-that match it. The Android tests read it too.
+that match it. The iOS and Android tests read it too.
 
 ### Web
 
@@ -261,8 +262,8 @@ pnpm typecheck
 
 New behaviour starts as a corpus case. Write the case in `corpus/`, watch
 it fail in `cargo test`, then change the core until it passes. The web
-packages and the Android tests then run the same case against what they
-draw. The [corpus README](corpus/README.md) says how a case is written.
+packages and the iOS and Android tests then run the same case against
+what they draw. The [corpus README](corpus/README.md) says how a case is written.
 
 ## Releasing
 

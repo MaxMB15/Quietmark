@@ -50,6 +50,17 @@ C functions, so its Rust stays private to it.
 The simulator slice is built for arm64 only, so the editor runs in the
 simulator on an Apple silicon Mac and not on an Intel one.
 
+## Testing
+
+```sh
+cd apple && swift test
+```
+
+The tests run on macOS. They run every case in `corpus/` through the
+bindings and the model the view keeps, with offsets in UTF-16 units, and
+skip a case whose `Pending:` line names `apple`. Set `QUIETMARK_CASE` to
+part of a case's name to run only the cases that match it.
+
 ## Adding it to an app
 
 The package points at the framework that `build.sh` makes, so an app adds

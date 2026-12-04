@@ -3,11 +3,15 @@
 
 package dev.quietmark.core
 
+import dev.quietmark.ffi.BlockKind
 import dev.quietmark.ffi.BlockRule
+import dev.quietmark.ffi.DirectiveRule
 import dev.quietmark.ffi.Document
 import dev.quietmark.ffi.Edit
+import dev.quietmark.ffi.Form
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.Key
+import dev.quietmark.ffi.Look
 import dev.quietmark.ffi.Marker
 import dev.quietmark.ffi.Options
 import dev.quietmark.ffi.messageOptions
@@ -26,12 +30,18 @@ import org.junit.Test
  *
  * The bindings have no whole-text functions, so where the Rust test checks
  * a document against them, this one checks it against a document read
- * fresh from the same text.
+ * fresh from the same text. A case whose prose has a `Pending:` line
+ * naming `android` is skipped. The model holds no marks yet, so every case
+ * with marks is.
  */
 class CorpusTest {
     private class Failure(val line: Int, message: String) : Exception(message)
 
-    private class Case(val name: String, val steps: MutableList<Step> = ArrayList())
+    private class Case(
+        val name: String,
+        val steps: MutableList<Step> = ArrayList(),
+        var pending: Boolean = false,
+    )
 
     private class Step(val kind: String, val body: String, val line: Int)
 
@@ -61,6 +71,7 @@ class CorpusTest {
             }
             for (case in parsed) {
                 if (only != null && !case.name.contains(only)) continue
+                if (case.pending) continue
                 cases++
                 try {
                     run(case)
@@ -78,7 +89,8 @@ class CorpusTest {
 
     /**
      * Each `## name` starts a case, and the fences after it that name one of
-     * [KINDS] are its steps. Any other fence, and all prose, is left alone.
+     * [KINDS] are its steps. Any other fence, and all prose but a
+     * `Pending:` line, is left alone.
      */
     private fun parse(source: String): List<Case> {
         val cases = ArrayList<Case>()
@@ -90,6 +102,12 @@ class CorpusTest {
             index++
             if (line.startsWith("## ")) {
                 cases.add(Case(line.removePrefix("## ").trim()))
+                continue
+            }
+            if (line.startsWith("Pending:")) {
+                val views = line.removePrefix("Pending:").split(',').map { it.trim() }
+                views.firstOrNull { it !in VIEWS }?.let { throw Failure(opened + 1, "a view it doesn't know: $it") }
+                cases.lastOrNull()?.let { it.pending = it.pending || "android" in views }
                 continue
             }
             val ticks = line.length - line.trimStart('`').length
@@ -159,6 +177,12 @@ class CorpusTest {
                                     val got = withCarets(now.text, now.selection)
                                     if (got != step.body) fail(differs("text", step.body, got))
                                 }
+                                "directives" -> {
+                                    checks++
+                                    val got = showDirectives(now.text, now.document.look())
+                                    if (got != step.body) fail(differs("directives", step.body, got))
+                                }
+                                "marks" -> fail("the model holds no marks yet; mark the case pending for android")
                             }
                         }
                     }
@@ -183,7 +207,8 @@ class CorpusTest {
         val model = state.model
         val markers = model.blocks.indices.flatMap { index ->
             val base = model.base(index)
-            model.look(index).markers.map { it.absolute(base) }
+            val line = model.blocks[index].line.toInt()
+            model.look(index).markers.map { it.absolute(base, line) }
         }
         val expected = whole.look().markers
         if (markers != expected) {
@@ -260,12 +285,19 @@ class CorpusTest {
             "Tab" -> Key.TAB
             "Shift-Tab" -> Key.SHIFT_TAB
             "Backspace" -> Key.BACKSPACE
+            "Delete" -> Key.DELETE
+            "Left" -> Key.LEFT
+            "Right" -> Key.RIGHT
             "Toggle" -> {
                 state.document.toggleTask(state.selection.start.toUInt())?.let { apply(state, it) }
                 inStep(state)
                 return
             }
-            else -> error("a key it doesn't know: $trimmed")
+            else -> if (trimmed.startsWith("mark ")) {
+                error("the model can't insert a mark yet; mark the case pending for android")
+            } else {
+                error("a key it doesn't know: $trimmed")
+            }
         }
         val edit = state.document.key(state.selection.toTextRange(), pressed)
         if (edit != null) {
@@ -285,6 +317,26 @@ class CorpusTest {
                     val before = Character.offsetByCodePoints(state.text, selection.start, -1)
                     replace(state, Utf16Range(before, selection.start), "")
                 }
+            }
+            Key.DELETE -> when {
+                !selection.isEmpty -> replace(state, selection, "")
+                selection.end == state.text.length -> return
+                else -> {
+                    val after = Character.offsetByCodePoints(state.text, selection.end, 1)
+                    replace(state, Utf16Range(selection.start, after), "")
+                }
+            }
+            Key.LEFT, Key.RIGHT -> {
+                val left = pressed == Key.LEFT
+                state.selection = Utf16Range.caret(
+                    when {
+                        !selection.isEmpty -> if (left) selection.start else selection.end
+                        left && selection.start == 0 -> 0
+                        left -> Character.offsetByCodePoints(state.text, selection.start, -1)
+                        selection.end == state.text.length -> selection.end
+                        else -> Character.offsetByCodePoints(state.text, selection.end, 1)
+                    },
+                )
             }
         }
         inStep(state)
@@ -348,8 +400,15 @@ class CorpusTest {
                 word == "message" -> messageOptions()
                 word == "no-blocks" -> options.copy(blocks = emptyList())
                 word == "fence" && rest.isNotEmpty() -> options.copy(blocks = options.blocks + BlockRule.Fence(rest))
-                word == "directive" && rest.isNotEmpty() ->
-                    options.copy(blocks = options.blocks + BlockRule.Directive(rest))
+                word == "directive" && rest.isNotEmpty() -> {
+                    val words = rest.split(Regex("\\s+"))
+                    val forms = words.drop(1).map { FORMS[it] ?: error("a directive form it doesn't know: $it") }
+                    if (forms.isEmpty()) {
+                        options.copy(blocks = options.blocks + BlockRule.Directive(words[0]))
+                    } else {
+                        options.copy(directives = options.directives + DirectiveRule(words[0], forms))
+                    }
+                }
                 word == "fold_lines" && on != null -> options.copy(foldLines = on)
                 word == "bullets" && on != null -> options.copy(bullets = on)
                 word == "tasks" && on != null -> options.copy(tasks = on)
@@ -364,7 +423,42 @@ class CorpusTest {
     }
 
     private companion object {
-        val KINDS = setOf("options", "text", "view", "keys", "expect")
+        val KINDS = setOf("options", "text", "view", "keys", "expect", "marks", "directives")
+
+        /** The views a `Pending:` line can name. */
+        val VIEWS = setOf("web", "apple", "android")
+
+        val FORMS = mapOf("container" to Form.CONTAINER, "leaf" to Form.LEAF, "text" to Form.TEXT)
+
+        /**
+         * The directives a look draws, in the notation of the corpus's
+         * `directives` fences, with ranges in characters.
+         */
+        fun showDirectives(text: String, look: Look): String {
+            val found = look.markers.mapNotNull { marker ->
+                when (val glyph = marker.glyph) {
+                    is Glyph.Directive -> glyph.directive
+                    is Glyph.Block -> (glyph.block.kind as? BlockKind.Directive)?.directive
+                    else -> null
+                }
+            }.sortedBy { it.range.from }.distinctBy { it.range }
+            fun chars(at: UInt) = text.codePointCount(0, at.toInt())
+            fun quoted(value: String) = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+            return found.joinToString("\n") { directive ->
+                buildString {
+                    val form = when (directive.form) {
+                        Form.CONTAINER -> "container"
+                        Form.LEAF -> "leaf"
+                        Form.TEXT -> "text"
+                    }
+                    append("$form ${directive.name} ${chars(directive.range.from)}..${chars(directive.range.to)}")
+                    directive.label?.let { append(" [${it.text}]") }
+                    directive.attributes.id?.let { append(" #$it") }
+                    for (name in directive.attributes.classes) append(" .$name")
+                    for (pair in directive.attributes.pairs) append(" ${pair.key}=\"${quoted(pair.value)}\"")
+                }
+            }
+        }
 
         /** Text with one `‸` for the caret, or two around a selection. */
         fun carets(marked: String): Pair<String, Utf16Range> {
@@ -395,20 +489,16 @@ class CorpusTest {
             for (line in got.split('\n')) appendLine("    $line")
         }
 
-        fun Marker.absolute(base: Int): Marker {
+        /** The marker of a block that starts [base] units in, on line [line]. */
+        fun Marker.absolute(base: Int, line: Int): Marker {
             val glyph = glyph
             return copy(
                 range = range.absolute(base).toTextRange(),
                 reveal = reveal?.absolute(base)?.toTextRange(),
-                glyph = if (glyph is Glyph.Block) {
-                    Glyph.Block(
-                        glyph.block.copy(
-                            range = glyph.block.range.absolute(base).toTextRange(),
-                            caret = glyph.block.caret + base.toUInt(),
-                        ),
-                    )
-                } else {
-                    glyph
+                glyph = when (glyph) {
+                    is Glyph.Block -> Glyph.Block(glyph.block.absolute(base, line))
+                    is Glyph.Directive -> Glyph.Directive(glyph.directive.moved(base))
+                    else -> glyph
                 },
             )
         }
