@@ -12,6 +12,7 @@
 //!
 //! * [Blank line][crate::construct::blank_line]
 //! * [Code (indented)][crate::construct::code_indented]
+//! * [Directive (leaf)][crate::construct::directive]
 //! * [Heading (atx)][crate::construct::heading_atx]
 //! * [Heading (setext)][crate::construct::heading_setext]
 //! * [HTML (flow)][crate::construct::html_flow]
@@ -210,9 +211,23 @@ pub fn before_thematic_break(tokenizer: &mut Tokenizer) -> State {
 pub fn before_mdx_expression(tokenizer: &mut Tokenizer) -> State {
     tokenizer.attempt(
         State::Next(StateName::FlowAfter),
-        State::Next(StateName::FlowBeforeGfmTable),
+        State::Next(StateName::FlowBeforeDirectiveLeaf),
     );
     State::Retry(StateName::MdxExpressionFlowStart)
+}
+
+/// At directive (leaf).
+///
+/// ```markdown
+/// > | ::a
+///     ^
+/// ```
+pub fn before_directive_leaf(tokenizer: &mut Tokenizer) -> State {
+    tokenizer.attempt(
+        State::Next(StateName::FlowAfter),
+        State::Next(StateName::FlowBeforeGfmTable),
+    );
+    State::Retry(StateName::DirectiveLeafStart)
 }
 
 /// At GFM table.

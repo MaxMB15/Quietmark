@@ -847,6 +847,160 @@ pub enum Name {
     ///             ^
     /// ```
     DefinitionTitleString,
+    /// A text directive, such as `:a[b]{c}` in a line.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveText,
+    /// A leaf directive, such as `::a[b]{c}` on its own line.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveLeaf,
+    /// The `:` that opens a text directive, or the `::` that opens a leaf.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveMarker,
+    /// A directive's name.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveIdentifier,
+    /// A directive's label, with its brackets.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveLabel,
+    /// A bracket around a directive's label.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveLabelMarker,
+    /// What a directive's label holds: text.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveLabelString,
+    /// A directive's attributes, with their braces.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributes,
+    /// A brace around a directive's attributes.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributesMarker,
+    /// One of a directive's attributes.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttribute,
+    /// An id shortcut, `#a`.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeId,
+    /// The `#` of an id shortcut.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeIdMarker,
+    /// The value of an id shortcut.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeIdValue,
+    /// A class shortcut, `.a`.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeClass,
+    /// The `.` of a class shortcut.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeClassMarker,
+    /// The value of a class shortcut.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeClassValue,
+    /// An attribute's name.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeKey,
+    /// The `=` between an attribute's name and value.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeInitializerMarker,
+    /// A quoted value, with its quotes.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeValueLiteral,
+    /// An attribute's value, without quotes.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeValue,
+    /// A quote around a value.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeValueMarker,
+    /// A chunk of an attribute's value.
+    ///
+    /// ## Info
+    ///
+    /// * **Construct**:
+    ///   [`directive`][crate::construct::directive]
+    DirectiveAttributeValueData,
     /// Emphasis.
     ///
     /// ## Info
