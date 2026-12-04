@@ -5,7 +5,7 @@
 // undo takes it back like any typing, and the core's byte-minimal changes
 // arrive as small steps the history can join.
 
-import type { Edit, Key, Mark } from "quietmark";
+import type { Edit, Key, Mark, NewMark } from "quietmark";
 import { type Command, type EditorState, TextSelection, type Transaction } from "prosemirror-state";
 import { coreOf, type QuietmarkMeta, quietmarkKey, selectionOf } from "./core.js";
 import { docOf, offsetAt, posAt, sliceOf } from "./schema.js";
@@ -112,12 +112,8 @@ export function setMarks(marks: readonly Mark[]): Command {
   };
 }
 
-/** A mark to insert: its text, and what the app calls it. */
-export interface NewMark {
-  id: string;
-  kind: string;
-  text: string;
-}
+/** A mark to insert: its text, and what the app calls it. The core's type. */
+export type { NewMark };
 
 /**
  * Types a mark's text over the selection, and marks it. The caret goes

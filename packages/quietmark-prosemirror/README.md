@@ -9,6 +9,10 @@ caret onto a token and only that token shows its syntax again. Enter, Tab
 and Backspace continue, indent and end lists, tasks and quotes, and an edit
 changes only the characters you typed.
 
+The page can draw directives of its own, such as `:::panel` around some
+lines or `:tag[new]` in a sentence, and hold marks over the text, such as
+a pill for a person, which the caret steps over whole.
+
 The document holds the Markdown and nothing else: one plain paragraph per
 line. Nothing is parsed into nodes, so the text that comes out is the text
 that went in. The look is drawn over it with decorations, from the
@@ -125,6 +129,11 @@ turns `--` into a dash, changes the Markdown.
 | `onLinkClick` | Called when a link is pressed with Command, or Control off a Mac. |
 | `tab` | Whether Tab and Shift-Tab stay in the editor to indent. On by default. Turn it off to leave Tab for moving focus. |
 | `heldMs` | How long markers stay as they were after a press lets go, so a click that focuses the editor doesn't move the text under the pointer. 250 milliseconds by default. |
+| `directives` | The directives the page draws, each made with `defineDirective`. See [Directives](#directives). |
+| `marks` | The marks the text starts with. See [Marks](#marks). |
+| `markStyles` | How each kind of mark looks, by kind. |
+| `onChange` | Called with the text and its marks after each edit the user makes. See [What the app hears](#what-the-app-hears). |
+| `onSelectionChange` | Called with the selection, as text offsets, when it moves. |
 
 To change `options` on a running editor, send them in a transaction's
 meta. The plugin draws everything again.
@@ -209,6 +218,204 @@ into a drawing's source from the line above or below.
 The web example draws a fence of its own in
 [`examples/web/src/flow.ts`](https://github.com/MaxMB15/Quietmark/blob/main/examples/web/src/flow.ts).
 
+## Directives
+
+A directive is something the page draws, written in one of three forms.
+
+```md
+:::panel[Before you start]{tone=info}
+Lines inside a panel.
+:::
+
+::card[A quiet morning]{src=morning.png}
+
+A sentence with a :tag[new]{tone=warn} in it.
+```
+
+`:::name` opens a container, whose lines run to a `:::` line of their own.
+`::name` is a leaf, on a line of its own. `:name` sits in a sentence. Each
+can take a `[label]` and `{attributes}`, both optional.
+
+`defineDirective(spec)` says how the page draws one, and the plugin takes
+the specs as `directives`. Each spec's name and forms join the look's
+`options.directives`, and only those draw. A directive with another name,
+or in a form its spec leaves out, stays text.
+
+```ts
+import { defineDirective, quietmark } from "quietmark-prosemirror";
+
+const panel = defineDirective({
+  name: "panel",
+  forms: ["container"],
+  render(d) {
+    const dom = document.createElement("aside");
+    dom.textContent = d.content ?? "";
+    return dom;
+  },
+  update(dom, d) {
+    dom.textContent = d.content ?? "";
+    return true;
+  },
+  destroy(dom) {
+    // Let go of anything render set up.
+  },
+});
+
+const plugin = quietmark({ directives: [panel] });
+```
+
+### When each call runs
+
+A directive stays the same one while its name, its form and its first
+character stay the same. Text typed before it moves it along without
+making it a new one.
+
+- `render(d, ctx)` runs once, when the directive first draws. The plugin
+  puts the element it returns inside a wrapper of its own.
+- `update(dom, d, ctx)` runs when what the directive reads changed, such
+  as its label or a line inside it, and when the editor turns read-only
+  or editable. Return `true` once `dom` is up to date. Return `false`, or
+  leave `update` out, and the plugin calls `destroy`, then `render` again.
+- `destroy(dom)` runs when the directive leaves the text or the editor
+  closes.
+
+A keystroke anywhere else calls none of them, even one in the same block.
+With the caret inside a directive its source shows and the drawing waits.
+When the caret leaves, the same drawing comes back, through `update` if the
+text changed. New text from `setMarkdown`, or a new editor state, draws
+every directive anew.
+
+### What a directive reads
+
+`render` and `update` get a `DirectiveData`. Every offset in it counts from
+the directive's first character, so text typed before the directive
+doesn't change it.
+
+| Field | What it holds |
+| --- | --- |
+| `name`, `form` | Its name, and `"container"`, `"leaf"` or `"text"`. |
+| `label` | Its `[label]` as `{ text, range }`, or null. |
+| `attributes` | `{ id, classes, pairs }`. The last `#id` or null, every `.class` in order, and each `key=value` as a pair. Values decode character references. |
+| `rawAttributes` | Its `{attributes}` as written, braces and all, or empty. |
+| `body`, `content` | A container's lines between its fences, as a range and as written, or null. |
+| `source` | All of it, as written. |
+| `range` | All of it, from its first colon to the end of its closing line. |
+| `caret` | Where the caret goes to edit it. |
+
+Like any drawing, a directive's text belongs to whoever wrote it. Set it
+with `textContent`, not `innerHTML`, and check an address with
+`safeImage` before loading it.
+
+### Presses
+
+`press` says what a press on the drawing does.
+
+- `"edit-source"`, the default, puts the caret where `d.caret` says, and
+  the source shows.
+- `"widget"` leaves presses to the drawing, for one with controls of its
+  own. `ctx.editSource()` puts the caret in the source, from an Edit
+  button for one.
+
+`ctx.readonly` says whether the editor is read-only now. A read-only
+editor keeps the caret out, and `ctx.editSource()` does nothing there.
+
+### Directive blocks from before
+
+A `{ directive: "name" }` rule in `options.blocks` still draws its
+container through `renderBlock`, with `kind` `"directive"`. A spec of the
+same name takes over from the rule.
+
+The web example draws one directive in each form in
+[`examples/web/src/directives.ts`](https://github.com/MaxMB15/Quietmark/blob/main/examples/web/src/directives.ts).
+
+## Marks
+
+A mark is a range of text the app names, such as a person someone
+mentioned. Each is `{ id, kind, range }`, with the range in text offsets.
+The text stays plain Markdown and the marks sit beside it, so a host saves
+them apart from the text. The look reads a mark's characters as plain
+text, so `**` inside a mark never starts bold.
+
+The editor keeps every mark whole.
+
+- The caret never stops inside a mark. Put there, it moves to the nearer
+  end.
+- Left and Right step over a mark. With Shift, the selection takes it
+  whole.
+- Backspace just past a mark, or Delete just before it, takes it whole.
+- An edit that reaches into a mark, such as typing over half of it, takes
+  the whole mark away, in the same undo step as the edit.
+- Typing just before or just after a mark leaves it as it was.
+
+Two commands change the marks.
+
+```ts
+import { insertMark, setMarks } from "quietmark-prosemirror";
+import type { EditorView } from "prosemirror-view";
+
+// The user picked a name from a list, and it goes in place of the selection.
+function mention(view: EditorView, id: string, name: string): boolean {
+  return insertMark({ id, kind: "person", text: name })(view.state, view.dispatch);
+}
+
+// The app's own marks, in place of every one there was.
+function loadMarks(view: EditorView): boolean {
+  return setMarks([{ id: "u42", kind: "person", range: { from: 6, to: 9 } }])(view.state, view.dispatch);
+}
+```
+
+`insertMark` types the mark's text over the selection, marks it, and puts
+the caret just past it. That is one undo step, and `onChange` reports it
+like typing. `setMarks` replaces every mark and drops any that is empty,
+off the text, or overlapping an earlier one. A caret left inside a mark
+moves out. `setMarkdown(text, marks)` sets the text and its marks
+together. The app hears nothing from `setMarks` or `setMarkdown`.
+
+`setMarks` reads the whole text again and draws every line anew, so in a
+long note it costs far more than a keystroke. Call it when the marks
+change, not on every keystroke. `insertMark` reads only the lines it
+touches.
+
+`markStyles` colours each kind. A kind with no style draws with
+`.qm-mark` alone, which uses `--qm-pill`.
+
+```ts
+import type { Mark } from "quietmark";
+import { quietmark } from "quietmark-prosemirror";
+
+const marks: Mark[] = [{ id: "u42", kind: "person", range: { from: 6, to: 9 } }];
+
+const plugin = quietmark({
+  marks,
+  markStyles: { person: { background: "#ddf4ff", foreground: "#0a3069", radius: 6 } },
+});
+```
+
+`radius` takes pixels as a number, or any CSS length as a string.
+
+Undo and redo bring back text, never marks. Undo an edit that took a mark
+away and its text comes back plain. An app that wants the mark back sets
+it again.
+
+## What the app hears
+
+`onChange({ text, marks })` comes once for each edit the user makes:
+typing, a key, a paste, a drop, undo, redo or `insertMark`. Then
+`onSelectionChange({ from, to })` comes once, if the selection moved. A
+move with no edit calls `onSelectionChange` alone. Mark trimming and caret
+snapping happen inside the same edit, so they never add a call.
+
+`setMarkdown` and `setMarks` come from the app, so neither calls them.
+
+```ts
+import { quietmark } from "quietmark-prosemirror";
+
+const plugin = quietmark({
+  onChange: ({ text, marks }) => localStorage.setItem("note", JSON.stringify({ text, marks })),
+  onSelectionChange: ({ from, to }) => console.log(`selected ${from} to ${to}`),
+});
+```
+
 ## Code colours
 
 `highlight(code, lang)` gets the code of each fence that names a language,
@@ -253,9 +460,11 @@ In TipTap, call `editor.setEditable(false)`.
 
 ## Keys and the clipboard
 
-- Enter, Tab, Shift-Tab and Backspace go to the core first. Where the core
-  gives a key no meaning, Enter starts a new line, Tab types a tab,
-  Shift-Tab does nothing and Backspace is left to the editor.
+- Enter, Tab, Shift-Tab, Backspace, Delete and the arrows go to the core
+  first. Where the core gives a key no meaning, Enter starts a new line,
+  Tab types a tab, Shift-Tab does nothing, and Backspace, Delete and the
+  arrows are left to the editor. The core gives Delete and the arrows a
+  meaning only at a mark's edge.
 - Shift-Enter always starts a new line.
 - The plugin leaves keys alone while an input method is composing, while
   the editor is read-only, and while Alt, Command or Control is held.
@@ -268,10 +477,13 @@ In TipTap, call `editor.setEditable(false)`.
 | Export | What it is |
 | --- | --- |
 | `quietmark(options?)` | The plugin. |
-| `pressKey(key)` | A command that presses `"Enter"`, `"Tab"`, `"ShiftTab"` or `"Backspace"`, as the plugin does. |
+| `pressKey(key)` | A command that presses `"Enter"`, `"Tab"`, `"ShiftTab"`, `"Backspace"`, `"Delete"`, `"Left"` or `"Right"`, as the plugin does. |
 | `toggleTask(pos?)` | A command that ticks or clears the task on the line holding `pos`, or the selection's line. |
 | `insertText(text)` | A command that types `text` over the selection, line breaks and all. |
-| `setMarkdown(text)` | A command that replaces the whole text. |
+| `setMarkdown(text, marks?)` | A command that replaces the whole text, and the marks with `marks`, none by default. |
+| `insertMark(mark)` | A command that types `mark.text` over the selection and marks it with `mark.id` and `mark.kind`. |
+| `setMarks(marks)` | A command that replaces every mark. |
+| `defineDirective(spec)` | A directive the page draws, typed. See [Directives](#directives). |
 | `editTransaction(state, edit, select?)` | The transaction for a core `Edit`. With `select`, on by default, the selection goes where the edit says. |
 | `schema` | The line schema. |
 | `docOf(text, schema?)` | The document for a text, one paragraph per line. |
@@ -320,6 +532,7 @@ in the stylesheet is a variable on it:
 | `--qm-code-bg` | Inline code and formulas. |
 | `--qm-panel` | Code blocks. |
 | `--qm-mark` | What `<mark>` holds. |
+| `--qm-pill` | A mark of a kind `markStyles` doesn't style. |
 | `--qm-quote-bar` | A quote's bar. |
 | `--qm-note`, `--qm-tip`, `--qm-important`, `--qm-warning`, `--qm-caution` | Each callout's bar. |
 | `--qm-font` | Text's font. |
@@ -357,6 +570,12 @@ Each part of the look has a class, for styling beyond the variables:
   `qm-block-math`, `qm-block-image` and the other kinds, `qm-block-title`,
   `qm-block-body`, `qm-block-source` and `qm-image`. A drawn block also
   carries its kind in `data-kind`.
+- Directives: `qm-directive` on the wrapper around each drawing, with
+  `qm-block` too for a container or a leaf, and `data-name` and
+  `data-form`. A text directive the core reads but no spec draws shows its
+  label or name in `qm-directive-plain`.
+- Marks: `qm-mark` with `qm-mark-` and the kind, such as `qm-mark-person`,
+  and the mark's id and kind in `data-mark` and `data-mark-kind`.
 
 ## License
 
