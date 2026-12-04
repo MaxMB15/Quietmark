@@ -8,9 +8,17 @@ import UIKit
 import XCTest
 
 /// Edits restyle only part of the text, and the rest keeps the attributes
-/// it had. These check that a view edited that way styles its text as a
+/// it had; a long restyle styles near the caret first and the rest a piece
+/// at a time. These check that a view edited that way styles its text as a
 /// view given the edited text from the start does.
 final class RestyleTests: XCTestCase {
+    /// How each set of edits runs: restyling at once, then a little at a
+    /// time in small pieces, after each edit and with edits made while
+    /// pieces are left.
+    private enum Pace: CaseIterable {
+        case atOnce, inPieces, editingBetweenPieces
+    }
+
     /// Typing in a block restyles up to the start of the next one, whose
     /// line keeps its own fonts and colours, with its syntax hidden.
     func testTypingBeforeAHeadingAQuoteOrCode() {
@@ -31,6 +39,15 @@ final class RestyleTests: XCTestCase {
         edits.type("x", after: "A line")
         edits.type("x", after: "A linex")
         check(edits)
+    }
+
+    /// A fence in a long note, at the view's own sizes.
+    func testAFenceInALongNote() {
+        var edits = Edits(String(repeating: mixedNote, count: 10))
+        edits.type("\n\n~~", after: "Intro paragraph")
+        edits.type("~", after: "Intro paragraph\n\n~~")
+        edits.delete(after: "Intro paragraph\n\n~~~")
+        check(edits, paces: [.atOnce])
     }
 
     /// A fence opened near the top takes in the rest, and closing it gives
@@ -61,17 +78,42 @@ final class RestyleTests: XCTestCase {
 
     /// Applies each edit to a view through its input methods, and after
     /// each one compares its styling with a fresh view of the same text.
-    private func check(_ edits: Edits, file: StaticString = #filePath, line: UInt = #line) {
-        let view = Self.view(edits.start)
-        for (index, edit) in edits.steps.enumerated() {
-            view.selectedRange = NSRange(location: edit.at, length: 0)
-            if edit.insert.isEmpty { view.deleteBackward() } else { view.insertText(edit.insert) }
-            view.layoutIfNeeded()
-            let text = view.textStorage.string
-            let fresh = Self.view(text)
-            if let difference = Self.difference(Self.snapshot(view), Self.snapshot(fresh), in: text as NSString) {
-                XCTFail("After edit \(index) (\(edit)): \(difference)", file: file, line: line)
-                return
+    /// Small paces restyle in pieces of a hundred units or so, which cut
+    /// through most kinds of block; one leaves pieces for the next edit,
+    /// and compares only once the edits are done.
+    private func check(_ edits: Edits, paces: [Pace] = Pace.allCases, file: StaticString = #filePath, line: UInt = #line) {
+        for pace in paces {
+            let (threshold, step) = (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep)
+            defer { (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (threshold, step) }
+            if pace != .atOnce {
+                (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (64, 96)
+            }
+            let view = Self.view(edits.start)
+            var deferred = false
+            for (index, edit) in edits.steps.enumerated() {
+                view.selectedRange = NSRange(location: edit.at, length: 0)
+                if edit.insert.isEmpty { view.deleteBackward() } else { view.insertText(edit.insert) }
+                view.layoutIfNeeded()
+                deferred = deferred || !view.stale.isEmpty
+                if let visible = view.viewportRange {
+                    let shown = view.stale.filter { NSIntersectionRange($0, visible).length > 0 }
+                    XCTAssertEqual(shown, [], "\(pace), after edit \(index): stale on screen", file: file, line: line)
+                }
+                if pace == .editingBetweenPieces, index + 1 < edits.steps.count {
+                    view.restyleStale(pieces: 2)
+                    continue
+                }
+                view.restyleStale()
+                XCTAssertEqual(view.stale, [], file: file, line: line)
+                let text = view.textStorage.string
+                let fresh = Self.view(text)
+                if let difference = Self.difference(Self.snapshot(view), Self.snapshot(fresh), in: text as NSString) {
+                    XCTFail("\(pace), after edit \(index) (\(edit)): \(difference)", file: file, line: line)
+                    break
+                }
+            }
+            if edits.start.utf16.count > max(200, QuietmarkTextView.restyleLaterThreshold * 2) {
+                XCTAssertTrue(deferred, "\(pace) left nothing to restyle later", file: file, line: line)
             }
         }
     }
