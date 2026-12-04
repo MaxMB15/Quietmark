@@ -115,6 +115,130 @@ final class RestyleTests: XCTestCase {
         }
     }
 
+    /// Pieces that restyle the text above the screen to another height
+    /// keep the first line on screen where it is, as an edit does, so the
+    /// text in sight and the caret stay put.
+    func testPiecesAboveTheScreenHoldTheTextStill() {
+        let (threshold, step) = (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep)
+        defer { (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (threshold, step) }
+        (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (64, 96)
+        let note = String(repeating: mixedNote, count: 3)
+        let view = Self.view(note)
+        view.selectedRange = NSRange(location: (note as NSString).range(of: "Intro paragraph").end, length: 0)
+        view.insertText("\n\n~~~")
+        view.layoutIfNeeded()
+        let text = view.textStorage.string as NSString
+        let middle = text.range(of: "\n", range: NSRange(location: text.length / 2, length: text.length - text.length / 2))
+        view.selectedRange = NSRange(location: middle.end, length: 0)
+        // Showing stale text restyles it, which moves the caret, so this
+        // scrolls until it stays mid-screen.
+        func caretShown() -> CGFloat? {
+            guard let caret = view.selectedTextRange?.start else { return nil }
+            return view.caretRect(for: caret).midY - view.contentOffset.y
+        }
+        for _ in 0..<8 {
+            guard let at = caretShown() else { return XCTFail("no caret") }
+            let by = at - view.bounds.height / 2
+            if abs(by) < 1 { break }
+            view.contentOffset.y = max(view.contentOffset.y + by, 0)
+            view.layoutIfNeeded()
+        }
+        guard let caretWas = caretShown() else { return XCTFail("no caret") }
+        XCTAssertEqual(caretWas, view.bounds.height / 2, accuracy: 1, "the caret isn't mid-screen")
+        XCTAssertGreaterThan(view.contentOffset.y, view.bounds.height, "the caret isn't well below the fence")
+        var moving = 0
+        var pieces = 0
+        while !view.stale.isEmpty, pieces < 1_000 {
+            guard let (first, above) = Self.firstLineShown(in: view) else { return XCTFail("no line on screen") }
+            let shown = above - view.contentOffset.y
+            view.restyleStale(pieces: 1)
+            view.layoutIfNeeded()
+            pieces += 1
+            guard let now = Self.top(of: first, in: view) else { return XCTFail("the first line on screen is gone") }
+            if abs(now - above) > 0.5 { moving += 1 }
+            XCTAssertEqual(now - view.contentOffset.y, shown, accuracy: 0.5, "the first line on screen moved, piece \(pieces)")
+        }
+        XCTAssertEqual(view.stale, [])
+        XCTAssertGreaterThan(moving, 0, "no piece changed the height above the screen")
+        XCTAssertEqual(caretShown() ?? -1, caretWas, accuracy: 0.5, "the caret moved on screen")
+        if let difference = Self.difference(Self.snapshot(view), Self.snapshot(Self.view(text as String)), in: text) {
+            XCTFail(difference)
+        }
+    }
+
+    /// Stale text that scrolls on screen restyles before it shows, and the
+    /// text that was on screen moves only as far as the scroll does, in
+    /// steps a fling makes, slow and fast.
+    func testShowingStaleTextHoldsTheTextStill() {
+        let (threshold, step) = (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep)
+        defer { (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (threshold, step) }
+        (QuietmarkTextView.restyleLaterThreshold, QuietmarkTextView.restyleStep) = (64, 96)
+        let note = String(repeating: mixedNote, count: 3)
+        for step: CGFloat in [30, 120] {
+            let view = Self.view(note)
+            view.selectedRange = NSRange(location: (note as NSString).range(of: "Intro paragraph").end, length: 0)
+            view.insertText("\n\n~~~")
+            view.layoutIfNeeded()
+            view.restyleStale()
+            // Closing the fence leaves all the text below it to restyle.
+            view.deleteBackward()
+            view.layoutIfNeeded()
+            XCTAssertFalse(view.stale.isEmpty)
+            view.contentOffset.y = max(view.contentSize.height - view.bounds.height, 0)
+            view.layoutIfNeeded()
+            var steps = 0
+            var restyled = 0
+            while !view.stale.isEmpty, view.contentOffset.y > 0, steps < 5_000 {
+                guard let (first, above) = Self.firstLineShown(in: view) else { return XCTFail("no line on screen") }
+                let shown = above - view.contentOffset.y
+                let from = view.contentOffset.y
+                let stale = view.stale
+                view.contentOffset.y = max(from - step, 0)
+                let by = from - view.contentOffset.y
+                view.layoutIfNeeded()
+                steps += 1
+                if view.stale != stale { restyled += 1 }
+                guard let now = Self.top(of: first, in: view) else { return XCTFail("the line on screen is gone") }
+                XCTAssertEqual(
+                    now - view.contentOffset.y, shown + by, accuracy: 0.5, "steps of \(step): the text on screen moved, step \(steps)")
+            }
+            XCTAssertGreaterThan(restyled, 0, "steps of \(step): no stale text came on screen")
+            view.restyleStale()
+            let text = view.textStorage.string
+            if let difference = Self.difference(Self.snapshot(view), Self.snapshot(Self.view(text)), in: text as NSString) {
+                XCTFail(difference)
+            }
+        }
+    }
+
+    /// The offset of the first line at the top of the screen, and its top
+    /// in the view's content.
+    static func firstLineShown(in view: QuietmarkTextView) -> (offset: Int, top: CGFloat)? {
+        guard let layout = view.textLayoutManager else { return nil }
+        let y = view.contentOffset.y - view.textContainerInset.top
+        guard let fragment = layout.textLayoutFragment(for: CGPoint(x: 0, y: max(y, 0))) else { return nil }
+        let start = layout.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
+        let frame = fragment.layoutFragmentFrame
+        let line = fragment.textLineFragments.first { frame.minY + $0.typographicBounds.maxY > y }
+            ?? fragment.textLineFragments.last
+        guard let line else { return nil }
+        return (start + line.characterRange.location, frame.minY + line.typographicBounds.minY + view.textContainerInset.top)
+    }
+
+    /// The top of the line holding `offset` in the view's content.
+    static func top(of offset: Int, in view: QuietmarkTextView) -> CGFloat? {
+        guard let layout = view.textLayoutManager,
+            let location = layout.location(layout.documentRange.location, offsetBy: offset),
+            let fragment = layout.textLayoutFragment(for: location)
+        else { return nil }
+        let start = layout.offset(from: layout.documentRange.location, to: fragment.rangeInElement.location)
+        let within = offset - start
+        let line = fragment.textLineFragments.first { NSLocationInRange(within, $0.characterRange) }
+            ?? fragment.textLineFragments.last
+        guard let line else { return nil }
+        return fragment.layoutFragmentFrame.minY + line.typographicBounds.minY + view.textContainerInset.top
+    }
+
     /// Applies each edit to a view through its input methods, and after
     /// each one compares its styling with a fresh view of the same text.
     /// Small paces restyle in pieces of a hundred units or so, which cut
