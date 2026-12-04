@@ -4,9 +4,11 @@
 // Runs the whole corpus through a ProseMirror editor. Keys go through the
 // editor's own key handling, each `view` fence is compared with what the
 // page shows, and after every step the editor must still hold the text
-// byte for byte and draw what the core reads.
+// byte for byte and draw what the core reads. Each line of a `keys` fence
+// is one undo step, and `Undo` and `Redo` go through the editor's history.
 
 import { describe, expect, test } from "vitest";
+import { closeHistory, redo, undo } from "prosemirror-history";
 import { type Key, messageOptions, noteOptions, type Options } from "quietmark";
 import { insertMark, quietmarkKey, setMarks } from "../src/index.js";
 import {
@@ -78,19 +80,26 @@ function run(item: Case): void {
         for (const raw of step.body.split("\n")) {
           const line = raw.trimEnd();
           if (!line.trim()) continue;
+          const { view } = editor;
           const inserted = readMarkKey(line);
-          if (inserted) {
-            insertMark(inserted)(editor.view.state, editor.view.dispatch);
+          // Each line is an undo step of its own, whatever came before it.
+          if (line !== "Undo" && line !== "Redo") view.dispatch(closeHistory(view.state.tr));
+          if (line === "Undo") {
+            undo(view.state, view.dispatch);
+          } else if (line === "Redo") {
+            redo(view.state, view.dispatch);
+          } else if (inserted) {
+            insertMark(inserted)(view.state, view.dispatch);
           } else if (line.startsWith("type ")) {
             let typed = line.slice(5);
             if (typed.length >= 2 && typed.startsWith('"') && typed.endsWith('"')) typed = typed.slice(1, -1);
-            type(editor.view, typed);
+            type(view, typed);
           } else if (line === "Toggle") {
-            toggle(editor.view);
+            toggle(view);
           } else {
             const pressed = KEYS[line];
             if (!pressed) throw new Error(`${where}: a key it doesn't know: ${line}`);
-            press(editor.view, pressed);
+            press(view, pressed);
           }
           checkEditor(editor, `${where} after ${line}`);
         }

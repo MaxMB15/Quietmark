@@ -30,6 +30,11 @@ export interface Case {
   steps: Step[];
   /** The views its prose's `Pending:` line names, which skip it. */
   pending: string[];
+  /**
+   * Whether its prose has an `Only: views` line: it needs what only a view
+   * keeps, such as undo, so the core and its bindings skip it.
+   */
+  viewsOnly: boolean;
 }
 
 export function corpusCases(): Case[] {
@@ -57,7 +62,14 @@ export function parse(source: string, file: string): Case[] {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index] ?? "";
     if (line.startsWith("## ")) {
-      cases.push({ file, name: line.slice(3).trim(), steps: [], pending: [] });
+      cases.push({ file, name: line.slice(3).trim(), steps: [], pending: [], viewsOnly: false });
+      continue;
+    }
+    if (line.startsWith("Only:")) {
+      const only = line.slice(5).trim();
+      if (only !== "views") throw new Error(`corpus/${file}:${index + 1}: an Only: it doesn't know: ${only}`);
+      const last = cases.at(-1);
+      if (last) last.viewsOnly = true;
       continue;
     }
     if (line.startsWith("Pending:")) {
