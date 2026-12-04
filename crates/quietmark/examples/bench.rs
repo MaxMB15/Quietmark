@@ -53,7 +53,7 @@ const ROUNDS: usize = 200;
 fn main() {
     let options = Options::note();
     println!(
-        "{:<28} {:>7} {:>12} {:>12} {:>12}",
+        "{:<32} {:>7} {:>12} {:>12} {:>12}",
         "edit", "size", "median", "95th", "whole text"
     );
     for size in [5, 20, 100] {
@@ -118,6 +118,21 @@ fn main() {
         report("take that fence off again", size, &closed, whole);
         document.replace(Range::new(line, line + 4), "");
         assert_eq!(document.text(), text, "every edit was undone");
+
+        // The same fence in a note that was opened with it, so no read of
+        // the text it held is at hand.
+        let mut held = text.clone();
+        held.insert_str(line, "\n\n~~~");
+        let mut cold: Vec<Duration> = (0..ROUNDS.min(20))
+            .map(|_| {
+                let mut document = Document::new(&held, options.clone());
+                let start = Instant::now();
+                document.replace(Range::new(line + 4, line + 5), "");
+                start.elapsed()
+            })
+            .collect();
+        cold.sort();
+        report("take off a fence it opened with", size, &cold, whole);
     }
 }
 
@@ -154,7 +169,7 @@ fn time(rounds: usize, mut run: impl FnMut()) -> Duration {
 
 fn report(edit: &str, size: usize, sorted: &[Duration], whole: Duration) {
     println!(
-        "{:<28} {:>5} KB {:>12} {:>12} {:>12}",
+        "{:<32} {:>5} KB {:>12} {:>12} {:>12}",
         edit,
         size,
         shown(sorted[sorted.len() / 2]),
