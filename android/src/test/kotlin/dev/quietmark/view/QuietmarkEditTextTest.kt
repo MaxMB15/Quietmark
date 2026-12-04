@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import android.os.SystemClock
+import android.text.SpanWatcher
 import android.text.Spanned
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -24,6 +25,7 @@ import dev.quietmark.GlyphSpan
 import dev.quietmark.HiddenSpan
 import dev.quietmark.HighlightSpan
 import dev.quietmark.InlineSpan
+import dev.quietmark.LayoutWatcher
 import dev.quietmark.LineMark
 import dev.quietmark.LineSpan
 import dev.quietmark.LinkSpan
@@ -47,6 +49,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -56,6 +60,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlin.math.min
+import kotlin.random.Random
 
 /**
  * The view in a window: what a restyle leaves after each edit has to be
@@ -295,6 +301,116 @@ class QuietmarkEditTextTest {
             delete(after = "Intro paragraph\n\n~~~"),
             paces = listOf(Pace.AT_ONCE),
         )
+    }
+
+    /**
+     * A letter lays out only the lines it touches: the view keeps its text
+     * layout, with a placeholder or without one, rather than making a new
+     * one for all the text.
+     */
+    @Test
+    fun typingKeepsTheLayout() {
+        for (placeholder in listOf(null, "Write something")) {
+            val view = editor("one\n\ntwo") { it.placeholder = placeholder }
+            val layout = view.layout
+            val ic = connection(view)
+            ic.commitText("x", 1)
+            settle(view)
+            ic.deleteSurroundingText(1, 0)
+            settle(view)
+            assertSame("placeholder $placeholder", layout, view.layout)
+            assertEquals(placeholder, view.hint?.toString())
+            container.removeView(view)
+        }
+    }
+
+    /**
+     * Edits all over a note, a seeded few dozen: letters, line breaks,
+     * fences opened and closed, deletions and pastes. What each edit moves
+     * along has to lay out as a fresh view does.
+     */
+    @Test
+    fun editsAllOverANote() {
+        val random = Random(20_261_204)
+        val view = scrollingEditor(MIXED + "\n" + MIXED)
+        val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+        fun lineStart(text: String, at: Int) = text.lastIndexOf('\n', at - 1) + 1
+        repeat(40) { index ->
+            val text = view.markdown
+            val at = random.nextInt(text.length + 1)
+            val ic = connection(view)
+            val edit = when (random.nextInt(6)) {
+                0 -> {
+                    view.setSelection(at)
+                    ic.commitText("x", 1)
+                    "x at $at"
+                }
+                1 -> {
+                    view.setSelection(at)
+                    ic.commitText("\n", 1)
+                    "a line break at $at"
+                }
+                2 -> {
+                    val line = lineStart(text, at)
+                    view.setSelection(line)
+                    ic.commitText(if (random.nextBoolean()) "~~~\n" else "```\n", 1)
+                    "a fence at $line"
+                }
+                3 -> {
+                    val fence = Regex("(?m)^(~~~|```)\n").findAll(text).toList().randomOrNull(random)?.range
+                    if (fence == null) {
+                        "nothing"
+                    } else {
+                        view.setSelection(fence.first, fence.last + 1)
+                        ic.commitText("", 1)
+                        "a fence taken off at ${fence.first}"
+                    }
+                }
+                4 -> {
+                    val end = min(text.length, at + random.nextInt(1, 40))
+                    view.setSelection(at, end)
+                    ic.commitText("", 1)
+                    "deleted $at..$end"
+                }
+                else -> {
+                    val from = random.nextInt(MIXED.length)
+                    val piece = MIXED.substring(from, min(MIXED.length, from + random.nextInt(1, 160)))
+                    view.setSelection(at)
+                    ic.commitText(piece, 1)
+                    "pasted ${piece.length} at $at"
+                }
+            }
+            settle(view)
+            view.draw(Canvas(bitmap))
+            view.restyleStale()
+            assertEquals(edit, 1 to 0, layoutWatchers(view))
+            check(view, "edit $index: $edit")
+        }
+    }
+
+    /**
+     * A new text layout, as a new placeholder makes, has the view's watcher
+     * put in place of its own before the next edit.
+     */
+    @Test
+    fun aNewLayoutIsWatchedToo() {
+        val view = editor(MIXED)
+        val first = view.layout
+        assertEquals(1 to 0, layoutWatchers(view))
+        view.placeholder = "Write something"
+        settle(view)
+        assertNotSame(first, view.layout)
+        view.setSelection(view.markdown.indexOf("Intro paragraph") + "Intro paragraph".length)
+        connection(view).commitText("\n\n~~~", 1)
+        assertEquals(1 to 0, layoutWatchers(view))
+        check(view, "opened a fence after a new layout")
+    }
+
+    /** How many of the view's watchers stand on the text, and how many of the layout's own. */
+    private fun layoutWatchers(view: QuietmarkEditText): Pair<Int, Int> {
+        val text = view.text as Spanned
+        val watchers = text.getSpans(0, text.length, SpanWatcher::class.java)
+        return watchers.count { it is LayoutWatcher } to watchers.count { it.javaClass.name == LayoutWatcher.LAYOUTS_OWN }
     }
 
     @Test
