@@ -128,6 +128,56 @@ final class TypingTimingTests: XCTestCase {
         XCTAssertEqual(view.markdown, note)
     }
 
+    /// The same fence taken off a note that was opened with it, so nothing
+    /// read the text it holds before. Each round opens the note again.
+    func testTakingOffAFenceItOpenedWith() {
+        let held = (note as NSString).replacingCharacters(
+            in: NSRange(location: fenceLine, length: 0), with: "\n\n~~~")
+        let mark = fenceLine + 5
+        func opened() -> QuietmarkTextView {
+            let threshold = QuietmarkTextView.backgroundReadThreshold
+            QuietmarkTextView.backgroundReadThreshold = .max
+            defer { QuietmarkTextView.backgroundReadThreshold = threshold }
+            let view = QuietmarkTextView(markdown: held)
+            view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            view.layoutIfNeeded()
+            return view
+        }
+        for _ in 0..<Self.warmup {
+            let view = opened()
+            delete(at: mark, in: view)
+            restyleLater(view)
+        }
+        var times: [Took] = [], later: [Took] = [], last: QuietmarkTextView?
+        measure(metrics: [XCTClockMetric()], options: Self.options) {
+            let view = opened()
+            let clock = Clock()
+            startMeasuring()
+            delete(at: mark, in: view)
+            stopMeasuring()
+            times.append(clock.took)
+            later.append(restyleLater(view))
+            last = view
+        }
+        var change: [Took] = [], read: [Took] = []
+        for round in -Self.warmup..<Self.rounds {
+            let model = EditorModel(text: held, options: noteOptions())
+            let clock = Clock()
+            let dirty = model.replace(NSRange(location: mark - 1, length: 1), with: "")
+            let changed = clock.took
+            let looking = Clock()
+            looks(model, dirty, near: mark - 1)
+            if round >= 0 {
+                change.append(changed)
+                read.append(looking.took)
+            }
+        }
+        report("take off one it opened with", view: times, later: later, model: (change, read))
+        let fenced = (note as NSString).replacingCharacters(
+            in: NSRange(location: fenceLine, length: 0), with: "\n\n~~")
+        XCTAssertEqual(last?.markdown, fenced)
+    }
+
     /// A keystroke anywhere else, for scale: a letter typed in a paragraph
     /// in the middle of the note and taken off again.
     func testTypingALetter() {

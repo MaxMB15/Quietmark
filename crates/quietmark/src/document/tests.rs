@@ -797,6 +797,36 @@ fn a_fence_taken_off_gives_back_the_reads_it_took() {
     assert_reads_whole(&document, "");
 }
 
+#[test]
+fn a_note_opened_with_a_fence_keeps_the_reads_it_holds() {
+    let text = "a [t] b\n\n~~~\n\n- one\n- two\n\n$x$ and [t]\n\n[t]: /u\n\nlast";
+    let mut document = Document::new(text, Options::note());
+    // Every block the fence holds but the last, which may have read as open.
+    assert_eq!(document.kept.texts(), 3);
+    let at = text.find("~~~").expect("the note has a fence");
+    document.replace(Range::new(at + 2, at + 3), "");
+    assert!(document.kept.is_empty());
+    let fresh = Document::new(document.text(), Options::note());
+    assert_eq!(document.blocks(), fresh.blocks());
+    assert_reads_whole(&document, "");
+
+    // A fence closed further down gives back what comes after the close,
+    // and keeps what it still holds.
+    let text = text.replace("- two\n\n", "- two\n\npara\n\n");
+    let mut document = Document::new(&text, Options::note());
+    assert_eq!(document.kept.texts(), 4);
+    let close = text.find("$x$").expect("the note has math");
+    document.replace(Range::caret(close), "~~~\n\n");
+    assert_eq!(document.kept.texts(), 2);
+    let fresh = Document::new(document.text(), Options::note());
+    assert_eq!(document.blocks(), fresh.blocks());
+    assert_reads_whole(&document, "");
+
+    // A fence that closes keeps nothing.
+    let closed = format!("{text}\n~~~");
+    assert!(Document::new(&closed, Options::note()).kept.is_empty());
+}
+
 /// What opens a block that takes in the text after it, typed at the start
 /// of a line, the way a fence is opened above text that's already there.
 const OPENERS: &[&str] = &[
@@ -833,9 +863,16 @@ fn fences_toggled_read_as_a_new_document_does() {
     for round in 0..rounds {
         let options = rng.pick(&sets).clone();
         let mut text = text_of(&mut rng, 14);
-        let mut document = Document::new(&text, options.clone());
         // Where an opener went in, and how long it is.
         let mut open: Option<(usize, usize)> = None;
+        // Some notes are opened with one in.
+        if rng.chance(30) {
+            let at = *rng.pick(&line_starts(&text));
+            let opener = *rng.pick(OPENERS);
+            text.insert_str(at, opener);
+            open = Some((at, opener.len()));
+        }
+        let mut document = Document::new(&text, options.clone());
         for step in 0..steps {
             let before = text.clone();
             let old = document.blocks().to_vec();
