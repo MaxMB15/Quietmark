@@ -1,0 +1,77 @@
+name: Pages
+
+# Builds the demo in examples/web and publishes it to GitHub Pages at
+# https://maxmb15.github.io/Quietmark/. A version tag publishes it, so the
+# live demo runs what is on npm, prereleases included. It can also be run
+# by hand from the Actions tab.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time. A newer run waits instead of cancelling one that
+# is halfway through deploying.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # configure-pages reads the repository's Pages settings.
+      pages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Stops here, before the long build, if Pages isn't set to deploy
+      # from GitHub Actions.
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      # The toolchain release.yml pins. Like a release, the demo builds
+      # from scratch, without caches from other branches.
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.0
+          targets: wasm32-unknown-unknown
+      # The glue's version must match the crate's pinned wasm-bindgen.
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: cargo install wasm-opt --version 0.133.0 --locked
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+        env:
+          QUIETMARK_REQUIRE_WASM_OPT: "1"
+      # The site is served from /Quietmark/, so the page is built with that
+      # base. Only index.html is built: the bench and hold pages stay out.
+      - run: pnpm --filter quietmark-example-web build:pages
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: examples/web/dist
+
+  deploy:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Only this job can publish or ask for an OIDC token. The build job,
+    # which runs code from npm and crates.io, can't.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
