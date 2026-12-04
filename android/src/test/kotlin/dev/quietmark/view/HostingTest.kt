@@ -6,9 +6,11 @@ package dev.quietmark.view
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Looper
 import android.os.SystemClock
 import android.text.Spanned
+import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -59,6 +61,25 @@ class HostingTest {
     /** Lays out the editor only, as a host layer has to. */
     private class Layer(context: Context) : ViewGroup(context) {
         var editor: QuietmarkEditText? = null
+
+        /**
+         * As in a React Native app: a layout request goes no further than
+         * the layer, which lays itself out after the frame instead of in
+         * it.
+         */
+        var postsLayout = false
+
+        override fun requestLayout() {
+            if (!postsLayout) return super.requestLayout()
+            forceLayout()
+            post {
+                measure(
+                    MeasureSpec.makeMeasureSpec(WIDTH, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(HEIGHT, MeasureSpec.EXACTLY),
+                )
+                layout(left, top, right, bottom)
+            }
+        }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             editor?.measure(
@@ -347,6 +368,65 @@ class HostingTest {
         frames(view)
         assertTrue(card(view).mark.height > waiting)
         assertEquals(scrolled, view.scrollY)
+    }
+
+    /**
+     * A view that grows in a frame, as React Native resizes one, keeps the
+     * scroll though the frame draws before the text lays out. The caret a
+     * fling leaves on the last line in sight goes out of sight under it.
+     */
+    @Test
+    fun aGrowingViewKeepsTheScrollWhenTheTextLaysOutLater() {
+        layer.postsLayout = true
+        val box = Box(activity, 0, 120)
+        val before = (1..10).joinToString("\n\n") { "Line $it" }
+        val after = (11..60).joinToString("\n\n") { "Line $it" }
+        val view = editor("$before\n\n$$\nx^2\n$$\n\n$after", block = { if (math(it)) box else null })
+        assertTrue(view.requestFocus())
+        frames(view)
+        val line = view.layout.getLineForOffset((view.text as Spanned).getSpanStart(card(view)))
+        view.scrollTo(0, view.layout.getLineTop(line) - 150)
+        frames(view)
+        val scrolled = view.scrollY
+        val low = view.layout.getLineForVertical(scrolled + HEIGHT - 150)
+        view.setSelection(view.layout.getLineStart(low))
+        frames(view)
+        assertEquals(scrolled, view.scrollY)
+
+        // Robolectric's frames don't draw the text, so the test does.
+        val canvas = Canvas(Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888))
+        fun drawnFrames() {
+            frames(view)
+            layer.draw(canvas)
+            frames(view)
+        }
+        fun resize(tall: Int, reload: () -> Unit) {
+            Choreographer.getInstance().postFrameCallback {
+                box.tall = tall
+                reload()
+                // The frame draws, and the layer lays out after it.
+                layer.draw(canvas)
+            }
+            drawnFrames()
+        }
+
+        resize(400) { view.reloadHostedViews { true } }
+        assertEquals(400, box.height)
+        val caretLine = view.layout.getLineForOffset(view.selectionStart)
+        assertTrue(view.layout.getLineTop(caretLine) > scrolled + HEIGHT)
+        assertEquals(scrolled, view.scrollY)
+        assertEquals(cardTop(view, card(view)), box.translationY)
+
+        resize(160) { view.reloadAllHostedViews() }
+        assertEquals(160, box.height)
+        assertEquals(scrolled, view.scrollY)
+
+        // Typing still brings the caret into sight.
+        resize(400) { view.reloadHostedViews { true } }
+        assertEquals(scrolled, view.scrollY)
+        view.text!!.insert(view.selectionStart, "a")
+        drawnFrames()
+        assertTrue(view.scrollY > scrolled)
     }
 
     /** Runs frames as the screen does, long enough for an animated scroll to end. */

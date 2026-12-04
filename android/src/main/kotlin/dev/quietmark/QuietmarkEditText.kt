@@ -175,8 +175,8 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
     /**
      * Set when cards lay out again with the caret where it was, as when a
-     * listener's view grows or a picture loads, until the text draws. The
-     * caret didn't move, so the text doesn't scroll to it.
+     * listener's view grows or a picture loads, until the text draws laid
+     * out. The caret didn't move, so the text doesn't scroll to it.
      */
     private var keepScroll = false
 
@@ -1415,7 +1415,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private val radii = FloatArray(8)
 
     override fun onDraw(canvas: Canvas) {
-        keepScroll = false
+        // A parent can lay the text out after a frame draws, as a React
+        // Native view does, and the text scrolls to the caret as it lays
+        // out.
+        if (!isLayoutRequested) keepScroll = false
         if (ready && hostRectsDirty) placeHostedViews()
         val layout = layout
         val editable = text
