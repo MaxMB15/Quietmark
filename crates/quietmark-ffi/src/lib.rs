@@ -76,13 +76,26 @@ impl State {
     /// Replaces bytes in the document and follows the change in the map,
     /// which a keystroke shouldn't pay for by reading the whole text again.
     fn replace(&mut self, range: quietmark::Range, insert: &str) -> Changed {
+        self.splice(range, insert, |document, range| {
+            document.replace(range, insert)
+        })
+    }
+
+    /// Makes a change that replaces `range` with `insert`, through `change`,
+    /// and follows it in the map.
+    fn splice(
+        &mut self,
+        range: quietmark::Range,
+        insert: &str,
+        change: impl FnOnce(&mut quietmark::Document, quietmark::Range) -> quietmark::Changed,
+    ) -> Changed {
         // The document takes a mark the range touches whole, so the map
         // follows the widened range.
         let range = self.document.widen(range);
         let before = self.document.text().len();
         let start = self.map.to_utf16(range.from);
         let removed = self.map.to_utf16(range.to) - start;
-        let changed = self.document.replace(range, insert);
+        let changed = change(&mut self.document, range);
         let text = self.document.text();
         // The document turns some ranges down; then the text is checked to
         // hold exactly the replacement before the map follows it.
@@ -276,6 +289,26 @@ impl Document {
             return range;
         };
         Units::new(&state.map, state.document.text(), 0).range(state.document.widen(bytes))
+    }
+
+    /// Replaces `selection` with `text` as a mark of `id` and `kind`, as a
+    /// view's `insertMark` does. The selection widens over the marks it
+    /// reaches into first, so the mark starts where [`Document::widen`]
+    /// says. Empty text, or a selection off the text, changes nothing.
+    pub fn insert_mark(
+        &self,
+        selection: TextRange,
+        id: String,
+        kind: String,
+        text: String,
+    ) -> Changed {
+        let mut state = self.lock();
+        let Some(range) = bytes(&state.map, state.units, selection) else {
+            return Changed::default();
+        };
+        state.splice(range, &text, |document, range| {
+            document.insert_mark(range, &id, &kind, &text)
+        })
     }
 
     /// Ticks or clears the task box on the line holding `at`.

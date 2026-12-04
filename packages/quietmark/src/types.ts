@@ -262,6 +262,13 @@ export interface Mark {
   kind: string;
 }
 
+/** A mark to put in place of the selection, with the text it holds. */
+export interface NewMark {
+  id: string;
+  kind: string;
+  text: string;
+}
+
 /** A directive the app draws, in the forms it draws it in. */
 export interface DirectiveRule {
   name: string;

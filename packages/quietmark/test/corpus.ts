@@ -8,16 +8,14 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BlockRule, Directive, Form, Look, Mark, Options, Range } from "../src/index.js";
+import type { BlockRule, Form, Look, Mark, Options, Range } from "../src/index.js";
 
 // A path, not a URL: under jsdom the page's URL class isn't the one Node's
 // path calls accept.
 export const CORPUS = join(dirname(fileURLToPath(import.meta.url)), "../../../corpus");
 const CARET = "‸";
 const KINDS = ["options", "text", "view", "keys", "expect", "marks", "directives"];
-
-/** The views a case can name as not passing yet, on a `Pending:` line. */
-export type ViewName = "web" | "apple" | "android";
+const VIEWS = ["web", "apple", "android"];
 
 export interface Step {
   kind: string;
@@ -30,8 +28,8 @@ export interface Case {
   file: string;
   name: string;
   steps: Step[];
-  /** The views its prose names on a `Pending:` line, which skip it. */
-  pending: ViewName[];
+  /** The views its prose's `Pending:` line names, which skip it. */
+  pending: string[];
 }
 
 export function corpusCases(): Case[] {
@@ -63,15 +61,12 @@ export function parse(source: string, file: string): Case[] {
       continue;
     }
     if (line.startsWith("Pending:")) {
-      const last = cases.at(-1);
-      if (!last) throw new Error(`corpus/${file}:${index + 1}: a Pending line before any case`);
-      for (const word of line.slice("Pending:".length).split(",")) {
-        const name = word.trim();
-        if (name !== "web" && name !== "apple" && name !== "android") {
-          throw new Error(`corpus/${file}:${index + 1}: a view it doesn't know: ${name}`);
-        }
-        last.pending.push(name);
+      const views = line.slice(8).split(",").map((view) => view.trim());
+      const unknown = views.find((view) => !VIEWS.includes(view));
+      if (unknown !== undefined) {
+        throw new Error(`corpus/${file}:${index + 1}: a view it doesn't know: ${unknown}`);
       }
+      cases.at(-1)?.pending.push(...views);
       continue;
     }
     const ticks = fenceTicks(line);
@@ -147,13 +142,12 @@ export function readOptions(
     else if (word === "no-blocks") options.blocks = [];
     else if (word === "fence" && rest) options.blocks.push({ fence: rest } satisfies BlockRule);
     else if (word === "directive" && rest) {
-      const [name = "", ...words] = rest.split(/\s+/);
-      const forms = words.map((form) => {
-        if (form === "container" || form === "leaf" || form === "text") return form satisfies Form;
-        throw new Error(`a directive form it doesn't know: ${form}`);
-      });
+      const [name = "", ...forms] = rest.split(/\s+/);
+      const known: Form[] = ["container", "leaf", "text"];
+      const unknown = forms.find((form) => !known.includes(form as Form));
+      if (unknown !== undefined) throw new Error(`a directive form it doesn't know: ${unknown}`);
       if (forms.length === 0) options.blocks.push({ directive: name });
-      else options.directives.push({ name, forms });
+      else options.directives.push({ name, forms: forms as Form[] });
     }
     else if (word === "max_block" && /^\d+$/.test(rest)) options.maxBlock = Number(rest);
     else if (switches[word] && on !== undefined) {
@@ -163,44 +157,43 @@ export function readOptions(
   return options;
 }
 
-/** The UTF-16 offset of each character's start in `text`, and its end. */
-function charStarts(text: string): number[] {
-  const starts: number[] = [];
-  for (let at = 0; at < text.length; ) {
-    starts.push(at);
-    const code = text.codePointAt(at) ?? 0;
-    at += code > 0xffff ? 2 : 1;
+/** The UTF-16 offset of the character at `at`, counting characters. */
+function unitAt(text: string, at: number): number {
+  let units = 0;
+  let chars = 0;
+  for (const char of text) {
+    if (chars === at) return units;
+    units += char.length;
+    chars++;
   }
-  starts.push(text.length);
-  return starts;
+  if (chars === at) return units;
+  throw new Error(`past the text's end: ${at}`);
+}
+
+/** How many characters come before the UTF-16 offset `at`. */
+function charsTo(text: string, at: number): number {
+  return [...text.slice(0, at)].length;
 }
 
 /** The marks a `marks` fence sets, one per line as `id from..to kind`, counting characters. */
 export function readMarks(text: string, body: string): Mark[] {
-  const starts = charStarts(text);
-  const unit = (at: string) => {
-    const offset = /^\d+$/.test(at) ? starts[Number(at)] : undefined;
-    if (offset === undefined) throw new Error(`a mark's end it can't read: ${at}`);
-    return offset;
-  };
-  const marks: Mark[] = [];
-  for (const raw of body.split("\n")) {
-    const line = raw.trim();
-    if (!line) continue;
-    const [id, range, kind, ...extra] = line.split(/\s+/);
-    const [from, to, ...more] = range?.split("..") ?? [];
-    if (!id || !kind || extra.length > 0 || from === undefined || to === undefined || more.length > 0) {
-      throw new Error(`a mark it can't read: ${line}`);
-    }
-    marks.push({ id, range: { from: unit(from), to: unit(to) }, kind });
-  }
-  return marks;
+  return body
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line)
+    .map((line) => {
+      const match = /^(\S+) (\d+)\.\.(\d+) (\S+)$/.exec(line);
+      if (!match) throw new Error(`a mark it can't read: ${line}`);
+      const [, id = "", from = "", to = "", kind = ""] = match;
+      return { id, kind, range: { from: unitAt(text, Number(from)), to: unitAt(text, Number(to)) } };
+    });
 }
 
 /** The marks as a `marks` fence writes them. */
 export function showMarks(text: string, marks: readonly Mark[]): string {
-  const chars = (at: number) => [...text.slice(0, at)].length;
-  return marks.map((mark) => `${mark.id} ${chars(mark.range.from)}..${chars(mark.range.to)} ${mark.kind}`).join("\n");
+  return marks
+    .map((mark) => `${mark.id} ${charsTo(text, mark.range.from)}..${charsTo(text, mark.range.to)} ${mark.kind}`)
+    .join("\n");
 }
 
 /**
@@ -209,29 +202,30 @@ export function showMarks(text: string, marks: readonly Mark[]): string {
  * label in brackets, `#id`, each `.class` and each `key="value"`.
  */
 export function showDirectives(text: string, look: Look): string {
-  const found: Directive[] = [];
-  for (const { glyph } of look.markers) {
-    if (glyph?.kind === "directive") found.push(glyph.directive);
-    else if (glyph?.kind === "block" && glyph.block.kind === "directive") found.push(glyph.block.directive);
-  }
+  const found = look.markers.flatMap((marker) => {
+    const glyph = marker.glyph;
+    if (glyph?.kind === "directive") return [glyph.directive];
+    if (glyph?.kind === "block" && glyph.block.kind === "directive") return [glyph.block.directive];
+    return [];
+  });
   found.sort((a, b) => a.range.from - b.range.from);
-  const chars = (at: number) => [...text.slice(0, at)].length;
-  const quoted = (value: string) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
-  return found
-    .filter((directive, index) => {
-      const before = found[index - 1]?.range;
-      return !before || before.from !== directive.range.from || before.to !== directive.range.to;
-    })
-    .map((directive) => {
-      const { form, name, range, label, attributes } = directive;
-      let line = `${form} ${name} ${chars(range.from)}..${chars(range.to)}`;
-      if (label) line += ` [${label.text}]`;
-      if (attributes.id != null) line += ` #${attributes.id}`;
-      for (const name of attributes.classes) line += ` .${name}`;
-      for (const [key, value] of attributes.pairs) line += ` ${key}="${quoted(value)}"`;
-      return line;
-    })
-    .join("\n");
+  const quoted = (value: string) =>
+    value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n");
+  const lines: string[] = [];
+  let last: Range | undefined;
+  for (const directive of found) {
+    const { from, to } = directive.range;
+    if (last && last.from === from && last.to === to) continue;
+    last = directive.range;
+    let line = `${directive.form} ${directive.name} ${charsTo(text, from)}..${charsTo(text, to)}`;
+    if (directive.label) line += ` [${directive.label.text}]`;
+    const { id, classes, pairs } = directive.attributes;
+    if (id !== null) line += ` #${id}`;
+    for (const name of classes) line += ` .${name}`;
+    for (const [key, value] of pairs) line += ` ${key}="${quoted(value)}"`;
+    lines.push(line);
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -240,41 +234,9 @@ export function showDirectives(text: string, look: Look): string {
  */
 export function readMarkKey(line: string): { id: string; kind: string; text: string } | undefined {
   if (!line.startsWith("mark ")) return undefined;
-  const [id, kind, ...rest] = line.slice(5).split(" ");
-  let text = rest.join(" ");
-  if (!id || !kind || !text) throw new Error(`a mark to insert it can't read: ${line}`);
-  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) text = text.slice(1, -1);
+  const match = /^mark (\S+) (\S+) (.+)$/.exec(line);
+  if (!match) throw new Error(`a mark to insert it can't read: ${line}`);
+  const [, id = "", kind = "", raw = ""] = match;
+  const text = raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
   return { id, kind, text };
-}
-
-// A character that styles nothing, as the core reads a mark's text.
-const MASK = "\u0001";
-
-/**
- * What `view` shows of a text with marks: the view of the text with each
- * mark's characters but its line breaks masked, as the core reads it, then
- * those characters put back. A mark never hides or draws, so its masked
- * characters show in order. Each UTF-16 unit is masked on its own, which
- * keeps every offset where it was.
- */
-export function markedView(
-  text: string,
-  selection: Range,
-  marks: readonly Mark[],
-  view: (text: string, selection: Range) => string,
-): string {
-  if (marks.length === 0) return view(text, selection);
-  const units = text.split("");
-  const hidden: string[] = [];
-  for (const { range } of marks) {
-    for (let at = range.from; at < range.to; at++) {
-      const unit = units[at] ?? "";
-      if (unit === "\n" || unit === "\r") continue;
-      hidden.push(unit);
-      units[at] = MASK;
-    }
-  }
-  const shown = view(units.join(""), selection);
-  let next = 0;
-  return shown.replace(/\u0001/g, () => hidden[next++] ?? MASK);
 }
