@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Max Boksem
 
 // Experimental: React views laid inside the editor's text. A counter takes
-// its own taps; a note and an inline formula let a tap through to the
-// text, which shows their source.
+// its own taps; a note, a tall card and an inline formula let a tap through
+// to the text, which shows their source. A picture loads from a file once
+// "Load picture" writes it.
 
 import {
   QuietmarkEditor,
@@ -14,8 +15,10 @@ import {
   type Unstable_Slot,
   type Unstable_Slots,
 } from "expo-quietmark";
+import { File, Paths } from "expo-file-system";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type ColorValue, Pressable, StyleSheet, Text, View } from "react-native";
+import { type ColorValue, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { HILLS_PNG } from "./picture";
 
 interface Colors {
   secondaryBackground: ColorValue;
@@ -41,8 +44,28 @@ Tap this note to edit its source.
 `;
 }
 
+/** A card taller than the screen. */
+const TALL = `## A tall card
+
+:::tall
+:::
+`;
+
+/** A picture with an address relative to the app's cache, so it loads only once there's a base. */
+const PICTURE = `## A picture
+
+![Two hills under a sun](hills.png)
+
+The picture loads when you press Load picture.
+`;
+
 /** Long enough to scroll for a while. */
-export const SLOTS_NOTE = Array.from({ length: 24 }, (_, index) => section(index + 1)).join("\n");
+export const SLOTS_NOTE = Array.from({ length: 24 }, (_, index) => {
+  const part = section(index + 1);
+  if (index === 2) return `${part}\n${TALL}`;
+  if (index === 4) return `${part}\n${PICTURE}`;
+  return part;
+}).join("\n");
 
 /** How many slot views mounted, unmounted and rendered. */
 const counts = { mounts: 0, unmounts: 0, renders: 0 };
@@ -107,6 +130,20 @@ function Note({ slot }: { slot: Unstable_Slot }) {
   );
 }
 
+function Tall() {
+  useCounted();
+  const { height } = useWindowDimensions();
+  return (
+    <View style={[styles.tall, { height: Math.round(height * 1.5) }]}>
+      {Array.from({ length: 10 }, (_, index) => (
+        <Text key={index} style={styles.tallText}>
+          Tall card, row {index + 1} of 10
+        </Text>
+      ))}
+    </View>
+  );
+}
+
 function Formula({ slot }: { slot: Unstable_Slot }) {
   useCounted();
   return (
@@ -137,6 +174,7 @@ export function SlotsDemo({
 }) {
   const editor = useRef<QuietmarkEditorRef & Unstable_EditorMethods>(null);
   const [hosting, setHosting] = useState(true);
+  const [pictures, setPictures] = useState<string | undefined>(undefined);
   const [, refresh] = useState(0);
 
   useEffect(() => {
@@ -146,11 +184,12 @@ export function SlotsDemo({
 
   const slots = useMemo<Unstable_Slots>(
     () => ({
-      names: ["counter", "note"],
+      names: ["counter", "note", "tall"],
       inline: true,
       render: (slot) => {
         if (slot.kind === "inline") return <Formula slot={slot} />;
         if (slot.name === "counter") return <Counter slot={slot} colors={colors} />;
+        if (slot.name === "tall") return <Tall />;
         return <Note slot={slot} />;
       },
       interactive: (slot) => slot.name === "counter",
@@ -170,15 +209,34 @@ export function SlotsDemo({
     }
   };
 
+  // The editor reads a picture only from a folder the app allows, and the
+  // picture's relative address resolves once there's a base.
+  const loadPicture = async () => {
+    try {
+      const file = new File(Paths.cache, "hills.png");
+      file.create({ overwrite: true });
+      await file.write(HILLS_PNG, { encoding: "base64" });
+      setPictures(Paths.cache.uri);
+      record("picture written");
+    } catch (error) {
+      record(`picture failed: ${String(error)}`);
+    }
+  };
+
   return (
     <>
       <QuietmarkEditor
         ref={editor}
         style={styles.fill}
         defaultValue={SLOTS_NOTE}
-        options={{ preset: "note", blocks: [{ directive: "counter" }, { directive: "note" }] }}
+        options={{
+          preset: "note",
+          blocks: [{ directive: "counter" }, { directive: "note" }, { directive: "tall" }],
+        }}
         theme={theme}
         contentInset={{ top: 8, left: 16, bottom: 24, right: 16 }}
+        imageBaseUrl={pictures}
+        allowedImageDirectories={[Paths.cache.uri]}
         unstable_slots={hosting ? slots : undefined}
         onBlockPress={(block) => record(`block: ${block.kind === "directive" ? `:::${block.name}` : block.kind}`)}
       />
@@ -190,6 +248,7 @@ export function SlotsDemo({
         <Chip colors={colors} title="Bench scroll" onPress={() => bench("scroll")} />
         <Chip colors={colors} title="Bench type" onPress={() => bench("type")} />
         <Chip colors={colors} title="Reset" onPress={() => editor.current?.setText(SLOTS_NOTE)} />
+        <Chip colors={colors} title="Load picture" onPress={loadPicture} />
       </View>
     </>
   );
@@ -232,6 +291,8 @@ const styles = StyleSheet.create({
   note: { backgroundColor: "#fff4d6", borderRadius: 10, padding: 10, gap: 2 },
   noteTitle: { fontSize: 12, fontWeight: "700", color: "#8a5a00" },
   noteText: { fontSize: 15, color: "#3d2a00" },
+  tall: { backgroundColor: "#dff1ff", borderRadius: 10, padding: 12, justifyContent: "space-between" },
+  tallText: { fontSize: 15, color: "#0b3d66", fontWeight: "600" },
   pill: { backgroundColor: "#e9e4ff", borderRadius: 9, paddingHorizontal: 6, height: 18, justifyContent: "center" },
   pillText: { fontSize: 12, color: "#3b2a99", fontWeight: "600" },
 });
