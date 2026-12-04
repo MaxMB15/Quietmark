@@ -285,8 +285,7 @@ final class Styler {
     private func keepGlyphSpace(_ glyph: Glyph, at index: Int) {
         let at = index - offset
         let font = (target.attribute(.font, at: at, effectiveRange: nil) as? UIFont) ?? context.body
-        let character = text.substring(with: NSRange(location: index, length: 1))
-        let advance = (character as NSString).size(withAttributes: [.font: font]).width
+        let advance = Self.advance(of: text.character(at: index), in: font)
         let width = glyphWidth(glyph, font: font)
         target.addAttributes(
             [
@@ -297,6 +296,24 @@ final class Styler {
         for key in [NSAttributedString.Key.strikethroughStyle, .underlineStyle, .backgroundColor, .quietmarkInline] {
             target.removeAttribute(key, range: NSRange(location: at, length: 1))
         }
+    }
+
+    private struct AdvanceKey: Hashable {
+        var unit: unichar
+        var font: UIFont
+    }
+
+    /// How wide a character is in a font. Syntax drawn as a glyph is a few
+    /// characters in a few fonts, measured over and over.
+    private static var advances: [AdvanceKey: CGFloat] = [:]
+
+    private static func advance(of unit: unichar, in font: UIFont) -> CGFloat {
+        let key = AdvanceKey(unit: unit, font: font)
+        if let advance = advances[key] { return advance }
+        let advance = (String(utf16CodeUnits: [unit], count: 1) as NSString).size(withAttributes: [.font: font]).width
+        if advances.count >= 512 { advances.removeAll() }
+        advances[key] = advance
+        return advance
     }
 
     func glyphWidth(_ glyph: Glyph, font: UIFont) -> CGFloat {
