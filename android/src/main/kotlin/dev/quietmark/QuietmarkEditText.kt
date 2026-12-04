@@ -173,6 +173,13 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private var placedScrollX = 0
     private var placedScrollY = 0
 
+    /**
+     * Set when the text lays out again for the listener's views, as when
+     * one grows, until it draws. The caret didn't move, so the text
+     * doesn't scroll to it.
+     */
+    private var keepScroll = false
+
     // The platform's constructor calls overridden methods before this
     // class's fields exist; they wait for this.
     private var ready = false
@@ -586,6 +593,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
         if (!ready || installing) return
+        keepScroll = false
         selectionMoved()
         if (!applying) listener?.onSelectionChanged(this)
     }
@@ -671,6 +679,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
         super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
         if (ready) placeHostedViews()
     }
+
+    // A text taller than the view scrolls to the caret each time it lays
+    // out, and a view that grows makes it lay out.
+    override fun bringPointIntoView(offset: Int): Boolean = !keepScroll && super.bringPointIntoView(offset)
 
     override fun computeScroll() {
         super.computeScroll()
@@ -1025,7 +1037,9 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 }
             }
         }
-        if (ranges.isNotEmpty()) restyle(ranges, currentSelection, wholeLines = true)
+        if (ranges.isEmpty()) return
+        keepScroll = true
+        restyle(ranges, currentSelection, wholeLines = true)
     }
 
     /**
@@ -1050,6 +1064,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
      * Experimental: its shape may change in a minor version.
      */
     fun reloadAllHostedViews() {
+        keepScroll = true
         hostedEntries.clear()
         refreshHostedViews()
         restyleAll()
@@ -1343,6 +1358,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
     private val radii = FloatArray(8)
 
     override fun onDraw(canvas: Canvas) {
+        keepScroll = false
         if (ready && hostRectsDirty) placeHostedViews()
         val layout = layout
         val editable = text

@@ -260,6 +260,54 @@ class HostingTest {
     }
 
     /**
+     * A view that grows lays the text out again, and the text stays where
+     * it was scrolled to, though the caret is out of sight. A tap on the
+     * view didn't move the caret, so nothing scrolls to it.
+     */
+    @Test
+    fun aGrowingViewKeepsTheScroll() {
+        val box = Box(activity, 0, 120)
+        val before = (1..10).joinToString("\n\n") { "Line $it" }
+        val after = (11..60).joinToString("\n\n") { "Line $it" }
+        val view = editor("$before\n\n$$\nx^2\n$$\n\n$after", block = { if (math(it)) box else null })
+        assertTrue(view.requestFocus())
+        view.setSelection(view.text!!.length)
+        frames(view)
+        val line = view.layout.getLineForOffset((view.text as Spanned).getSpanStart(card(view)))
+        view.scrollTo(0, view.layout.getLineTop(line) - 150)
+        frames(view)
+        val scrolled = view.scrollY
+        val caretLine = view.layout.getLineForOffset(view.selectionStart)
+        assertTrue(view.layout.getLineTop(caretLine) > scrolled + HEIGHT)
+
+        box.tall = 220
+        view.reloadHostedViews { true }
+        settle()
+        frames(view)
+        assertEquals(220, box.height)
+        assertEquals(scrolled, view.scrollY)
+        assertEquals(cardTop(view, card(view)), box.translationY)
+
+        box.tall = 160
+        view.reloadAllHostedViews()
+        settle()
+        frames(view)
+        assertEquals(160, box.height)
+        assertEquals(scrolled, view.scrollY)
+
+        // Moving the caret still brings it into sight.
+        view.setSelection(view.text!!.length - 1)
+        frames(view)
+        assertTrue(view.scrollY > scrolled)
+    }
+
+    /** Runs frames as the screen does, long enough for an animated scroll to end. */
+    private fun frames(view: QuietmarkEditText) = repeat(25) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+        view.computeScroll()
+    }
+
+    /**
      * A drag that starts on a card's view, as an app hands the editor when
      * its view doesn't keep it, scrolls the text and leaves the block and
      * the caret alone.
