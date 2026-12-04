@@ -78,11 +78,15 @@ function offerDirectives(claims: Claims, block: Block | undefined, mapping?: Map
   }
 }
 
-/** What reading a change gives: the blocks, the marks, and what's left to trim. */
+/**
+ * What reading a change gives: the blocks, the marks, what's left to trim,
+ * and whether the core took in the mark the change inserts.
+ */
 interface Read {
   blocks: Block[];
   marks: readonly Mark[];
   trim: Range[];
+  marked: boolean;
 }
 
 /**
@@ -184,8 +188,12 @@ function mapMarksThrough(marks: readonly Mark[], tr: Transaction): Mark[] {
  * with the mark's untouched text as part of what it inserts, so its text
  * and the editor's stay the same; that text is what `trim` names, for the
  * plugin to take away next, in the same undo step.
+ *
+ * A change that is exactly the text of `mark`, the mark `insertMark` adds,
+ * goes to the core as that mark, which reads again only the blocks it
+ * touches rather than the whole text.
  */
-function readChange(drawn: QuietmarkState, tr: Transaction, selection: Range | null): Read {
+function readChange(drawn: QuietmarkState, tr: Transaction, selection: Range | null, mark?: Mark): Read {
   const { core, head } = drawn;
   const before = tr.before;
   const doc = tr.doc;
@@ -201,7 +209,8 @@ function readChange(drawn: QuietmarkState, tr: Transaction, selection: Range | n
     if (marks.length > 0) core.setMarks(marks);
     head.doc = doc;
     const kept = core.marks;
-    return { blocks: redrawAll(drawn, doc, drawn.blocks, selection, kept, tr.mapping), marks: kept, trim: [] };
+    const blocks = redrawAll(drawn, doc, drawn.blocks, selection, kept, tr.mapping);
+    return { blocks, marks: kept, trim: [], marked: false };
   }
   let insert = textBetween(doc, posAt(doc, fromOffset), posAt(doc, toBefore + chars));
   let replaced: Range = { from: fromOffset, to: toBefore };
@@ -220,11 +229,22 @@ function readChange(drawn: QuietmarkState, tr: Transaction, selection: Range | n
     }
     marks = mapMarks(marks, replaced, insert.length);
   }
-  const changed = core.replace(replaced, insert);
+  const marked =
+    mark !== undefined &&
+    trim.length === 0 &&
+    mark.range.from === replaced.from &&
+    mark.range.to === replaced.from + insert.length;
+  let changed: Changed;
+  if (marked) {
+    changed = core.insertMark(replaced, { id: mark.id, kind: mark.kind, text: insert });
+    marks = core.marks;
+  } else {
+    changed = core.replace(replaced, insert);
+  }
   head.doc = doc;
   const lines = doc.childCount - before.childCount;
   const moved = { mapping: tr.mapping, chars, lines };
-  return { blocks: redraw(drawn, doc, drawn.blocks, changed, selection, marks, moved), marks, trim };
+  return { blocks: redraw(drawn, doc, drawn.blocks, changed, selection, marks, moved), marks, trim, marked };
 }
 
 /** Where ranges of text in a transaction's old document are in its new one. */
@@ -497,11 +517,14 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         let blocks = old.blocks;
         let { marks } = old;
         let trim: readonly Range[] = meta?.trimmed ? [] : old.trim;
+        // Whether the core took in the mark this transaction inserts.
+        let marked = false;
         if (tr.docChanged) {
           if (trim.length > 0) trim = mapRanges(trim, tr);
-          const read = readChange(old, tr, selection);
+          const read = readChange(old, tr, selection, meta?.mark);
           blocks = read.blocks;
           marks = read.marks;
+          marked = read.marked;
           if (read.trim.length > 0) trim = [...trim, ...read.trim];
         }
         // The new state's field isn't set while it's worked out, so the
@@ -512,7 +535,7 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           old.core.setOptions(withDirectives(meta.options, specs) ?? {});
           blocks = redrawAll(old, state.doc, blocks, selection, marks);
         }
-        if (meta?.marks || meta?.mark) {
+        if (meta?.marks || (meta?.mark && !marked)) {
           sync();
           const next = meta.marks ? [...meta.marks] : [...marks, meta.mark as Mark];
           const changed = old.core.setMarks(next);
