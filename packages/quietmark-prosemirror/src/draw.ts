@@ -117,6 +117,72 @@ export function drawBlock(doc: Node, look: BlockLook, selection: Range | null, c
   return { look, from, to, starts, ...decorate(doc, look, from, to, starts, selection, context) };
 }
 
+type Drawing = Pick<Block, "key" | "outer" | "inner">;
+
+/** A drawing made once, when first asked for. */
+interface Later {
+  made?: Drawing;
+  make: () => Drawing;
+}
+
+/**
+ * A block placed now and drawn the first time its drawing is asked for.
+ * The drawing counts from the block's start and the block's lines move
+ * only as a whole, so it's the same wherever the block has moved to by
+ * then. A block is drawn later only while the selection doesn't touch
+ * it, which draws it as no selection would.
+ */
+export class LaterBlock implements Block {
+  readonly look: BlockLook;
+  readonly from: number;
+  readonly to: number;
+  readonly starts: readonly number[];
+  readonly #drawing: Later;
+
+  constructor(look: BlockLook, from: number, to: number, starts: readonly number[], drawing: Later) {
+    this.look = look;
+    this.from = from;
+    this.to = to;
+    this.starts = starts;
+    this.#drawing = drawing;
+  }
+
+  get drawn(): boolean {
+    return this.#drawing.made !== undefined;
+  }
+
+  get key(): string {
+    return this.#drawn().key;
+  }
+
+  get outer(): readonly Decoration[] {
+    return this.#drawn().outer;
+  }
+
+  get inner(): DecorationSet {
+    return this.#drawn().inner;
+  }
+
+  /** This block moved along, sharing its drawing. */
+  moved(look: BlockLook, from: number, to: number): LaterBlock {
+    return new LaterBlock(look, from, to, this.starts, this.#drawing);
+  }
+
+  #drawn(): Drawing {
+    const drawing = this.#drawing;
+    drawing.made ??= drawing.make();
+    return drawing.made;
+  }
+}
+
+/** Places a block, and leaves drawing it for when the drawing is asked for. */
+export function drawLater(doc: Node, look: BlockLook, selection: Range | null, context: DrawContext): Block {
+  const { from, to, starts } = place(doc, look);
+  return new LaterBlock(look, from, to, starts, {
+    make: () => decorate(doc, look, from, to, starts, selection, context),
+  });
+}
+
 /** Draws a block again where it already is, for another selection. */
 export function redrawBlock(doc: Node, block: Block, selection: Range | null, context: DrawContext): Block {
   const { look, from, to, starts } = block;
@@ -127,16 +193,15 @@ export function redrawBlock(doc: Node, block: Block, selection: Range | null, co
 export function shiftBlock(block: Block, chars: number, lines: number): Block {
   if (chars === 0 && lines === 0) return block;
   const { look } = block;
-  return {
-    ...block,
-    look: {
-      range: { from: look.range.from + chars, to: look.range.to + chars },
-      line: look.line + lines,
-      look: look.look,
-    },
-    from: block.from + chars + lines,
-    to: block.to + chars + lines,
+  const moved: BlockLook = {
+    range: { from: look.range.from + chars, to: look.range.to + chars },
+    line: look.line + lines,
+    look: look.look,
   };
+  const from = block.from + chars + lines;
+  const to = block.to + chars + lines;
+  if (block instanceof LaterBlock) return block.moved(moved, from, to);
+  return { ...block, look: moved, from, to };
 }
 
 function decorate(
