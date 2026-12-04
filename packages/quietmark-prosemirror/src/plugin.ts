@@ -608,6 +608,20 @@ function firstShown(view: EditorView, shown: Shown): { pos: number; top: number 
 }
 
 /**
+ * Notes where the first line `shown` starts on screen, and returns what
+ * scrolls it back there once lines have drawn, unless the text changed.
+ */
+function holdFirstLine(view: EditorView, shown: Shown): () => void {
+  const first = firstShown(view, shown);
+  const { doc } = view.state;
+  return () => {
+    if (!first || view.state.doc !== doc) return;
+    const top = lineTop(view, first.pos);
+    if (top !== null && Math.abs(top - first.top) >= 0.5) scrollEditor(view, top - first.top);
+  };
+}
+
+/**
  * Scrolls what scrolls the editor, the nearest box that does or else the
  * page, by `by`. Browsers keep whole pixels, and some drop the rest rather
  * than round it, so this rounds.
@@ -1009,34 +1023,42 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         // A browser keeps its place through that only while the line it keeps
         // to isn't drawn again, and here it often is, so the first line on
         // screen is held where it was.
-        const first = firstShown(view, shown);
-        const { doc } = view.state;
+        const putBack = holdFirstLine(view, shown);
         ask(span);
-        if (!first || view.state.doc !== doc) return;
-        const top = lineTop(view, first.pos);
-        if (top !== null && Math.abs(top - first.top) >= 0.5) scrollEditor(view, top - first.top);
+        putBack();
+      };
+      /** Draws stale pieces until `end`, and says whether any are left to draw. */
+      const drawPieces = (end: number): boolean => {
+        for (;;) {
+          const stale = staleOf();
+          const drawn = quietmarkKey.getState(view.state);
+          if (!drawn || stale.spans.length === 0) return false;
+          ask(nextPiece(view.state.doc, drawn.blocks, stale, view.state.selection.head));
+          // An app that keeps its own state may not take the transaction;
+          // the next update starts again.
+          if (staleOf() === stale) return false;
+          if (performance.now() >= end) return true;
+        }
       };
       const drain = () => {
         drainer = null;
-        if (view.isDestroyed) return;
+        if (view.isDestroyed || staleOf().spans.length === 0) return;
         const resting = view.composing ? BUSY_MS : edited + BUSY_MS - performance.now();
         if (resting > 0) {
           drainer = setTimeout(drain, resting);
           return;
         }
-        const end = performance.now() + SLICE_MS;
-        for (;;) {
-          const stale = staleOf();
-          const drawn = quietmarkKey.getState(view.state);
-          if (!drawn || stale.spans.length === 0) return;
-          ask(nextPiece(view.state.doc, drawn.blocks, stale, view.state.selection.head));
-          // An app that keeps its own state may not take the transaction;
-          // the next update starts again.
-          if (staleOf() === stale) return;
-          if (performance.now() >= end) break;
-        }
+        // Pieces above the screen change how tall the text above it is too.
+        // A browser without scroll anchoring leaves that to ProseMirror, which
+        // keeps its place after each piece only to the whole pixel, so a slice
+        // of several pieces could slip a pixel or two. The first line on
+        // screen is held across the slice.
+        const shown = shownPart(view);
+        const putBack = shown ? holdFirstLine(view, shown) : null;
+        const more = drawPieces(performance.now() + SLICE_MS);
+        putBack?.();
         // Each piece's update may have asked for the next slice already.
-        drainer ??= setTimeout(drain, FRAME_MS);
+        if (more) drainer ??= setTimeout(drain, FRAME_MS);
       };
       const scrolled = () => {
         if (frame !== null || staleOf().spans.length === 0) return;
