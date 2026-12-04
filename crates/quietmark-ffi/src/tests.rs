@@ -457,6 +457,34 @@ fn a_leaf_directive_draws_as_a_block_in_utf16() {
 }
 
 #[test]
+fn directives_read_as_the_look_gives_them() {
+    let text = "😀 :abbr[HT] and :abbr[X]\n\n::video[Intro]{src=a.mp4}\n\n```\n:abbr[no]\n```\n\n:::card{n=1}\nbody :abbr[in]\n:::\n";
+    let document = Document::new(
+        text.into(),
+        drawing(&[
+            ("abbr", &[Form::Text]),
+            ("video", &[Form::Leaf]),
+            ("card", &[Form::Container]),
+        ]),
+    );
+    let whole = directives(&document.look());
+    assert_eq!(
+        whole.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+        ["abbr", "abbr", "video", "card", "abbr"]
+    );
+    assert_eq!(document.directives(), whole);
+    // Each block's own count from its start, and add up to the whole.
+    let mut joined = Vec::new();
+    for (index, block) in document.blocks().iter().enumerate() {
+        let own = document.block_directives(index as u32);
+        assert_eq!(own, directives(&document.block_look(index as u32).unwrap()));
+        joined.extend(own.into_iter().map(|d| moved(d, block.range.from)));
+    }
+    assert_eq!(joined, whole);
+    assert_eq!(document.block_directives(99), Vec::new());
+}
+
+#[test]
 fn a_mark_moves_snaps_and_widens_in_utf16() {
     let document = Document::new("😀 a @main.rs b".into(), note_options());
     document.set_marks(vec![Mark {
