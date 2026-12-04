@@ -101,8 +101,7 @@ export function directiveData(directive: Directive, text: string): DirectiveData
     form: directive.form,
     range: local(directive.range),
     label: label ? { text: label.text, range: local(label.range) } : null,
-    // The module leaves out what is missing; the data says null.
-    attributes: { id: attributes.id ?? null, classes: attributes.classes, pairs: attributes.pairs },
+    attributes: { id: attributes.id, classes: attributes.classes, pairs: attributes.pairs },
     rawAttributes: directive.rawAttributes,
     body: body ? local(body) : null,
     caret: directive.caret - base,
