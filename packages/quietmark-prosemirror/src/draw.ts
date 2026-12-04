@@ -21,8 +21,10 @@ import type { Node } from "prosemirror-model";
 import { Decoration, DecorationSet } from "prosemirror-view";
 import {
   Claims,
+  type DirectiveData,
   type DirectiveRegistry,
   type DirectiveSlot,
+  type DirectiveSpec,
   type DirectiveSpecs,
   directiveBlockWidget,
   directiveData,
@@ -171,6 +173,96 @@ export function drawBlock(
   return { look, from, to, starts, ...decorate(doc, look, from, to, starts, selection, context, drawing) };
 }
 
+type Drawn = Pick<Block, "key" | "outer" | "inner">;
+
+/** A drawing made once, when first asked for. */
+interface Later {
+  made?: Drawn;
+  make: () => Drawn;
+}
+
+/**
+ * A block placed now and drawn the first time its drawing is asked for.
+ * The drawing counts from the block's start and the block's lines move
+ * only as a whole, so it's the same wherever the block has moved to by
+ * then. A block is drawn later only while the selection doesn't touch
+ * it, which draws it as no selection would.
+ *
+ * Its directives are taken back when it's placed, so each keeps who it is
+ * and the ones that left go at once, and the drawing gives each the same
+ * place when it's made.
+ */
+export class LaterBlock implements Block {
+  readonly look: BlockLook;
+  readonly from: number;
+  readonly to: number;
+  readonly starts: readonly number[];
+  readonly directives: readonly DirectiveSlot[];
+  readonly #drawing: Later;
+
+  constructor(
+    look: BlockLook,
+    from: number,
+    to: number,
+    starts: readonly number[],
+    directives: readonly DirectiveSlot[],
+    drawing: Later,
+  ) {
+    this.look = look;
+    this.from = from;
+    this.to = to;
+    this.starts = starts;
+    this.directives = directives;
+    this.#drawing = drawing;
+  }
+
+  get drawn(): boolean {
+    return this.#drawing.made !== undefined;
+  }
+
+  get key(): string {
+    return this.#drawn().key;
+  }
+
+  get outer(): readonly Decoration[] {
+    return this.#drawn().outer;
+  }
+
+  get inner(): DecorationSet {
+    return this.#drawn().inner;
+  }
+
+  /** This block moved along, sharing its drawing. */
+  moved(look: BlockLook, from: number, to: number): LaterBlock {
+    return new LaterBlock(look, from, to, this.starts, this.directives, this.#drawing);
+  }
+
+  #drawn(): Drawn {
+    const drawing = this.#drawing;
+    drawing.made ??= drawing.make();
+    return drawing.made;
+  }
+}
+
+/** Places a block, and leaves drawing it for when the drawing is asked for. */
+export function drawLater(
+  doc: Node,
+  look: BlockLook,
+  selection: Range | null,
+  context: DrawContext,
+  drawing: Drawing = {},
+): Block {
+  const { from, to, starts } = place(doc, look);
+  const directives = claimDirectives(doc, look, from, to, starts, context, drawing.claims ?? new Claims());
+  const { marks } = drawing;
+  return new LaterBlock(look, from, to, starts, directives, {
+    make: () => {
+      const claims = ownClaims(from, directives);
+      return decorate(doc, look, from, to, starts, selection, context, { claims, marks });
+    },
+  });
+}
+
 /** Draws a block again where it already is, for another selection. */
 export function redrawBlock(
   doc: Node,
@@ -188,16 +280,15 @@ export function redrawBlock(
 export function shiftBlock(block: Block, chars: number, lines: number): Block {
   if (chars === 0 && lines === 0) return block;
   const { look } = block;
-  return {
-    ...block,
-    look: {
-      range: { from: look.range.from + chars, to: look.range.to + chars },
-      line: look.line + lines,
-      look: look.look,
-    },
-    from: block.from + chars + lines,
-    to: block.to + chars + lines,
+  const moved: BlockLook = {
+    range: { from: look.range.from + chars, to: look.range.to + chars },
+    line: look.line + lines,
+    look: look.look,
   };
+  const from = block.from + chars + lines;
+  const to = block.to + chars + lines;
+  if (block instanceof LaterBlock) return block.moved(moved, from, to);
+  return { ...block, look: moved, from, to };
 }
 
 function decorate(
@@ -211,11 +302,10 @@ function decorate(
   given: Drawing,
 ): { key: string; outer: Decoration[]; inner: DecorationSet; directives: DirectiveSlot[] } {
   const { look } = block;
-  // The block on its own, so a position in it is its offset plus its line.
-  const own = doc.type.create(null, doc.content.cut(from, to));
+  const own = ownOf(doc, from, to);
   let ownText: string | undefined;
   const text = () => (ownText ??= textBetween(own, 0, own.content.size));
-  const posOf = (offset: number) => offset + lineOf(starts, offset) + 1;
+  const posOf = (offset: number) => posIn(starts, offset);
   const lineStart = (line: number) => (starts[line] ?? 0) + line;
   const at = within(block, selection);
   const inner: Decoration[] = [];
@@ -237,17 +327,8 @@ function decorate(
 
   // Each directive the app draws keeps who it is, whether it draws now or
   // shows its source, so its widget comes back as the same one.
-  const claims = given.claims ?? new Claims();
   const directives: DirectiveSlot[] = [];
-  const claim = (directive: Directive) => {
-    const spec = specFor(context.directives, directive);
-    if (!spec) return undefined;
-    const pos = posOf(directive.range.from);
-    const data = directiveData(directive, text());
-    const slot = claims.take(directive.name, directive.form, from + pos, pos, JSON.stringify(data));
-    directives.push(slot);
-    return { slot, data, spec };
-  };
+  const claim = claimer(from, starts, text, context, given.claims ?? new Claims(), directives);
 
   const drawn = new Set<number>();
   const folded = new Set<number>();
@@ -365,6 +446,72 @@ function decorate(
   }
   outer.sort((a, b) => a.from - b.from || a.to - b.to);
   return { key, outer, inner: DecorationSet.create(own, inner), directives };
+}
+
+/** A block's lines on their own, so a position in it is its offset plus its line. */
+function ownOf(doc: Node, from: number, to: number): Node {
+  return doc.type.create(null, doc.content.cut(from, to));
+}
+
+/** Where an offset in a block is in the block's own lines. */
+function posIn(starts: readonly number[], offset: number): number {
+  return offset + lineOf(starts, offset) + 1;
+}
+
+/** A directive the app draws: who it is, what it reads, and what draws it. */
+interface Claimed {
+  slot: DirectiveSlot;
+  data: DirectiveData;
+  spec: DirectiveSpec;
+}
+
+/**
+ * Takes a directive of the block placed at `from` back from `claims`, or
+ * gives it a new place if it wasn't there, and notes it in `slots`. `text`
+ * is the block's own text.
+ */
+function claimer(
+  from: number,
+  starts: readonly number[],
+  text: () => string,
+  context: DrawContext,
+  claims: Claims,
+  slots: DirectiveSlot[],
+): (directive: Directive) => Claimed | undefined {
+  return (directive) => {
+    const spec = specFor(context.directives, directive);
+    if (!spec) return undefined;
+    const pos = posIn(starts, directive.range.from);
+    const data = directiveData(directive, text());
+    const slot = claims.take(directive.name, directive.form, from + pos, pos, JSON.stringify(data));
+    slots.push(slot);
+    return { slot, data, spec };
+  };
+}
+
+/** The directives the app draws in a block, in the order drawing it takes them. */
+function claimDirectives(
+  doc: Node,
+  block: BlockLook,
+  from: number,
+  to: number,
+  starts: readonly number[],
+  context: DrawContext,
+  claims: Claims,
+): DirectiveSlot[] {
+  const slots: DirectiveSlot[] = [];
+  if (context.directives.size === 0) return slots;
+  let text: string | undefined;
+  const own = () => {
+    const node = ownOf(doc, from, to);
+    return textBetween(node, 0, node.content.size);
+  };
+  const claim = claimer(from, starts, () => (text ??= own()), context, claims, slots);
+  for (const { glyph } of block.look.markers) {
+    if (glyph?.kind === "block" && glyph.block.kind === "directive") claim(glyph.block.directive);
+    else if (glyph?.kind === "directive") claim(glyph.directive);
+  }
+  return slots;
 }
 
 /** The index of the first mark that ends after `offset`, by halving. */

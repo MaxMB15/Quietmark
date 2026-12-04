@@ -9,8 +9,13 @@
 // The others keep their drawing and move along. A selection that moves
 // draws again only the blocks it left or entered, and of those only the
 // ones where a marker shows or hides.
+//
+// A change that makes much of the text read differently, as a fence opened
+// near the top of a long note does, draws the lines near it at once. The
+// rest keep their old drawing until the lines on screen are drawn, right
+// after the change, and the others a slice at a time once the typing rests.
 
-import { type Changed, Document, type Mark, type Range, shows, touches } from "quietmark";
+import { type BlockLook, type Changed, Document, type Mark, type Range, shows, touches } from "quietmark";
 import type { Node } from "prosemirror-model";
 import { type Command, type EditorState, Plugin, TextSelection, type Transaction } from "prosemirror-state";
 import type { Mapping } from "prosemirror-transform";
@@ -43,14 +48,38 @@ import {
   type DrawContext,
   blocksTouching,
   drawBlock,
+  drawLater,
   redrawBlock,
   shiftBlock,
   showingKey,
   within,
 } from "./draw.js";
 import { offsetAt, posAt, sliceOf, textBetween, textLength, textOf } from "./schema.js";
+import {
+  NONE,
+  type Span,
+  type Stale,
+  addStale,
+  freshen,
+  freshenKey,
+  joined,
+  mapStale,
+  minus,
+  near,
+  nextPiece,
+  oldPieces,
+  overlaps,
+  pacing,
+  snap,
+  staleAt,
+} from "./stale.js";
 
 const HELD_MS = 250;
+// Stale lines wait until the typing rests this long, then draw in slices of
+// at most this many milliseconds, a frame apart.
+const BUSY_MS = 100;
+const SLICE_MS = 6;
+const FRAME_MS = 16;
 const SAFE_LINK = /^(https?:|mailto:)/i;
 
 /** The range of the new document a transaction changed, or null. */
@@ -88,14 +117,23 @@ function offerDirectives(claims: Claims, block: Block | undefined, mapping?: Map
   }
 }
 
+/** Where line `pos` is on opens, or with `end`, where it closes. */
+function lineEdge(doc: Node, pos: number, end: boolean): number {
+  const $pos = doc.resolve(pos);
+  if ($pos.depth === 0) return pos;
+  return end ? $pos.after(1) : $pos.before(1);
+}
+
 /**
- * What reading a change gives: the blocks, the marks, what's left to trim,
- * and whether the core took in the mark the change inserts. `left` is the
- * marks the change left before that mark went in, and `removed` the ones it
- * took, placed by the text that stands in for them now.
+ * What reading a change gives: the blocks, the lines left to draw, the
+ * marks, what's left to trim, and whether the core took in the mark the
+ * change inserts. `left` is the marks the change left before that mark went
+ * in, and `removed` the ones it took, placed by the text that stands in for
+ * them now.
  */
 interface Read {
   blocks: Block[];
+  stale: Stale;
   marks: readonly Mark[];
   left: readonly Mark[];
   removed: PlacedMark[];
@@ -103,11 +141,34 @@ interface Read {
   marked: boolean;
 }
 
+/** The looks of the blocks a change added, and of the ones it read again. */
+interface Looks {
+  added: readonly BlockLook[];
+  reread: readonly (BlockLook | undefined)[];
+}
+
+function looksOf(core: Document, changed: Changed): Looks {
+  return {
+    added: core.blocks(changed.at, changed.at + changed.added),
+    reread: changed.reread.map((index) => core.block(index)),
+  };
+}
+
+/** How many characters of the text read differently, by `looks`. */
+function sizeOf(looks: Looks): number {
+  const first = looks.added[0];
+  const last = looks.added.at(-1);
+  let size = first && last ? last.range.to - first.range.from : 0;
+  for (const look of looks.reread) if (look) size += look.range.to - look.range.from;
+  return size;
+}
+
 /**
  * The blocks after the core reported `changed`: the ones before it as they
  * were, the ones it read again drawn anew, and the ones after it moved by
  * `chars` characters and `lines` lines. `mapping` takes the old blocks'
- * positions to the new document's, when the text changed.
+ * positions to the new document's, when the text changed. With `later`,
+ * the new blocks are placed now and drawn when first shown.
  */
 function redraw(
   drawn: QuietmarkState,
@@ -117,35 +178,105 @@ function redraw(
   selection: Range | null,
   marks: readonly Mark[],
   moved: { mapping: Mapping; chars: number; lines: number } | null,
+  looks: Looks = looksOf(drawn.core, changed),
+  later = false,
 ): Block[] {
-  const { core, context } = drawn;
-  const { at, removed, added, reread } = changed;
+  const { context } = drawn;
+  const { at, removed, reread } = changed;
   const claims = new Claims();
   for (let index = at; index < at + removed; index++) offerDirectives(claims, old[index], moved?.mapping);
-  const blocks: Block[] = old.slice(0, at);
-  const looks = core.blocks(at, at + added);
+  // The added blocks' looks hold their places until they're drawn, after
+  // the blocks read again are offered, which are counted after them.
+  const blocks = old.slice(0, at) as Block[];
   const fresh = blocks.length;
+  for (const look of looks.added) blocks.push(look as unknown as Block);
   for (let index = at + removed; index < old.length; index++) {
     const block = old[index];
     if (block) blocks.push(moved ? shiftBlock(block, moved.chars, moved.lines) : block);
   }
-  blocks.splice(fresh, 0, ...(looks as unknown as Block[]));
   for (const index of reread) offerDirectives(claims, blocks[index]);
+  const draw = later ? drawLater : drawBlock;
   const drawing = { claims, marks };
-  looks.forEach((look, offset) => {
-    blocks[fresh + offset] = drawBlock(doc, look, selection, context, drawing);
+  looks.added.forEach((look, offset) => {
+    blocks[fresh + offset] = draw(doc, look, selection, context, drawing);
   });
-  for (const index of reread) {
-    const look = core.block(index);
-    if (look) blocks[index] = drawBlock(doc, look, selection, context, drawing);
-  }
+  reread.forEach((index, place) => {
+    const look = looks.reread[place];
+    if (look) blocks[index] = draw(doc, look, selection, context, drawing);
+  });
   context.registry.drop(claims.left());
   return blocks;
 }
 
 /**
- * `blocks` with each block that holds a mark in only one of `before` and
- * `after` drawn anew, unless it is new since `prior`. The core names the
+ * The lines left to draw after a change that rewrote `replaced` of the old
+ * text and gave `blocks`. With `long`, the lines it made read differently
+ * keep showing what they showed, past the ones around `end`; without, the
+ * ones left from before stay left unless it drew them.
+ */
+function staleAfter(
+  drawn: QuietmarkState,
+  tr: Transaction,
+  blocks: readonly Block[],
+  changed: Changed,
+  replaced: Range,
+  long: boolean,
+  end: number,
+): Stale {
+  const was = drawn.decorations.stale;
+  if (!long && was.spans.length === 0) return NONE;
+  const { before, doc } = tr;
+  const { at, added, reread } = changed;
+  // The lines the change rewrote, which open at `rewrote` before and after
+  // it and close at `closed` before it.
+  const rewrote = lineEdge(doc, posAt(doc, replaced.from), false);
+  const closed = lineEdge(before, posAt(before, replaced.to), true);
+  const delta = doc.content.size - before.content.size;
+  const rewritten: Span = { from: rewrote, to: closed + delta };
+  const dirty = joined([
+    rewritten,
+    ...(added > 0 ? [{ from: blocks[at]?.from ?? 0, to: blocks[at + added - 1]?.to ?? 0 }] : []),
+    ...reread.map((index) => ({ from: blocks[index]?.from ?? 0, to: blocks[index]?.to ?? 0 })),
+  ]);
+  let stale = mapStale(was, rewrote, closed, delta);
+  if (!long) {
+    for (const span of dirty) stale = freshen(stale, span);
+    return stale;
+  }
+  // Lines that read differently now keep showing what they showed, until
+  // they're drawn: an old block's drawing, or a piece they already had.
+  const kept = minus(minus(dirty, stale.spans), [rewritten]);
+  const pieces = kept.flatMap((part) => oldPieces(drawn.blocks, part, rewrote, delta));
+  stale = addStale(stale, dirty, pieces);
+  return freshen(stale, near(doc, blocks, end));
+}
+
+/**
+ * `stale` with the lines of each of `marks` in `doc` drawn, so a mark that
+ * came or went shows so at once. Its block is drawn already.
+ */
+function freshenMarks(stale: Stale, doc: Node, blocks: readonly Block[], marks: readonly Mark[]): Stale {
+  let out = stale;
+  for (const mark of marks) {
+    if (out.spans.length === 0) break;
+    out = freshen(out, snap(doc, blocks, { from: posAt(doc, mark.range.from), to: posAt(doc, mark.range.to) }));
+  }
+  return out;
+}
+
+/** The marks in only one of `before` and `after`. */
+function marksDiffering(before: readonly Mark[], after: readonly Mark[]): Mark[] {
+  if (before === after) return [];
+  const keyOf = (mark: Mark) => `${mark.range.from}:${mark.range.to}:${mark.kind}:${mark.id}`;
+  const was = new Set(before.map(keyOf));
+  const now = new Set(after.map(keyOf));
+  return [...before.filter((mark) => !now.has(keyOf(mark))), ...after.filter((mark) => !was.has(keyOf(mark)))];
+}
+
+/**
+ * `blocks` with each block that holds a mark of `differ`, the ones in only
+ * one of the marks before and `after`, drawn anew, unless it is new since
+ * `prior`. The core names the
  * blocks that read differently, and a mark over plain text reads the same,
  * but the editor draws each mark itself.
  */
@@ -155,20 +286,16 @@ function redrawMarked(
   prior: readonly Block[],
   blocks: readonly Block[],
   selection: Range | null,
-  before: readonly Mark[],
+  differ: readonly Mark[],
   after: readonly Mark[],
 ): readonly Block[] {
-  const keyOf = (mark: Mark) => `${mark.range.from}:${mark.range.to}:${mark.kind}:${mark.id}`;
-  const was = new Set(before.map(keyOf));
-  const now = new Set(after.map(keyOf));
-  const differ = [...before.filter((mark) => !now.has(keyOf(mark))), ...after.filter((mark) => !was.has(keyOf(mark)))];
   if (differ.length === 0) return blocks;
-  const stale = new Set(prior);
+  const kept = new Set(prior);
   const reread = new Set<number>();
   for (const mark of differ) {
     for (const index of blocksTouching(blocks, mark.range)) {
       const block = blocks[index];
-      if (block && stale.has(block)) reread.add(index);
+      if (block && kept.has(block)) reread.add(index);
     }
   }
   if (reread.size === 0) return blocks;
@@ -247,7 +374,14 @@ function placeTaken(before: Node, taken: readonly Mark[], replaced: Range, stret
 }
 
 /**
- * Gives the core a transaction's change and returns the blocks after it.
+ * Gives the core a transaction's change and returns the blocks after it:
+ * the ones before the change as they were, the ones the core read again
+ * drawn anew, and the ones after it moved along.
+ *
+ * A change that makes more than a few pages read differently draws the
+ * lines near it now and leaves the rest stale, showing their old drawing,
+ * for the view to draw a piece at a time. Its new blocks are drawn when
+ * first shown.
  *
  * An edit that reaches into a mark takes the whole mark, but the editor
  * made only the edit. The core is given the edit widened over the mark,
@@ -279,7 +413,7 @@ function readChange(drawn: QuietmarkState, tr: Transaction, selection: Range | n
     const blocks = redrawAll(drawn, doc, drawn.blocks, selection, kept, tr.mapping);
     const whole = { from: 0, to: textLength(before) };
     const removed = placeTaken(before, dropped, whole, { from: 0, to: doc.content.size });
-    return { blocks, marks: kept, left: kept, removed, trim: [], marked: false };
+    return { blocks, stale: NONE, marks: kept, left: kept, removed, trim: [], marked: false };
   }
   let insert = textBetween(doc, posAt(doc, fromOffset), posAt(doc, toBefore + chars));
   let replaced: Range = { from: fromOffset, to: toBefore };
@@ -320,9 +454,12 @@ function readChange(drawn: QuietmarkState, tr: Transaction, selection: Range | n
   }
   head.doc = doc;
   const lines = doc.childCount - before.childCount;
+  const looks = looksOf(core, changed);
+  const long = insert.length + sizeOf(looks) > pacing.threshold;
   const moved = { mapping: tr.mapping, chars, lines };
-  const blocks = redraw(drawn, doc, drawn.blocks, changed, selection, marks, moved);
-  return { blocks, marks, left, removed, trim, marked };
+  const blocks = redraw(drawn, doc, drawn.blocks, changed, selection, marks, moved, looks, long);
+  const stale = staleAfter(drawn, tr, blocks, changed, replaced, long, range.to);
+  return { blocks, stale, marks, left, removed, trim, marked };
 }
 
 /** Where ranges of text in a transaction's old document are in its new one. */
@@ -418,6 +555,29 @@ function stepIntoBlock(view: EditorView, up: boolean): boolean {
   const offset = block.look.range.from + (up ? marker.range.to : marker.range.from);
   view.dispatch(state.tr.setSelection(TextSelection.create(doc, posAt(doc, offset))).scrollIntoView());
   return true;
+}
+
+/**
+ * The lines on screen, with half a screen more on each side, or null when
+ * none are laid out.
+ */
+function shownSpan(view: EditorView): Span | null {
+  const box = view.dom.getBoundingClientRect();
+  let top = Math.max(box.top, 0);
+  let bottom = Math.min(box.bottom, window.innerHeight);
+  for (let node: HTMLElement | null = view.dom.parentElement; node; node = node.parentElement) {
+    if (getComputedStyle(node).overflowY === "visible") continue;
+    const clip = node.getBoundingClientRect();
+    top = Math.max(top, clip.top);
+    bottom = Math.min(bottom, clip.bottom);
+  }
+  if (bottom <= top || box.width <= 0) return null;
+  const margin = (bottom - top) / 2;
+  const left = box.left + box.width / 2;
+  const from = view.posAtCoords({ left, top: Math.max(box.top, top - margin) + 1 });
+  const to = view.posAtCoords({ left, top: Math.min(box.bottom, bottom + margin) - 1 });
+  if (!from || !to) return null;
+  return { from: Math.min(from.pos, to.pos), to: Math.max(from.pos, to.pos) + 1 };
 }
 
 const onMac = (): boolean =>
@@ -623,6 +783,7 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         // undo does. The plugin's own follow-up notes what's already done.
         const stepped = followUp ? null : steppedMarks(tr);
         let blocks = old.blocks;
+        let stale = old.decorations.stale;
         let { marks } = old;
         let trim: readonly Range[] = followUp ? [] : old.trim;
         let record: MarksRecord | null = followUp ? null : old.record;
@@ -634,6 +795,7 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           if (record) record = mapRecord(record, tr);
           read = readChange(old, tr, selection, meta?.mark ?? broughtBack(stepped));
           blocks = read.blocks;
+          stale = read.stale;
           marks = read.marks;
           marked = read.marked;
           if (read.trim.length > 0) trim = [...trim, ...read.trim];
@@ -645,6 +807,7 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           sync();
           old.core.setOptions(withDirectives(meta.options, specs) ?? {});
           blocks = redrawAll(old, state.doc, blocks, selection, marks);
+          stale = NONE;
         }
         let next = meta?.marks ?? (meta?.mark && !marked ? [...marks, meta.mark] : null);
         if (stepped) {
@@ -661,15 +824,25 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           if (changed.removed > 0 || changed.added > 0 || changed.reread.length > 0) {
             blocks = redraw(old, state.doc, blocks, changed, selection, marks, null);
           }
-          blocks = redrawMarked(old, state.doc, prior, blocks, selection, had, marks);
+          const differ = marksDiffering(had, marks);
+          blocks = redrawMarked(old, state.doc, prior, blocks, selection, differ, marks);
+          stale = freshenMarks(stale, state.doc, blocks, differ);
         }
         // An edit that changed the marks takes them into the history.
         if (read && !followUp && !stepped && tr.getMeta("addToHistory") !== false) {
           record = recordChange(record, read, marks, state.doc);
         }
         blocks = follow(blocks, state.doc, shown, selection, old.context, marks);
+        if (stale.spans.length > 0) {
+          const asked = tr.getMeta(freshenKey) as Span | undefined;
+          if (asked) stale = freshen(stale, snap(state.doc, blocks, asked));
+          // The lines around the caret draw as soon as it's on them.
+          const { head } = state.selection;
+          if (staleAt(stale, head)) stale = freshen(stale, near(state.doc, blocks, head));
+        }
         if (
           blocks === old.blocks &&
+          stale === old.decorations.stale &&
           sameRange(selection, old.selection) &&
           held === old.held &&
           focused === old.focused &&
@@ -681,7 +854,10 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         ) {
           return old;
         }
-        const decorations = blocks === old.blocks ? old.decorations : new BlockDecorations(blocks);
+        const decorations =
+          blocks === old.blocks && stale === old.decorations.stale
+            ? old.decorations
+            : new BlockDecorations(blocks, stale);
         return { ...old, blocks, decorations, selection, held, focused, reading, marks, trim, record, quiet };
       },
     },
@@ -764,18 +940,78 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
       queueMicrotask(() => {
         if (!view.isDestroyed && view.hasFocus()) tell(view, { focused: true });
       });
+
+      // Lines left stale by a long change: those on screen draw right after
+      // it, and the rest a slice at a time once the typing rests.
+      const staleOf = () => quietmarkKey.getState(view.state)?.decorations.stale ?? NONE;
+      const ask = (span: Span) => {
+        view.dispatch(view.state.tr.setMeta(freshenKey, span).setMeta("addToHistory", false));
+      };
+      let edited = 0;
+      let drainer: ReturnType<typeof setTimeout> | null = null;
+      let frame: number | null = null;
+      let shownAsked = false;
+      const drawShown = () => {
+        shownAsked = false;
+        frame = null;
+        // An input method's text isn't touched while it's composing; the
+        // change that ends it asks again.
+        if (view.isDestroyed || view.composing || staleOf().spans.length === 0) return;
+        const span = shownSpan(view);
+        if (span && overlaps(staleOf(), span)) ask(span);
+      };
+      const drain = () => {
+        drainer = null;
+        if (view.isDestroyed) return;
+        const resting = view.composing ? BUSY_MS : edited + BUSY_MS - performance.now();
+        if (resting > 0) {
+          drainer = setTimeout(drain, resting);
+          return;
+        }
+        const end = performance.now() + SLICE_MS;
+        for (;;) {
+          const stale = staleOf();
+          const drawn = quietmarkKey.getState(view.state);
+          if (!drawn || stale.spans.length === 0) return;
+          ask(nextPiece(view.state.doc, drawn.blocks, stale, view.state.selection.head));
+          // An app that keeps its own state may not take the transaction;
+          // the next update starts again.
+          if (staleOf() === stale) return;
+          if (performance.now() >= end) break;
+        }
+        // Each piece's update may have asked for the next slice already.
+        drainer ??= setTimeout(drain, FRAME_MS);
+      };
+      const scrolled = () => {
+        if (frame !== null || staleOf().spans.length === 0) return;
+        frame = requestAnimationFrame(drawShown);
+      };
+
       window.addEventListener("mouseup", letGo);
       // Dragging selected text ends with this, and no mouseup.
       window.addEventListener("dragend", letGo);
+      window.addEventListener("scroll", scrolled, { capture: true, passive: true });
       return {
         update: (_view, prev) => {
           checkEditable();
           report(prev);
+          if (staleOf().spans.length === 0) return;
+          if (view.state.doc !== prev.doc) {
+            edited = performance.now();
+            if (!shownAsked) {
+              shownAsked = true;
+              queueMicrotask(drawShown);
+            }
+          }
+          drainer ??= setTimeout(drain, FRAME_MS);
         },
         destroy: () => {
           stopTimer();
+          if (drainer !== null) clearTimeout(drainer);
+          if (frame !== null) cancelAnimationFrame(frame);
           window.removeEventListener("mouseup", letGo);
           window.removeEventListener("dragend", letGo);
+          window.removeEventListener("scroll", scrolled, { capture: true });
           context.registry.destroyAll();
         },
       };
