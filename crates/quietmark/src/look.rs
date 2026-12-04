@@ -26,8 +26,8 @@ use markdown::mdast::Node;
 use markdown::{Constructs, ParseOptions};
 
 use crate::{
-    Block, BlockKind, Definitions, Fence, FenceCode, Glyph, LineLook, Link, Look, Marker, Options,
-    Range, Span, SpanStyle, Table,
+    Block, BlockKind, Definitions, Fence, FenceCode, Form, Glyph, LineLook, Link, Look, Marker,
+    Options, Range, Span, SpanStyle, Table,
 };
 
 use lines::Lines;
@@ -269,10 +269,14 @@ fn parse(text: &str, options: &Options, prefix: &str, dollar: Option<u8>, after:
 }
 
 fn parse_options(options: &Options) -> ParseOptions {
+    // A form of directive reads only while the app draws a name in it, so
+    // a text without them reads as it always did.
     ParseOptions {
         constructs: Constructs {
             math_flow: options.math,
             math_text: options.math,
+            directive_leaf: options.draws_any(Form::Leaf),
+            directive_text: options.draws_any(Form::Text),
             ..Constructs::gfm()
         },
         ..ParseOptions::gfm()

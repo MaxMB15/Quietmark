@@ -15,8 +15,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use quietmark::{
-    BlockRule, DirectiveRule, Document, Edit, Form, Key, Look, Mark, Options, Range, key, look,
-    toggle_task, view,
+    BlockKind, BlockRule, Directive, DirectiveRule, Document, Edit, Form, Glyph, Key, Look, Mark,
+    Options, Range, key, look, toggle_task, view,
 };
 
 const CARET: char = '‸';
@@ -96,7 +96,15 @@ struct Step {
     line: usize,
 }
 
-const KINDS: [&str; 6] = ["options", "text", "view", "keys", "expect", "marks"];
+const KINDS: [&str; 7] = [
+    "options",
+    "text",
+    "view",
+    "keys",
+    "expect",
+    "marks",
+    "directives",
+];
 
 type Failure = (usize, String);
 
@@ -220,6 +228,14 @@ fn run(case: &Case) -> Result<(), Failure> {
                         for (mut from, how) in reached(text, &options) {
                             from.set_marks(marks.clone());
                             same_look(&from, &whole, *selection, how).map_err(fail)?;
+                        }
+                    }
+                    "directives" => {
+                        checks += 1;
+                        let whole = look(&mask(text, document.marks()), &options);
+                        let got = show_directives(text, &whole);
+                        if got != step.body {
+                            return Err(fail(differs("directives", &step.body, &got)));
                         }
                     }
                     "keys" => {
@@ -390,11 +406,27 @@ fn press(
     line: &str,
 ) -> Result<(), String> {
     let line = line.trim_end();
-    if let Some(typed) = line.strip_prefix("type ") {
-        let typed = typed
+    let unquote = |typed: &'_ str| -> String {
+        typed
             .strip_prefix('"')
             .and_then(|inner| inner.strip_suffix('"'))
-            .unwrap_or(typed);
+            .unwrap_or(typed)
+            .to_owned()
+    };
+    if let Some(rest) = line.strip_prefix("mark ") {
+        let mut words = rest.splitn(3, ' ');
+        let (Some(id), Some(kind), Some(inserted)) = (words.next(), words.next(), words.next())
+        else {
+            return Err(format!("a mark to insert it can't read: {line}"));
+        };
+        let inserted = unquote(inserted);
+        let range = document.widen(*selection);
+        document.insert_mark(*selection, id, kind, &inserted);
+        replace(text, selection, range, &inserted);
+        return in_step(text, document);
+    }
+    if let Some(typed) = line.strip_prefix("type ") {
+        let typed = unquote(typed);
         for char in typed.chars() {
             let range = document.widen(*selection);
             document.replace(range, char.encode_utf8(&mut [0; 4]));
@@ -523,6 +555,60 @@ fn show_marks(text: &str, marks: &[Mark]) -> String {
         .map(|mark| {
             let (from, to) = (chars(mark.range.from), chars(mark.range.to));
             format!("{} {from}..{to} {}", mark.id, mark.kind)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The directives a look draws, one per line in text order, as a
+/// `directives` fence writes them: form, name, range in characters, then
+/// the label in brackets, `#id`, each `.class` and each `key="value"`.
+fn show_directives(text: &str, look: &Look) -> String {
+    let mut found: Vec<&Directive> = look
+        .markers
+        .iter()
+        .filter_map(|marker| match &marker.glyph {
+            Some(Glyph::Directive(directive)) => Some(directive),
+            Some(Glyph::Block(block)) => match &block.kind {
+                BlockKind::Directive(directive) => Some(directive),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    found.sort_by_key(|directive| directive.range.from);
+    found.dedup_by_key(|directive| directive.range);
+    let chars = |at: usize| text[..at].chars().count();
+    let quoted = |value: &str| {
+        value
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+    };
+    found
+        .iter()
+        .map(|directive| {
+            let form = match directive.form {
+                Form::Container => "container",
+                Form::Leaf => "leaf",
+                Form::Text => "text",
+            };
+            let Range { from, to } = directive.range;
+            let mut line = format!("{form} {} {}..{}", directive.name, chars(from), chars(to));
+            if let Some(label) = &directive.label {
+                let _ = write!(line, " [{}]", label.text);
+            }
+            let attributes = &directive.attributes;
+            if let Some(id) = &attributes.id {
+                let _ = write!(line, " #{id}");
+            }
+            for class in &attributes.classes {
+                let _ = write!(line, " .{class}");
+            }
+            for (key, value) in &attributes.pairs {
+                let _ = write!(line, " {key}=\"{}\"", quoted(value));
+            }
+            line
         })
         .collect::<Vec<_>>()
         .join("\n")

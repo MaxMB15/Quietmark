@@ -197,7 +197,22 @@ impl Document {
             return Changed::default();
         }
         let range = self.widen(range);
-        self.map_marks(range, insert.len());
+        let marks = self.mapped_marks(&[(range, insert.len())]);
+        self.splice(range, insert, marks)
+    }
+
+    /// Replaces `range`, already widened over the marks it touches, with
+    /// `insert`, and takes `marks` as the marks after it.
+    fn splice(&mut self, range: Range, insert: &str, marks: Vec<Mark>) -> Changed {
+        // The new text's marks mask what it reads, and only the inserted
+        // bytes can differ from the masked text before.
+        let masked_insert = if marks.is_empty() {
+            None
+        } else {
+            self.masked.get_or_insert_with(|| self.text.clone());
+            Some(marks::mask_part(insert, range.from, &marks))
+        };
+        self.marks = marks;
         // A change on a block's first line can join it to the block before,
         // as an indent or a deleted blank line does, so the reading starts
         // at the block before that line.
@@ -216,20 +231,19 @@ impl Document {
         let removed_text = &source[range.from..range.to];
         let lines_removed = removed_text.bytes().filter(|&byte| byte == b'\n').count();
         let lines_added = insert.bytes().filter(|&byte| byte == b'\n').count();
+        let reads = masked_insert.as_deref().unwrap_or(insert);
         for byte in removed_text.bytes().filter(u8::is_ascii) {
             let count = &mut self.counts[usize::from(byte)];
             *count = count.saturating_sub(1);
         }
-        for byte in insert.bytes().filter(u8::is_ascii) {
+        for byte in reads.bytes().filter(u8::is_ascii) {
             let count = &mut self.counts[usize::from(byte)];
             *count = count.saturating_add(1);
         }
         self.text.replace_range(range.from..range.to, insert);
-        if let Some(masked) = &mut self.masked {
-            masked.replace_range(range.from..range.to, insert);
-        }
-        if self.marks.is_empty() {
-            self.masked = None;
+        match (&mut self.masked, &masked_insert) {
+            (Some(masked), Some(reads)) => masked.replace_range(range.from..range.to, reads),
+            _ => self.masked = None,
         }
         let old_dollar = self.dollar;
         self.dollar = reading::stand_in_of(&self.counts);
@@ -274,9 +288,9 @@ impl Document {
     /// or any edit whose changes are in order and don't overlap. One that
     /// isn't, or that is off the text, changes nothing.
     pub fn apply(&mut self, edit: &Edit) -> Changed {
-        let (Some(first), Some(last)) = (edit.changes.first(), edit.changes.last()) else {
+        if edit.changes.is_empty() {
             return Changed::default();
-        };
+        }
         let mut after = 0;
         for change in &edit.changes {
             if change.range.from < after || !self.valid(change.range) {
@@ -284,16 +298,34 @@ impl Document {
             }
             after = change.range.to;
         }
+        // Each change widens over the marks it touches, as `replace` does,
+        // and changes that then meet go as one.
+        let mut changes: Vec<(Range, String)> = Vec::with_capacity(edit.changes.len());
+        for change in &edit.changes {
+            let range = self.widen(change.range);
+            match changes.last_mut() {
+                Some((last, insert)) if range.from < last.to => {
+                    last.to = last.to.max(range.to);
+                    insert.push_str(&change.insert);
+                }
+                _ => changes.push((range, change.insert.clone())),
+            }
+        }
         // One change over all of them, with the text between them kept,
         // reads each block once however many lines the edit touches.
         let mut insert = String::new();
-        let mut at = first.range.from;
-        for change in &edit.changes {
-            insert.push_str(&self.text[at..change.range.from]);
-            insert.push_str(&change.insert);
-            at = change.range.to;
+        let mut at = changes[0].0.from;
+        for (range, inserted) in &changes {
+            insert.push_str(&self.text[at..range.from]);
+            insert.push_str(inserted);
+            at = range.to;
         }
-        self.replace(Range::new(first.range.from, last.range.to), &insert)
+        let ranges: Vec<(Range, usize)> = changes
+            .iter()
+            .map(|(range, inserted)| (*range, inserted.len()))
+            .collect();
+        let marks = self.mapped_marks(&ranges);
+        self.splice(Range::new(changes[0].0.from, at), &insert, marks)
     }
 
     fn valid(&self, range: Range) -> bool {

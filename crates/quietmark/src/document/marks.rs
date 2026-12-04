@@ -131,21 +131,59 @@ impl Document {
         })
     }
 
-    /// Moves the marks through a change that replaces `range`, widened as
-    /// [`Document::widen`] says, with `inserted` bytes: the ones after it
-    /// shift, and the ones it touches go.
-    pub(super) fn map_marks(&mut self, range: Range, inserted: usize) {
-        if self.marks.is_empty() {
-            return;
+    /// Replaces `selection` with `text` as a mark of `id` and `kind`, as a
+    /// view's `insertMark` does. The selection widens over the marks it
+    /// touches first, as [`Document::replace`] says, so the new mark starts
+    /// at [`Document::widen`]'s start and a caret after it goes there plus
+    /// the text's length. Empty text, or a selection off the text, changes
+    /// nothing.
+    pub fn insert_mark(&mut self, selection: Range, id: &str, kind: &str, text: &str) -> Changed {
+        if text.is_empty() || !self.valid(selection) {
+            return Changed::default();
         }
-        self.marks
-            .retain(|mark| mark.range.to <= range.from || mark.range.from >= range.to);
-        for mark in &mut self.marks {
-            if mark.range.from >= range.to {
-                mark.range.from = mark.range.from - range.len() + inserted;
-                mark.range.to = mark.range.to - range.len() + inserted;
+        let range = self.widen(selection);
+        let mut marks = self.mapped_marks(&[(range, text.len())]);
+        let at = marks.partition_point(|mark| mark.range.from < range.from);
+        marks.insert(
+            at,
+            Mark {
+                id: id.to_owned(),
+                range: Range::new(range.from, range.from + text.len()),
+                kind: kind.to_owned(),
+            },
+        );
+        self.splice(range, text, marks)
+    }
+
+    /// The marks after changes that each replace a range, already widened
+    /// as [`Document::widen`] says and in order, with so many bytes: the
+    /// ones a change touches go, and the rest move by what changed before
+    /// them.
+    pub(super) fn mapped_marks(&self, changes: &[(Range, usize)]) -> Vec<Mark> {
+        let mut marks = Vec::with_capacity(self.marks.len());
+        let mut changes = changes.iter().peekable();
+        let mut shift: isize = 0;
+        for mark in &self.marks {
+            while let Some((range, inserted)) =
+                changes.next_if(|(range, _)| range.to <= mark.range.from)
+            {
+                // A change that ends where the mark starts, such as text
+                // typed at its start, is before it.
+                shift += *inserted as isize - range.len() as isize;
             }
+            let touched = changes
+                .peek()
+                .is_some_and(|(range, _)| range.from < mark.range.to);
+            if touched {
+                continue;
+            }
+            let moved = |at: usize| at.wrapping_add_signed(shift);
+            marks.push(Mark {
+                range: Range::new(moved(mark.range.from), moved(mark.range.to)),
+                ..mark.clone()
+            });
         }
+        marks
     }
 
     /// The mark `at` is strictly inside.
@@ -167,14 +205,27 @@ impl Document {
 
 /// `text` with each byte of each mark but a line break masked.
 fn mask(text: &str, marks: &[Mark]) -> String {
-    let mut bytes = text.as_bytes().to_vec();
-    for mark in marks {
-        for byte in &mut bytes[mark.range.from..mark.range.to] {
+    mask_part(text, 0, marks)
+}
+
+/// `part`, which starts at `at` in a text with `marks`, with each byte of
+/// each mark but a line break masked.
+pub(super) fn mask_part(part: &str, at: usize, marks: &[Mark]) -> String {
+    let end = at + part.len();
+    let mut bytes = part.as_bytes().to_vec();
+    let first = marks.partition_point(|mark| mark.range.to <= at);
+    for mark in marks[first..]
+        .iter()
+        .take_while(|mark| mark.range.from < end)
+    {
+        let from = mark.range.from.max(at) - at;
+        let to = mark.range.to.min(end) - at;
+        for byte in &mut bytes[from..to] {
             if !matches!(*byte, b'\n' | b'\r') {
                 *byte = MASK;
             }
         }
     }
     // Every masked byte is ASCII, and a mark covers whole characters.
-    String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned())
+    String::from_utf8(bytes).unwrap_or_else(|_| part.to_owned())
 }
