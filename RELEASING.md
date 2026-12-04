@@ -108,6 +108,11 @@ for 2FA on each approval through a link to open in a browser. If an
 approval fails or its link expires, `scripts/release.sh --approve 0.2.0`
 tries again.
 
+A pre-release such as `scripts/release.sh 0.2.0-next.0` goes the same way,
+except that the tag sits on `dev` and `main` stays at the last release. npm
+gets it under the `next` tag, so `npm install quietmark` still gives the
+latest release and `quietmark@next` gives the pre-release.
+
 By hand, the steps are:
 
 1. Write the new version into every file, and commit:
