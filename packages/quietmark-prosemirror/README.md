@@ -393,9 +393,19 @@ const plugin = quietmark({
 
 `radius` takes pixels as a number, or any CSS length as a string.
 
-Undo and redo bring back text, never marks. Undo an edit that took a mark
-away and its text comes back plain. An app that wants the mark back sets
-it again.
+Undo brings a mark back with its text. Undo an edit that took a mark away,
+and the text and the mark come back, with the same id and kind. Redo takes
+the mark away again. Undo after `insertMark` takes the mark and its text
+away, and redo puts both back. A `setMarks` call is not an undo step, so
+undo never takes it back.
+
+The marks ride in the editor's history as a `MarksStep`, a step that
+changes the marks and leaves the text alone. The plugin adds one after
+each edit that changed the marks, in the same undo step. A transaction
+that holds only a `MarksStep` has `docChanged` set, though its `doc` is
+its `before`, so compare those two to tell whether the text changed. The
+step goes to and from JSON like any other, so collaboration sends it
+along.
 
 ## What the app hears
 
@@ -405,7 +415,11 @@ typing, a key, a paste, a drop, undo, redo or `insertMark`. Then
 move with no edit calls `onSelectionChange` alone. Mark trimming and caret
 snapping happen inside the same edit, so they never add a call.
 
-`setMarkdown` and `setMarks` come from the app, so neither calls them.
+`insertMark` comes from the app, but it stands for something the user
+did, such as picking a name from a list. It calls `onChange`, then
+`onSelectionChange`, as typing does. `setMarkdown` and `setMarks` call
+neither, and the `marks` option an editor starts with calls nothing.
+Undoing a `setMarkdown` is an edit like any undo, so the app hears it.
 
 ```ts
 import { quietmark } from "quietmark-prosemirror";
@@ -483,6 +497,7 @@ In TipTap, call `editor.setEditable(false)`.
 | `setMarkdown(text, marks?)` | A command that replaces the whole text, and the marks with `marks`, none by default. |
 | `insertMark(mark)` | A command that types `mark.text` over the selection and marks it with `mark.id` and `mark.kind`. |
 | `setMarks(marks)` | A command that replaces every mark. |
+| `MarksStep` | The step that carries a change to the marks through the history. It changes no text. |
 | `defineDirective(spec)` | A directive the page draws, typed. See [Directives](#directives). |
 | `editTransaction(state, edit, select?)` | The transaction for a core `Edit`. With `select`, on by default, the selection goes where the edit says. |
 | `schema` | The line schema. |

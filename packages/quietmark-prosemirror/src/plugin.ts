@@ -27,6 +27,16 @@ import {
   withDirectives,
 } from "./core.js";
 import { BlockDecorations } from "./decorations.js";
+import {
+  type MarksRecord,
+  MarksStep,
+  type PlacedMark,
+  type SteppedMarks,
+  applyStepped,
+  mapRecord,
+  markChanges,
+  steppedMarks,
+} from "./history.js";
 import { Claims, DirectiveRegistry, type DirectiveSpec } from "./directives.js";
 import {
   type Block,
@@ -80,11 +90,15 @@ function offerDirectives(claims: Claims, block: Block | undefined, mapping?: Map
 
 /**
  * What reading a change gives: the blocks, the marks, what's left to trim,
- * and whether the core took in the mark the change inserts.
+ * and whether the core took in the mark the change inserts. `left` is the
+ * marks the change left before that mark went in, and `removed` the ones it
+ * took, placed by the text that stands in for them now.
  */
 interface Read {
   blocks: Block[];
   marks: readonly Mark[];
+  left: readonly Mark[];
+  removed: PlacedMark[];
   trim: Range[];
   marked: boolean;
 }
@@ -165,19 +179,38 @@ export function mapMarks(marks: readonly Mark[], range: Range, inserted: number)
 
 /**
  * The marks after a transaction the core couldn't follow: each moved along,
- * and gone if the transaction changed any of its text.
+ * and gone if the transaction changed any of its text. The ones gone go in
+ * `dropped`.
  */
-function mapMarksThrough(marks: readonly Mark[], tr: Transaction): Mark[] {
+function mapMarksThrough(marks: readonly Mark[], tr: Transaction, dropped: Mark[]): Mark[] {
   const out: Mark[] = [];
   for (const mark of marks) {
     const from = tr.mapping.mapResult(posAt(tr.before, mark.range.from), 1);
     const to = tr.mapping.mapResult(posAt(tr.before, mark.range.to), -1);
-    if (from.deleted || to.deleted || to.pos <= from.pos) continue;
-    const range = { from: offsetAt(tr.doc, from.pos), to: offsetAt(tr.doc, to.pos) };
     const was = textBetween(tr.before, posAt(tr.before, mark.range.from), posAt(tr.before, mark.range.to));
-    if (textBetween(tr.doc, from.pos, to.pos) === was) out.push({ ...mark, range });
+    if (!from.deleted && !to.deleted && to.pos > from.pos && textBetween(tr.doc, from.pos, to.pos) === was) {
+      out.push({ ...mark, range: { from: offsetAt(tr.doc, from.pos), to: offsetAt(tr.doc, to.pos) } });
+    } else {
+      dropped.push(mark);
+    }
   }
   return out;
+}
+
+/**
+ * Marks a change took, placed for the history: `stretch` is the text that
+ * stands in for `replaced` of the old text, as positions in the new
+ * document, and each mark sits where it was in `replaced`.
+ */
+function placeTaken(before: Node, taken: readonly Mark[], replaced: Range, stretch: Range): PlacedMark[] {
+  return taken.map((mark) => ({
+    id: mark.id,
+    kind: mark.kind,
+    around: stretch,
+    span: replaced.to - replaced.from,
+    at: { from: mark.range.from - replaced.from, to: mark.range.to - replaced.from },
+    text: textBetween(before, posAt(before, mark.range.from), posAt(before, mark.range.to)),
+  }));
 }
 
 /**
@@ -204,17 +237,21 @@ function readChange(drawn: QuietmarkState, tr: Transaction, selection: Range | n
   if (!range || toBefore < fromOffset || toBefore + chars < fromOffset) {
     // The core holds some other text, or the change can't be told apart:
     // read it all.
-    const marks = mapMarksThrough(drawn.marks, tr);
+    const dropped: Mark[] = [];
+    const marks = mapMarksThrough(drawn.marks, tr, dropped);
     core.setText(textOf(doc));
     if (marks.length > 0) core.setMarks(marks);
     head.doc = doc;
     const kept = core.marks;
     const blocks = redrawAll(drawn, doc, drawn.blocks, selection, kept, tr.mapping);
-    return { blocks, marks: kept, trim: [], marked: false };
+    const whole = { from: 0, to: textLength(before) };
+    const removed = placeTaken(before, dropped, whole, { from: 0, to: doc.content.size });
+    return { blocks, marks: kept, left: kept, removed, trim: [], marked: false };
   }
   let insert = textBetween(doc, posAt(doc, fromOffset), posAt(doc, toBefore + chars));
   let replaced: Range = { from: fromOffset, to: toBefore };
   let marks = drawn.marks;
+  let removed: PlacedMark[] = [];
   const trim: Range[] = [];
   if (marks.length > 0) {
     const wide = core.widen(replaced);
@@ -227,8 +264,15 @@ function readChange(drawn: QuietmarkState, tr: Transaction, selection: Range | n
       insert = left + insert + right;
       replaced = wide;
     }
-    marks = mapMarks(marks, replaced, insert.length);
+    const kept = mapMarks(marks, replaced, insert.length);
+    if (kept.length < marks.length) {
+      const taken = marks.filter((each) => each.range.to > replaced.from && each.range.from < replaced.to);
+      const stretch = { from: posAt(doc, replaced.from), to: posAt(doc, replaced.from + insert.length) };
+      removed = placeTaken(before, taken, replaced, stretch);
+    }
+    marks = kept;
   }
+  const left = marks;
   const marked =
     mark !== undefined &&
     trim.length === 0 &&
@@ -244,7 +288,8 @@ function readChange(drawn: QuietmarkState, tr: Transaction, selection: Range | n
   head.doc = doc;
   const lines = doc.childCount - before.childCount;
   const moved = { mapping: tr.mapping, chars, lines };
-  return { blocks: redraw(drawn, doc, drawn.blocks, changed, selection, marks, moved), marks, trim, marked };
+  const blocks = redraw(drawn, doc, drawn.blocks, changed, selection, marks, moved);
+  return { blocks, marks, left, removed, trim, marked };
 }
 
 /** Where ranges of text in a transaction's old document are in its new one. */
@@ -421,19 +466,41 @@ function handleKey(view: EditorView, event: KeyboardEvent, options: QuietmarkOpt
   }
 }
 
+/** The one mark a transaction's steps bring back, if that's all they bring. */
+function broughtBack(stepped: SteppedMarks | null): Mark | undefined {
+  return stepped?.added.length === 1 ? stepped.added[0] : undefined;
+}
+
 /**
- * Takes away what an edit left of the marks it reached into, or moves a
- * selection end that fell inside a mark to the mark's nearer edge.
+ * `record` with what an edit did to the marks added: the ones `read` says
+ * it took, and the ones that went or came between what it left and `marks`.
+ */
+function recordChange(record: MarksRecord | null, read: Read, marks: readonly Mark[], doc: Node): MarksRecord | null {
+  const changes = marks === read.left ? null : markChanges(doc, read.left, marks);
+  const removed = changes ? [...read.removed, ...changes.removed] : read.removed;
+  const added = changes?.added ?? [];
+  if (removed.length === 0 && added.length === 0) return record;
+  if (!record) return { removed, added };
+  return { removed: [...record.removed, ...removed], added: [...record.added, ...added] };
+}
+
+/**
+ * Follows an edit that changed the marks: notes the change in the history,
+ * and takes away what the edit left of the marks it reached into. Otherwise
+ * moves a selection end that fell inside a mark to the mark's nearer edge.
  */
 function keepMarksWhole(state: EditorState): Transaction | null {
   const drawn = quietmarkKey.getState(state);
   if (!drawn) return null;
   const { doc } = state;
-  if (drawn.trim.length > 0) {
+  if (drawn.trim.length > 0 || drawn.record) {
     const { tr } = state;
+    // The marks' step goes first, while the text reads as the edit left it,
+    // so an undo runs it once the trimmed text is back.
+    if (drawn.record) tr.step(new MarksStep(drawn.record.removed, drawn.record.added));
     const ranges = [...drawn.trim].sort((a, b) => b.from - a.from);
     for (const range of ranges) tr.delete(posAt(tr.doc, range.from), posAt(tr.doc, range.to));
-    return tr.setMeta(quietmarkKey, { trimmed: true } satisfies QuietmarkMeta);
+    return tr.setMeta(quietmarkKey, { followUp: true } satisfies QuietmarkMeta);
   }
   if (drawn.marks.length === 0) return null;
   const { selection } = state;
@@ -495,6 +562,7 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           context,
           marks: core.marks,
           trim: [],
+          record: null,
           quiet: true,
         };
         drawn.blocks = redrawAll(drawn, state.doc, [], null, drawn.marks);
@@ -506,22 +574,31 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         const held = meta?.held ?? old.held;
         const focused = meta?.focused ?? old.focused;
         const reading = meta?.reading ?? old.reading;
+        // A step that changes only the marks leaves the text as it was.
+        const textChanged = tr.doc !== tr.before;
         // What the drawing showed, where it is in the new text.
-        const shown = old.selection && tr.docChanged ? mapSelection(old.selection, tr) : old.selection;
+        const shown = old.selection && textChanged ? mapSelection(old.selection, tr) : old.selection;
         // While a press is down the markers stay as they were, so the text
         // doesn't move under the pointer before it lets go.
         const selection = held ? shown : reading || !focused ? null : selectionOf(state);
         // A transaction the plugin appends belongs to the one before it.
         const appended = tr.getMeta("appendedTransaction") !== undefined;
         const quiet = meta?.quiet ?? (appended ? old.quiet : false);
+        const followUp = meta?.followUp === true;
+        // What marks the transaction's steps take away or bring back, as an
+        // undo does. The plugin's own follow-up notes what's already done.
+        const stepped = followUp ? null : steppedMarks(tr);
         let blocks = old.blocks;
         let { marks } = old;
-        let trim: readonly Range[] = meta?.trimmed ? [] : old.trim;
+        let trim: readonly Range[] = followUp ? [] : old.trim;
+        let record: MarksRecord | null = followUp ? null : old.record;
         // Whether the core took in the mark this transaction inserts.
         let marked = false;
-        if (tr.docChanged) {
+        let read: Read | null = null;
+        if (textChanged) {
           if (trim.length > 0) trim = mapRanges(trim, tr);
-          const read = readChange(old, tr, selection, meta?.mark);
+          if (record) record = mapRecord(record, tr);
+          read = readChange(old, tr, selection, meta?.mark ?? broughtBack(stepped));
           blocks = read.blocks;
           marks = read.marks;
           marked = read.marked;
@@ -535,14 +612,23 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           old.core.setOptions(withDirectives(meta.options, specs) ?? {});
           blocks = redrawAll(old, state.doc, blocks, selection, marks);
         }
-        if (meta?.marks || (meta?.mark && !marked)) {
+        let next = meta?.marks ?? (meta?.mark && !marked ? [...marks, meta.mark] : null);
+        if (stepped) {
+          const base = next ?? marks;
+          const after = applyStepped(base, stepped);
+          if (after !== base) next = after;
+        }
+        if (next) {
           sync();
-          const next = meta.marks ? [...meta.marks] : [...marks, meta.mark as Mark];
-          const changed = old.core.setMarks(next);
+          const changed = old.core.setMarks([...next]);
           marks = old.core.marks;
           if (changed.removed > 0 || changed.added > 0) {
             blocks = redraw(old, state.doc, blocks, changed, selection, marks, null);
           }
+        }
+        // An edit that changed the marks takes them into the history.
+        if (read && !followUp && !stepped && tr.getMeta("addToHistory") !== false) {
+          record = recordChange(record, read, marks, state.doc);
         }
         blocks = follow(blocks, state.doc, shown, selection, old.context, marks);
         if (
@@ -553,12 +639,13 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           reading === old.reading &&
           marks === old.marks &&
           trim === old.trim &&
+          record === old.record &&
           quiet === old.quiet
         ) {
           return old;
         }
         const decorations = blocks === old.blocks ? old.decorations : new BlockDecorations(blocks);
-        return { ...old, blocks, decorations, selection, held, focused, reading, marks, trim, quiet };
+        return { ...old, blocks, decorations, selection, held, focused, reading, marks, trim, record, quiet };
       },
     },
     // Marks stay whole: what an edit left of one goes, and the selection

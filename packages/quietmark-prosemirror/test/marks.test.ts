@@ -3,23 +3,27 @@
 
 // Marks: ranges of text the app names, such as a pill for a person. The
 // caret never stops inside one, an arrow steps over it, Backspace and Delete
-// take it whole, and an edit inside one takes it away as one undo step. The
-// app hears each edit once, and never hears its own changes.
+// take it whole, and an edit inside one takes it away as one undo step. Undo
+// brings a mark back with its text, and redo takes it again. The app hears
+// each edit once, and never hears its own changes.
 
 import { afterEach, describe, expect, test } from "vitest";
-import { redo, undo } from "prosemirror-history";
+import { closeHistory, redo, undo } from "prosemirror-history";
 import { TextSelection } from "prosemirror-state";
+import { Step } from "prosemirror-transform";
 import type { Mark, Range } from "quietmark";
 import {
   insertMark,
   insertText,
+  MarksStep,
+  pressKey,
   type QuietmarkChange,
   type QuietmarkOptions,
   quietmarkKey,
   setMarkdown,
   setMarks,
 } from "../src/index.js";
-import { posAt } from "../src/schema.js";
+import { posAt, schema } from "../src/schema.js";
 import { checkEditor, type Editor, makeEditor, press, select, textAndSelection, type } from "./editor.js";
 
 let editor: Editor | undefined;
@@ -204,8 +208,11 @@ describe("deleting", () => {
     expect(undo(view.state, view.dispatch)).toBe(true);
     checkEditor(editor!, "undone");
     expect(textAndSelection(view).text).toBe(TEXT);
+    expect(marksOf()).toEqual([ADA]);
     expect(redo(view.state, view.dispatch)).toBe(true);
+    checkEditor(editor!, "redone");
     expect(textAndSelection(view).text).toBe("Hello X, bye");
+    expect(marksOf()).toEqual([]);
   });
 
   test("typing over a selection that reaches into a mark takes the mark", () => {
@@ -301,6 +308,207 @@ describe("the app's commands", () => {
     setMarkdown("plain")(view.state, view.dispatch);
     expect(marksOf()).toEqual([]);
     expect(heard).toEqual([]);
+  });
+});
+
+describe("undo and redo", () => {
+  /** Undoes or redoes, and checks the editor after. */
+  const step = (command: typeof undo, where: string) => {
+    expect(command(editor!.view.state, editor!.view.dispatch), where).toBe(true);
+    checkEditor(editor!, where);
+  };
+  const drawn = () => all(".qm-mark").map((dom) => `${dom.dataset.markKind}:${dom.dataset.mark}:${dom.textContent}`);
+
+  test("Backspace's mark comes back with its text, the same id and kind", () => {
+    const { view } = open(TEXT, 9, [ADA]);
+    press(view, "Backspace");
+    expect(marksOf()).toEqual([]);
+    step(undo, "undone");
+    expect(textAndSelection(view)).toEqual(at(9));
+    expect(textAndSelection(view).text).toBe(TEXT);
+    expect(marksOf()).toEqual([ADA]);
+    expect(drawn()).toEqual(["pill:ada:Ada"]);
+    step(redo, "redone");
+    expect(textAndSelection(view)).toEqual({ text: "Hello , bye", selection: { from: 6, to: 6 } });
+    expect(marksOf()).toEqual([]);
+    expect(drawn()).toEqual([]);
+    step(undo, "undone again");
+    expect(marksOf()).toEqual([ADA]);
+  });
+
+  test("Delete's mark comes back, and goes again", () => {
+    const { view } = open(TEXT, 6, [ADA]);
+    press(view, "Delete");
+    step(undo, "undone");
+    expect(textAndSelection(view).text).toBe(TEXT);
+    expect(marksOf()).toEqual([ADA]);
+    step(redo, "redone");
+    expect(textAndSelection(view).text).toBe("Hello , bye");
+    expect(marksOf()).toEqual([]);
+  });
+
+  test("an edit inside a mark, with its trim, undoes to the mark", () => {
+    const { view } = open(TEXT, 14, [pill("x", 0, 5), ADA, pill("bye", 11, 14)]);
+    view.dispatch(view.state.tr.insertText("X", posAt(view.state.doc, 7)));
+    expect(marksOf()).toEqual([pill("x", 0, 5), pill("bye", 9, 12)]);
+    step(undo, "undone");
+    expect(textAndSelection(view).text).toBe(TEXT);
+    expect(marksOf()).toEqual([pill("x", 0, 5), ADA, pill("bye", 11, 14)]);
+    step(redo, "redone");
+    expect(textAndSelection(view).text).toBe("Hello X, bye");
+    expect(marksOf()).toEqual([pill("x", 0, 5), pill("bye", 9, 12)]);
+  });
+
+  test("a delete that reaches into a mark undoes to the mark", () => {
+    const { view } = open(TEXT, 14, [ADA]);
+    // Past the selection, as a drop might: "o Ad" goes, and the trim takes "a".
+    view.dispatch(view.state.tr.delete(posAt(view.state.doc, 4), posAt(view.state.doc, 8)));
+    expect(textAndSelection(view).text).toBe("Hell, bye");
+    step(undo, "undone");
+    expect(textAndSelection(view).text).toBe(TEXT);
+    expect(marksOf()).toEqual([ADA]);
+    step(redo, "redone");
+    expect(textAndSelection(view).text).toBe("Hell, bye");
+    expect(marksOf()).toEqual([]);
+  });
+
+  test("a selection over marks undoes to all of them", () => {
+    const { view } = open(TEXT, 14, [ADA, pill("bye", 11, 14)]);
+    select(view, { from: 4, to: 13 });
+    expect(textAndSelection(view).selection).toEqual({ from: 4, to: 14 });
+    press(view, "Backspace");
+    expect(textAndSelection(view).text).toBe("Hell");
+    step(undo, "undone");
+    expect(textAndSelection(view)).toEqual(at(4, 14));
+    expect(marksOf()).toEqual([ADA, pill("bye", 11, 14)]);
+    step(redo, "redone");
+    expect(textAndSelection(view).text).toBe("Hell");
+    expect(marksOf()).toEqual([]);
+  });
+
+  test("a line taken with its mark comes back on its line", () => {
+    const { view } = open("one\nHi Ada\nthree", 16, [pill("ada", 7, 10), pill("one", 0, 3)]);
+    view.dispatch(view.state.tr.delete(posAt(view.state.doc, 4), posAt(view.state.doc, 11)));
+    expect(textAndSelection(view).text).toBe("one\nthree");
+    expect(marksOf()).toEqual([pill("one", 0, 3)]);
+    step(undo, "undone");
+    expect(textAndSelection(view).text).toBe("one\nHi Ada\nthree");
+    expect(marksOf()).toEqual([pill("one", 0, 3), pill("ada", 7, 10)]);
+    step(redo, "redone");
+    expect(marksOf()).toEqual([pill("one", 0, 3)]);
+  });
+
+  test("insertMark undoes to the text it replaced, and redoes to the same mark", () => {
+    const { view } = open("Hi @ad", 6, []);
+    select(view, { from: 3, to: 6 });
+    insertMark({ id: "ada", kind: "pill", text: "Ada" })(view.state, view.dispatch);
+    step(undo, "undone");
+    expect(textAndSelection(view).text).toBe("Hi @ad");
+    expect(marksOf()).toEqual([]);
+    step(redo, "redone");
+    expect(textAndSelection(view)).toEqual({ text: "Hi Ada", selection: { from: 6, to: 6 } });
+    expect(marksOf()).toEqual([pill("ada", 3, 6)]);
+    expect(drawn()).toEqual(["pill:ada:Ada"]);
+  });
+
+  test("insertMark over a mark undoes to the mark it replaced", () => {
+    const { view } = open(TEXT, 14, [ADA]);
+    select(view, { from: 6, to: 9 });
+    insertMark({ id: "bob", kind: "person", text: "Bob" })(view.state, view.dispatch);
+    expect(marksOf()).toEqual([{ id: "bob", kind: "person", range: { from: 6, to: 9 } }]);
+    step(undo, "undone");
+    expect(textAndSelection(view).text).toBe(TEXT);
+    expect(marksOf()).toEqual([ADA]);
+    step(redo, "redone");
+    expect(textAndSelection(view).text).toBe("Hello Bob, bye");
+    expect(marksOf()).toEqual([{ id: "bob", kind: "person", range: { from: 6, to: 9 } }]);
+  });
+
+  test("each step undoes in turn: a mark inserted, then deleted", () => {
+    const { view } = open("Hi ", 3, []);
+    insertMark({ id: "ada", kind: "pill", text: "Ada" })(view.state, view.dispatch);
+    view.dispatch(closeHistory(view.state.tr));
+    press(view, "Backspace");
+    expect(textAndSelection(view).text).toBe("Hi ");
+    step(undo, "deleting undone");
+    expect(textAndSelection(view).text).toBe("Hi Ada");
+    expect(marksOf()).toEqual([pill("ada", 3, 6)]);
+    step(undo, "inserting undone");
+    expect(textAndSelection(view).text).toBe("Hi ");
+    expect(marksOf()).toEqual([]);
+    step(redo, "inserting redone");
+    expect(marksOf()).toEqual([pill("ada", 3, 6)]);
+    step(redo, "deleting redone");
+    expect(textAndSelection(view).text).toBe("Hi ");
+    expect(marksOf()).toEqual([]);
+  });
+
+  test("typing after a mark was taken undoes in one step with it", () => {
+    const { view } = open(TEXT, 9, [ADA]);
+    press(view, "Backspace");
+    type(view, "Bo");
+    expect(textAndSelection(view).text).toBe("Hello Bo, bye");
+    step(undo, "undone");
+    expect(textAndSelection(view).text).toBe(TEXT);
+    expect(marksOf()).toEqual([ADA]);
+    step(redo, "redone");
+    expect(textAndSelection(view).text).toBe("Hello Bo, bye");
+    expect(marksOf()).toEqual([]);
+  });
+
+  test("setMarkdown undoes to the text and marks before it", () => {
+    const { view } = open(TEXT, 14, [ADA]);
+    setMarkdown("Bye Bob", [pill("bob", 4, 7)])(view.state, view.dispatch);
+    step(undo, "undone");
+    expect(textAndSelection(view).text).toBe(TEXT);
+    expect(marksOf()).toEqual([ADA]);
+    step(redo, "redone");
+    expect(textAndSelection(view).text).toBe("Bye Bob");
+    expect(marksOf()).toEqual([pill("bob", 4, 7)]);
+  });
+
+  test("redo brings back a mark the app set on text an undo took", () => {
+    const { view } = open("Hi ", 3, []);
+    type(view, "Ada");
+    setMarks([pill("ada", 3, 6)])(view.state, view.dispatch);
+    step(undo, "undone");
+    expect(textAndSelection(view).text).toBe("Hi ");
+    expect(marksOf()).toEqual([]);
+    step(redo, "redone");
+    expect(textAndSelection(view).text).toBe("Hi Ada");
+    expect(marksOf()).toEqual([pill("ada", 3, 6)]);
+  });
+
+  test("the app hears an undo that brings a mark back like an edit", () => {
+    const { view } = open(TEXT, 9, [ADA]);
+    press(view, "Backspace");
+    heard = [];
+    undo(view.state, view.dispatch);
+    expect(heard).toEqual([`change ${JSON.stringify(TEXT)}`, "selection 9-9"]);
+    expect(changes.at(-1)).toEqual({ text: TEXT, marks: [ADA] });
+    heard = [];
+    redo(view.state, view.dispatch);
+    expect(heard).toEqual(['change "Hello , bye"', "selection 6-6"]);
+    expect(changes.at(-1)).toEqual({ text: "Hello , bye", marks: [] });
+  });
+
+  test("the step changes no text, and reads back from JSON", () => {
+    const { view } = open(TEXT, 9, [ADA]);
+    let found: MarksStep | undefined;
+    pressKey("Backspace")(view.state, (tr) => {
+      const { state, transactions } = view.state.applyTransaction(tr);
+      const steps = transactions.flatMap((each) => each.steps);
+      found = steps.find((each): each is MarksStep => each instanceof MarksStep);
+      view.updateState(state);
+    });
+    expect(textAndSelection(view).text).toBe("Hello , bye");
+    expect(found).toBeDefined();
+    expect(found!.removed.map((each) => [each.id, each.kind, each.text])).toEqual([["ada", "pill", "Ada"]]);
+    expect(found!.apply(view.state.doc).doc).toBe(view.state.doc);
+    const again = Step.fromJSON(schema, JSON.parse(JSON.stringify(found!.toJSON())));
+    expect(again).toBeInstanceOf(MarksStep);
+    expect(again.toJSON()).toEqual(found!.toJSON());
+    expect((again.invert(view.state.doc) as MarksStep).added).toEqual(found!.removed);
   });
 });
 

@@ -14,6 +14,7 @@ import type { EditorView } from "prosemirror-view";
 import type { BlockDecorations } from "./decorations.js";
 import type { DirectiveSpec } from "./directives.js";
 import type { Block, DrawContext, Highlight, MarkStyles } from "./draw.js";
+import type { MarksRecord } from "./history.js";
 import { offsetAt, textOf } from "./schema.js";
 import type { DrawHooks } from "./widgets.js";
 
@@ -48,7 +49,7 @@ export interface QuietmarkOptions extends DrawHooks {
   markStyles?: MarkStyles | undefined;
   /**
    * The text or its marks changed through an edit: typing, a key, a paste,
-   * undo, `insertMark`. Setting text or marks with `setMarkdown` or
+   * undo or redo, `insertMark`. Setting text or marks with `setMarkdown` or
    * `setMarks` says nothing.
    */
   onChange?: ((change: QuietmarkChange) => void) | undefined;
@@ -84,6 +85,8 @@ export interface QuietmarkState {
   marks: readonly Mark[];
   /** What's left of marks an edit reached into, which goes next. */
   trim: readonly Range[];
+  /** What edits did to the marks, which goes into the history next. */
+  record: MarksRecord | null;
   /** The last change came from the app, not the user, so it says nothing. */
   quiet: boolean;
 }
@@ -101,8 +104,12 @@ export interface QuietmarkMeta {
   marks?: readonly Mark[];
   /** A mark to add, its range in the text after the transaction. */
   mark?: Mark;
-  /** The transaction takes away what an edit left of the marks it reached into. */
-  trimmed?: boolean;
+  /**
+   * The plugin's own follow-up to an edit: it notes in the history what the
+   * edit did to the marks, and takes away what the edit left of the marks it
+   * reached into.
+   */
+  followUp?: boolean;
 }
 
 export const quietmarkKey = new PluginKey<QuietmarkState>("quietmark");

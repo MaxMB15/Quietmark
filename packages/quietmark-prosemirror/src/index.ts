@@ -31,6 +31,7 @@ export {
   type DirectiveSpec,
 } from "./directives.js";
 export type { Block, Highlight, MarkStyle, MarkStyles, Token } from "./draw.js";
+export { type MarksRecord, MarksStep, type PlacedMark } from "./history.js";
 export { quietmark } from "./plugin.js";
 export { docOf, offsetAt, posAt, schema, sliceOf, textLength, textOf } from "./schema.js";
 export { defaultBlock, type DrawHooks, safeImage } from "./widgets.js";
