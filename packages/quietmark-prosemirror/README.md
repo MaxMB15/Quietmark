@@ -3,6 +3,8 @@
 Live-preview Markdown editing in ProseMirror and TipTap that never rewrites
 your text.
 
+Try it in your browser: <https://maxmb15.github.io/Quietmark/>
+
 You edit the Markdown itself. While the caret is away, `**bold**` reads as
 bold, `- [ ] milk` as a box beside "milk", and a table as a grid. Move the
 caret onto a token and only that token shows its syntax again. Enter, Tab

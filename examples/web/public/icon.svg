@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- SPDX-License-Identifier: MIT -->
+  <!-- Copyright (c) 2026 Max Boksem -->
+  <rect width="64" height="64" rx="12" fill="#24479e"/>
+  <path d="M18 18h28M18 32h18M18 46h28" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+</svg>

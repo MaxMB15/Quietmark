@@ -4,7 +4,7 @@
   "description": "Live-preview Markdown editing for React Native on iOS and Android: a native text view that never rewrites your text",
   "license": "MIT",
   "author": "Max Boksem",
-  "homepage": "https://github.com/MaxMB15/Quietmark/tree/main/packages/expo-quietmark#readme",
+  "homepage": "https://maxmb15.github.io/Quietmark/",
   "bugs": {
     "url": "https://github.com/MaxMB15/Quietmark/issues"
   },
@@ -15,12 +15,20 @@
   },
   "keywords": [
     "markdown",
+    "markdown-editor",
     "editor",
+    "text-editor",
     "live-preview",
+    "wysiwyg",
+    "commonmark",
+    "gfm",
     "react-native",
     "expo",
+    "expo-module",
     "ios",
-    "android"
+    "android",
+    "native",
+    "rust"
   ],
   "main": "src/index.ts",
   "types": "src/index.ts",

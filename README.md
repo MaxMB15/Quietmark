@@ -2,6 +2,8 @@
 
 Quietmark is live-preview Markdown editing that never rewrites your text.
 
+Try it in your browser: <https://maxmb15.github.io/Quietmark/>
+
 You edit the Markdown itself. While the caret is away, `**bold**` reads as
 bold, `- [ ] milk` as a box beside "milk", and a table as a grid. Move the
 caret onto a token and only that token shows its syntax again, so you can
@@ -214,11 +216,18 @@ pnpm typecheck
 ```
 
 `pnpm build:wasm` builds only the WebAssembly core. The example page in
-`examples/web` runs on what `pnpm build` made:
+`examples/web` runs on what `pnpm build` made. It is also the demo that
+GitHub Pages serves:
 
 ```sh
 pnpm --filter quietmark-example-web dev
 ```
+
+`pnpm --filter quietmark-example-web pages` builds the page as Pages
+serves it, under `/Quietmark/`, and checks it in Chromium and WebKit:
+the tour, a note of your own kept across a reload, opening, downloading
+and copying a note, a browser that keeps nothing, and that the page asks
+no other site for anything. It needs Playwright's Chromium and WebKit.
 
 `pnpm --filter quietmark-example-web bench` opens a 100 KB note with 200
 directives in a headless browser, times typing in it, and prints a table

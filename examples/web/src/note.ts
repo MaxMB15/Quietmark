@@ -42,21 +42,22 @@ Some \`inline code\`, a link to <https://example.com>, and ~~old~~ text.
 
 `;
 
-// The directives, a form each in turn.
-const directive = (index: number): string => {
+// The directives, a form each in turn. A figure's picture is named by
+// `picture`, so a page that draws figures can point them at a picture it has.
+const directive = (index: number, picture: (index: number) => string): string => {
   switch (index % 3) {
     case 0:
       return `:::box[Box ${index}]{tone=info}\nA line inside the box.\nAnother line inside it.\n:::\n\n`;
     case 1:
-      return `::figure[Figure ${index}]{src=picture-${index}.png}\n\n`;
+      return `::figure[Figure ${index}]{src=${picture(index)}}\n\n`;
     default:
       return `A sentence holds :chip[chip ${index}]{tone=warn} in its middle.\n\n`;
   }
 };
 
 /** The note: sections, with the directives spread evenly between them. */
-export function note(): string {
-  const directives = Array.from({ length: DIRECTIVES }, (_, index) => directive(index));
+export function note(picture = (index: number) => `picture-${index}.png`): string {
+  const directives = Array.from({ length: DIRECTIVES }, (_, index) => directive(index, picture));
   const rest = SIZE - directives.join("").length;
   const sections = Math.max(1, Math.round(rest / SECTION.length));
   let text = "";
