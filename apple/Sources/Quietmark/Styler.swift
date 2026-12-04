@@ -78,7 +78,7 @@ final class Styler {
         target.setAttributes(baseAttributes(), range: t(range))
         var plans: [(look: Look, base: Int, plan: HidePlan)] = []
         for index in model.blocks(touching: range) {
-            let look = model.look(ofBlock: index)
+            let look = model.look(ofBlock: index, in: range)
             let base = model.base(ofBlock: index)
             let line = Int(model.blocks[index].line)
             plans.append((look, base, HidePlan(look: look, base: base, line: line, selection: selection)))
@@ -99,7 +99,7 @@ final class Styler {
         var grown = range
         for index in model.blocks(touching: range) {
             let base = model.base(ofBlock: index)
-            for table in model.look(ofBlock: index).tables {
+            for table in model.look(ofBlock: index, in: range).tables {
                 let whole = table.range.absolute(base)
                 guard NSIntersectionRange(whole, range).length > 0 || range.contains(whole.location) else { continue }
                 grown = grown.covering(text.lineRange(for: whole))
