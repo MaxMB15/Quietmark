@@ -16,8 +16,44 @@
       name="description"
       content="Quietmark is live-preview Markdown editing that never rewrites your text. Try the editor and watch the stored Markdown beside it."
     />
+    <meta
+      name="keywords"
+      content="Markdown editor, live preview, WYSIWYG Markdown, ProseMirror, TipTap, React Native, Expo, iOS, Android, WebAssembly, Rust, CommonMark, GFM, directives"
+    />
     <title>Quietmark: live-preview Markdown that keeps your text</title>
+    <link rel="canonical" href="https://maxmb15.github.io/Quietmark/" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- What a link to the page shows where it's shared. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Quietmark" />
+    <meta property="og:title" content="Quietmark: live-preview Markdown that keeps your text" />
+    <meta
+      property="og:description"
+      content="Live-preview Markdown editing for ProseMirror, TipTap, React Native, iOS and Android, on one Rust core. Try the editor in your browser."
+    />
+    <meta property="og:url" content="https://maxmb15.github.io/Quietmark/" />
+    <meta property="og:image" content="https://maxmb15.github.io/Quietmark/social.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The Quietmark editor beside the Markdown it stores." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- What search engines read about the library. A data block, so the
+         page's script policy doesn't apply to it. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "Quietmark",
+        "description": "Live-preview Markdown editing that never rewrites your text. One Rust core decides how Markdown looks while you edit it, and editors for ProseMirror, TipTap, React Native, iOS and Android draw what it says.",
+        "url": "https://maxmb15.github.io/Quietmark/",
+        "codeRepository": "https://github.com/MaxMB15/Quietmark",
+        "programmingLanguage": ["Rust", "TypeScript", "Swift", "Kotlin"],
+        "runtimePlatform": ["Web browser", "iOS", "Android", "React Native"],
+        "license": "https://opensource.org/licenses/MIT",
+        "version": "%QUIETMARK_VERSION%",
+        "keywords": "Markdown editor, live preview, WYSIWYG Markdown, ProseMirror, TipTap, React Native, Expo, iOS, Android, WebAssembly, Rust, CommonMark, GFM, directives"
+      }
+    </script>
   </head>
   <body>
     <a class="skip" href="#try">Skip to the editor</a>
@@ -182,6 +218,7 @@ export function Note({ initial, onChange }: Props) {
       <p>
         MIT licensed. This page is
         <a href="https://github.com/MaxMB15/Quietmark/tree/v%QUIETMARK_VERSION%/examples/web">examples/web</a> in the repository.
+        For coding agents, <a href="llms.txt">llms.txt</a> sums up the library in plain text.
       </p>
     </footer>
 

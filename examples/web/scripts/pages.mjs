@@ -88,6 +88,20 @@ async function drive(browser, name) {
     check((await page.locator(".version").textContent()) === version, `${name}: the version isn't ${version}`);
     check(!(await page.content()).includes("%QUIETMARK_"), `${name}: a build-time placeholder is left on the page`);
 
+    // What search engines, link previews and coding agents read.
+    const home = "https://maxmb15.github.io/Quietmark/";
+    check((await page.locator('link[rel="canonical"]').getAttribute("href")) === home, `${name}: the canonical link isn't ${home}`);
+    const facts = JSON.parse(await page.locator('script[type="application/ld+json"]').textContent());
+    check(facts.version === version && facts.url === home, `${name}: the structured data doesn't name ${version} at ${home}`);
+    const preview = await page.locator('meta[property="og:image"]').getAttribute("content");
+    check(preview?.startsWith(home), `${name}: the preview image isn't under ${home}`);
+    const image = await page.request.get(new URL(preview.slice(home.length), url).href);
+    check(image.ok() && image.headers()["content-type"] === "image/png", `${name}: the preview image isn't served`);
+    const summary = await page.request.get(new URL("llms.txt", url).href);
+    const said = await summary.text();
+    check(summary.ok() && said.startsWith("# Quietmark\n"), `${name}: llms.txt isn't served`);
+    check(said.includes(`version ${version}.`) && !said.includes("%QUIETMARK_"), `${name}: llms.txt doesn't name ${version}`);
+    check(said.includes(`/v${version}/README.md`), `${name}: llms.txt doesn't link the docs at v${version}`);
 
     // A prerelease installs from npm's `next` tag, and Copy copies just that.
     const install = `npm install quietmark-prosemirror${version.includes("-") ? "@next" : ""}`;
