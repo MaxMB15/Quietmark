@@ -111,7 +111,12 @@ final class Styler {
     private func lineStyles(_ look: Look, base: Int, in range: NSRange) {
         for line in look.lines {
             let content = line.range.absolute(base)
-            guard content.location >= range.location, content.location <= range.end else { continue }
+            // A line that starts where the range ends is the next range's:
+            // giving it a heading's font here would undo its hidden marks.
+            // Only an empty line there, as in empty text, is this one's.
+            guard content.location >= range.location,
+                  content.location < range.end || (content.location == range.end && content.length == 0)
+            else { continue }
             var info = lines[content.location] ?? LineInfo()
             if let level = line.heading {
                 info.heading = Int(level)
