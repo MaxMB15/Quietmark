@@ -1260,6 +1260,13 @@ open class QuietmarkEditText @JvmOverloads constructor(
         val bottom = top + height
         for (entry in hostedEntries) {
             val view = entry.view
+            // Text still styled as it was before an edit may not be a card
+            // or a formula any more. Its view waits for the piece that
+            // restyles it.
+            if (overStale(entry, editable)) {
+                if (view.visibility != View.INVISIBLE) view.visibility = View.INVISIBLE
+                continue
+            }
             if ((relocate || !entry.located) && !locate(entry, layout, editable)) {
                 view.visibility = View.INVISIBLE
                 continue
@@ -1282,6 +1289,16 @@ open class QuietmarkEditText @JvmOverloads constructor(
             view.translationY = (hostOrigin.y + rect.top).roundToInt().toFloat()
             if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
         }
+    }
+
+    /** Whether [entry]'s card starts, or its formula lies partly, in stale text. */
+    private fun overStale(entry: HostedEntry, text: Spanned): Boolean {
+        if (stale.isEmpty()) return false
+        val start = text.getSpanStart(entry.span)
+        if (start < 0) return false
+        if (!entry.inline) return isStale(start)
+        val end = text.getSpanEnd(entry.span)
+        return stale.any { it.start < end && start < it.end }
     }
 
     /** Where the layout's origin is in [layer], as the text scrolled. */

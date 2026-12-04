@@ -23,6 +23,7 @@ import dev.quietmark.GlyphSpan
 import dev.quietmark.InlineAtom
 import dev.quietmark.LineSpan
 import dev.quietmark.QuietmarkEditText
+import dev.quietmark.contains
 import dev.quietmark.ffi.BlockKind
 import dev.quietmark.ffi.DrawnBlock
 import org.junit.After
@@ -30,6 +31,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -58,8 +60,8 @@ class HostingTest {
     @get:Rule
     val files = TemporaryFolder()
 
-    /** Lays out the editor only, as a host layer has to. */
-    private class Layer(context: Context) : ViewGroup(context) {
+    /** Lays out the editor only, as a host layer has to, [tall] pixels high. */
+    private class Layer(context: Context, val tall: Int = HEIGHT) : ViewGroup(context) {
         var editor: QuietmarkEditText? = null
 
         /**
@@ -75,7 +77,7 @@ class HostingTest {
             post {
                 measure(
                     MeasureSpec.makeMeasureSpec(WIDTH, MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(HEIGHT, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(tall, MeasureSpec.EXACTLY),
                 )
                 layout(left, top, right, bottom)
             }
@@ -84,13 +86,13 @@ class HostingTest {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             editor?.measure(
                 MeasureSpec.makeMeasureSpec(WIDTH, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(HEIGHT, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(tall, MeasureSpec.EXACTLY),
             )
-            setMeasuredDimension(WIDTH, HEIGHT)
+            setMeasuredDimension(WIDTH, tall)
         }
 
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-            editor?.layout(0, 0, WIDTH, HEIGHT)
+            editor?.layout(0, 0, WIDTH, tall)
         }
     }
 
@@ -131,6 +133,7 @@ class HostingTest {
         asked: Asked = Asked(),
         block: (DrawnBlock) -> View? = { null },
         atom: (InlineAtom) -> View? = { null },
+        into: Layer = layer,
     ): QuietmarkEditText {
         val view = QuietmarkEditText(activity)
         views.add(view)
@@ -152,21 +155,21 @@ class HostingTest {
 
             override fun allowsFileUrl(view: QuietmarkEditText, url: String): Boolean = true
         }
-        layer.editor = view
-        layer.addView(view)
-        view.hostLayer = layer
+        into.editor = view
+        into.addView(view)
+        view.hostLayer = into
         view.markdown = text
-        settle()
+        settle(into)
         return view
     }
 
-    private fun settle() {
+    private fun settle(target: Layer = layer) {
         idle()
-        layer.measure(
+        target.measure(
             View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(target.tall, View.MeasureSpec.EXACTLY),
         )
-        layer.layout(0, 0, WIDTH, HEIGHT)
+        target.layout(0, 0, WIDTH, target.tall)
         idle()
     }
 
@@ -731,8 +734,165 @@ class HostingTest {
         assertSame(boxes[1], view.hostedViews().single().view)
     }
 
+    // MARK: Restyling a piece at a time
+
+    /**
+     * A fence opened near the top of a long note turns the formulas and
+     * math blocks below it into code, and closing it brings them back,
+     * both a piece at a time. Between pieces no view shows over text still
+     * styled as it was before the edit; once done, the lines and every
+     * view are where a fresh view puts them.
+     */
+    @Test
+    fun aFenceFarAboveHostedItems() {
+        val edits = listOf(
+            type("\n\n~~~", after = "Intro paragraph"),
+            delete(after = "Intro paragraph\n\n~~~"),
+            type("~", after = "Intro paragraph\n\n~~"),
+        )
+        checkPieces(QuietmarkEditTextTest.MIXED.repeat(4), edits, smallPieces = false)
+        checkPieces(QuietmarkEditTextTest.MIXED.repeat(4), edits, smallPieces = true)
+    }
+
+    /** Typing through a note, with pieces small enough that most edits leave some. */
+    @Test
+    fun typingThroughANoteInSmallPieces() {
+        val edits = listOf("# Title", "Inline math \$a", "x^2", "**bold**", "graph TD").map { type("z", after = it) } +
+            listOf(type("\n\n~~~", after = "Intro paragraph"), delete(after = "Intro paragraph\n\n~~~"))
+        checkPieces(QuietmarkEditTextTest.MIXED, edits, smallPieces = true)
+    }
+
+    /** An edit made after [anchor]: [insert] typed, or a backspace if it's empty. */
+    private class Edit(val anchor: String, val insert: String)
+
+    private fun type(insert: String, after: String) = Edit(after, insert)
+
+    private fun delete(after: String) = Edit(after, "")
+
+    /** A view for each math block, and one for each formula. */
+    private fun piecesEditor(text: String, into: Layer = layer) = editor(
+        text,
+        block = { if (it.kind is BlockKind.Math) Box(activity, 0, 104) else null },
+        atom = { Box(activity, 74, 28) },
+        into = into,
+    )
+
+    /**
+     * Makes [edits] through the input connection and restyles what each
+     * leaves a piece at a time, without drawing, which would restyle what
+     * shows. The editor is taller than its text, so every view is in sight
+     * and none may show over stale text. Small pieces cut through most
+     * kinds of block.
+     */
+    private fun checkPieces(start: String, edits: List<Edit>, smallPieces: Boolean) {
+        val threshold = QuietmarkEditText.restyleLaterThreshold
+        val step = QuietmarkEditText.restyleStep
+        if (smallPieces) {
+            QuietmarkEditText.restyleLaterThreshold = 64
+            QuietmarkEditText.restyleStep = 96
+        }
+        try {
+            val pace = if (smallPieces) "small pieces" else "pieces"
+            layer = Layer(activity, TALL)
+            activity.setContentView(layer)
+            val view = piecesEditor(start)
+            assertTrue("no views to host", view.hostedViews().isNotEmpty())
+            assertTrue(view.requestFocus())
+            var deferred = false
+            var shown = 0
+            for ((index, edit) in edits.withIndex()) {
+                val what = "$pace, edit $index (${edit.insert.ifEmpty { "delete" }} after ${edit.anchor})"
+                val found = view.markdown.indexOf(edit.anchor)
+                assertTrue("no '${edit.anchor}'", found >= 0)
+                view.setSelection(found + edit.anchor.length)
+                settle()
+                val ic = view.onCreateInputConnection(EditorInfo())!!
+                if (edit.insert.isEmpty()) ic.deleteSurroundingText(1, 0) else ic.commitText(edit.insert, 1)
+                settle()
+                assertTrue("$what: the text is taller than the editor", view.layout.height < TALL)
+                deferred = deferred || view.stale.isNotEmpty()
+                var piece = 0
+                while (true) {
+                    shownOverStale(view)?.let { fail("$what, piece $piece: $it") }
+                    if (view.stale.isEmpty()) break
+                    view.restyleStale(pieces = 1)
+                    settle()
+                    piece += 1
+                }
+                shown = maxOf(shown, compareWithFresh(view, what))
+            }
+            assertTrue("$pace left nothing to restyle later", deferred)
+            assertTrue("$pace showed no views to compare", shown > 0)
+        } finally {
+            QuietmarkEditText.restyleLaterThreshold = threshold
+            QuietmarkEditText.restyleStep = step
+        }
+    }
+
+    /** A view in sight over text still styled as it was before an edit. */
+    private fun shownOverStale(view: QuietmarkEditText): String? {
+        for (item in view.hostedViews()) {
+            if (item.view.parent !== view.parent || item.view.visibility != View.VISIBLE) continue
+            val range = view.stale.firstOrNull { item.location in it } ?: continue
+            return "a view at ${item.location} shows over stale text $range"
+        }
+        return null
+    }
+
+    /**
+     * Compares [view]'s lines and views with a fresh view of the same text
+     * and selection. Returns how many views show.
+     */
+    private fun compareWithFresh(view: QuietmarkEditText, what: String): Int {
+        val start = view.selectionStart
+        val end = view.selectionEnd
+        val got = lines(view)
+        val gotPlaces = places(view)
+        val other = Layer(activity, TALL)
+        val root = layer.parent as ViewGroup
+        root.addView(other)
+        try {
+            val fresh = piecesEditor(view.markdown, into = other)
+            assertTrue(fresh.requestFocus())
+            fresh.setSelection(start, end)
+            settle(other)
+            assertEquals("$what: lines", lines(fresh), got)
+            assertEquals("$what: views", places(fresh), gotPlaces)
+        } finally {
+            root.removeView(other)
+        }
+        assertTrue(view.requestFocus())
+        view.setSelection(start, end)
+        settle()
+        return gotPlaces.lines().count { !it.endsWith("hidden") }
+    }
+
+    private fun lines(view: QuietmarkEditText): String {
+        val layout = view.layout
+        return (0 until layout.lineCount).joinToString("\n") { line ->
+            "${layout.getLineStart(line)}..${layout.getLineEnd(line)} ${layout.getLineTop(line)}..${layout.getLineBottom(line)}"
+        }
+    }
+
+    /** Where each view shows, in text order. */
+    private fun places(view: QuietmarkEditText): String = view.hostedViews()
+        .sortedWith(compareBy({ it.location }, { it.inline }))
+        .joinToString("\n") { item ->
+            val box = item.view
+            val shown = box.parent === view.parent && box.visibility == View.VISIBLE
+            val where = if (shown) {
+                "${box.translationX.roundToInt()},${box.translationY.roundToInt()} ${box.width}x${box.height}"
+            } else {
+                "hidden"
+            }
+            "${if (item.inline) "atom" else "card"} at ${item.location}: $where"
+        }
+
     companion object {
         private const val WIDTH = 720
         private const val HEIGHT = 600
+
+        /** Taller than a long note's text, so every view in it is in sight. */
+        private const val TALL = 200_000
     }
 }
