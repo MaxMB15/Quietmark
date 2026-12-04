@@ -1342,6 +1342,12 @@ open class QuietmarkEditText @JvmOverloads constructor(
         }
     }
 
+    /** Places every hosted view as a layout does, from where its item lies now. */
+    internal fun placeHostedViewsAfresh() {
+        hostRectsDirty = true
+        placeHostedViews()
+    }
+
     /** Whether [entry]'s card starts, or its formula lies partly, in stale text. */
     private fun overStale(entry: HostedEntry, text: Spanned): Boolean {
         if (stale.isEmpty()) return false

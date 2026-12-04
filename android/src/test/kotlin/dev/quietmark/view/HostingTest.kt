@@ -24,6 +24,7 @@ import dev.quietmark.InlineAtom
 import dev.quietmark.LineSpan
 import dev.quietmark.QuietmarkEditText
 import dev.quietmark.contains
+import dev.quietmark.core.EditorModel
 import dev.quietmark.ffi.BlockKind
 import dev.quietmark.ffi.DrawnBlock
 import org.junit.After
@@ -760,6 +761,150 @@ class HostingTest {
         val edits = listOf("# Title", "Inline math \$a", "x^2", "**bold**", "graph TD").map { type("z", after = it) } +
             listOf(type("\n\n~~~", after = "Intro paragraph"), delete(after = "Intro paragraph\n\n~~~"))
         checkPieces(QuietmarkEditTextTest.MIXED, edits, smallPieces = true)
+    }
+
+    /**
+     * Pieces restyled above the screen hold the text in sight still, by
+     * scrolling as much as their lines changed height. The views in sight
+     * stay over their items, and appear as pieces restyle theirs.
+     */
+    @Test
+    fun piecesAboveTheScreenKeepTheViewsWithTheText() {
+        inPieces {
+            val view = closedFence()
+            val caret = middle(view)
+            draw(view)
+            var moving = 0
+            var shown = 0
+            var piece = 0
+            while (view.stale.isNotEmpty()) {
+                val what = "piece $piece"
+                val first = view.shownRange!!.start
+                val above = top(view, first)
+                val onScreen = above - view.scrollY
+                view.restyleStale(pieces = 1)
+                if (top(view, first) != above) moving += 1
+                assertEquals("$what: the first line on screen moved", onScreen, top(view, first) - view.scrollY)
+                shownOverStale(view)?.let { fail("$what: $it") }
+                shown = maxOf(shown, assertPlaced(view, what))
+                draw(view)
+                assertPlaced(view, "$what, drawn")
+                piece += 1
+            }
+            assertTrue("no piece changed the height above the screen", moving > 0)
+            assertTrue("no views showed", shown > 0)
+            val range = view.shownRange!!
+            assertTrue("the caret went off screen", caret in range.start..range.end)
+        }
+    }
+
+    /**
+     * Drawing restyles the stale text in sight, and holds the text still
+     * when that takes in lines above the screen. The views move with it
+     * in the same frame.
+     */
+    @Test
+    fun drawingStaleTextKeepsTheViewsWithTheText() {
+        inPieces {
+            val view = closedFence()
+            var held = 0
+            var shown = 0
+            var scroll = Int.MAX_VALUE
+            while (view.stale.isNotEmpty() && scroll > 0) {
+                val most = view.layout.height + view.totalPaddingTop + view.totalPaddingBottom - HEIGHT
+                scroll = (minOf(scroll, most) - HEIGHT / 3).coerceAtLeast(0)
+                view.scrollTo(0, scroll)
+                val what = "at scroll $scroll"
+                val first = view.shownRange!!.start
+                val onScreen = top(view, first) - view.scrollY
+                draw(view)
+                if (view.scrollY != scroll) held += 1
+                assertEquals("$what: the first line on screen moved", onScreen, top(view, first) - view.scrollY)
+                shownOverStale(view)?.let { fail("$what: $it") }
+                shown = maxOf(shown, assertPlaced(view, what))
+                scroll = view.scrollY
+            }
+            assertTrue("no frame restyled lines above the screen to another height", held > 0)
+            assertTrue("no views showed", shown > 0)
+        }
+    }
+
+    /**
+     * A long note with a view for each math block and formula, in an
+     * editor a phone's screen high. A fence opened after the first
+     * paragraph turns all below it to code, and closing it again leaves
+     * that text to come back to cards and formulas a piece at a time.
+     */
+    private fun closedFence(): QuietmarkEditText {
+        val note = QuietmarkEditTextTest.MIXED.repeat(3)
+        val view = piecesEditor(note)
+        // As the app's host view adds it: text that changes height lays
+        // out nothing.
+        view.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        settle()
+        assertTrue(view.layout.height > HEIGHT)
+        assertTrue(view.requestFocus())
+        view.setSelection(note.indexOf("Intro paragraph") + "Intro paragraph".length)
+        settle()
+        val ic = view.onCreateInputConnection(EditorInfo())!!
+        ic.commitText("\n\n~~~", 1)
+        settle()
+        view.restyleStale()
+        ic.deleteSurroundingText(1, 0)
+        settle()
+        assertTrue("closing the fence left nothing to restyle later", view.stale.isNotEmpty())
+        return view
+    }
+
+    /**
+     * Puts the caret on the second formula's line, halfway down the note,
+     * and scrolls that line to the middle of the screen, with the math
+     * block above it in sight and stale text above the screen and below
+     * it. Returns the caret.
+     */
+    private fun middle(view: QuietmarkEditText): Int {
+        val text = view.markdown
+        val caret = text.indexOf("Inline math", text.indexOf("Inline math") + 1)
+        view.setSelection(caret)
+        view.scrollTo(0, top(view, caret) + view.totalPaddingTop - HEIGHT / 2)
+        return caret
+    }
+
+    private fun top(view: QuietmarkEditText, at: Int) = view.layout.let { it.getLineTop(it.getLineForOffset(at)) }
+
+    /** Draws a frame as the layer does, which restyles the stale text in sight. */
+    private fun draw(view: QuietmarkEditText) {
+        val canvas = Canvas(Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888))
+        canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
+        view.draw(canvas)
+    }
+
+    /**
+     * Checks every view sits where placing them all afresh puts them, as
+     * the text is laid out and scrolled now. Returns how many show.
+     */
+    private fun assertPlaced(view: QuietmarkEditText, what: String): Int {
+        val got = places(view)
+        view.placeHostedViewsAfresh()
+        assertEquals("$what: views", places(view), got)
+        return got.lines().count { !it.endsWith("hidden") }
+    }
+
+    /** Runs [block] with stale text restyled in pieces of a hundred units or so. */
+    private fun inPieces(block: () -> Unit) {
+        val threshold = QuietmarkEditText.restyleLaterThreshold
+        val step = QuietmarkEditText.restyleStep
+        val part = EditorModel.partLookThreshold
+        QuietmarkEditText.restyleLaterThreshold = 64
+        QuietmarkEditText.restyleStep = 96
+        EditorModel.partLookThreshold = 64
+        try {
+            block()
+        } finally {
+            QuietmarkEditText.restyleLaterThreshold = threshold
+            QuietmarkEditText.restyleStep = step
+            EditorModel.partLookThreshold = part
+        }
     }
 
     /** An edit made after [anchor]: [insert] typed, or a backspace if it's empty. */
