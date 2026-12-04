@@ -42,6 +42,7 @@ import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
 import kotlin.math.roundToInt
 
@@ -828,6 +829,130 @@ class HostingTest {
             assertTrue("no views showed", shown > 0)
         }
     }
+
+    /**
+     * A fling carries on from where holding the text still put it, and
+     * the views go with the text each frame. The caret it carries out of
+     * sight follows into sight once it stops.
+     */
+    @Test
+    fun aFlingCarriesTheViewsWithTheHeldText() {
+        pausedFrames {
+            inPieces {
+                val view = closedFence()
+                middle(view)
+                draw(view)
+                flingUp(view)
+                var held = 0
+                var shown = 0
+                var frame = 0
+                var left = false
+                while (view.stale.isNotEmpty() && frame < 40) {
+                    val what = "frame $frame at scroll ${view.scrollY}"
+                    // A frame: the fling moves the text, and drawing
+                    // restyles the stale text it brought in sight.
+                    view.computeScroll()
+                    assertPlaced(view, what)
+                    draw(view)
+                    shown = maxOf(shown, assertPlaced(view, "$what, drawn"))
+                    // A piece between frames.
+                    val first = view.shownRange!!.start
+                    val above = top(view, first)
+                    val onScreen = above - view.scrollY
+                    view.restyleStale(pieces = 1)
+                    if (top(view, first) != above) held += 1
+                    assertPlaced(view, "$what, restyled")
+                    // The fling's next frame, at the same time.
+                    view.computeScroll()
+                    assertEquals("$what: the fling undid holding the text still", onScreen, top(view, first) - view.scrollY)
+                    assertPlaced(view, "$what, scrolled")
+                    if (!inSight(view, view.selectionStart)) left = true
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                    frame += 1
+                }
+                assertTrue("no piece changed the height above the screen", held > 0)
+                assertTrue("no views showed", shown > 0)
+                assertTrue("the fling never took the caret out of sight", left)
+                untilStill(view)
+                assertTrue("the caret stayed out of sight", inSight(view, view.selectionStart))
+            }
+        }
+    }
+
+    @Test
+    fun typingStopsAFlingAndShowsTheCaret() {
+        pausedFrames {
+            inPieces {
+                val view = closedFence()
+                middle(view)
+                draw(view)
+                flingUp(view)
+                var frame = 0
+                while (inSight(view, view.selectionStart) && frame < 20) {
+                    frame(view)
+                    frame += 1
+                }
+                assertTrue("the fling left the caret in sight", !inSight(view, view.selectionStart))
+                view.onCreateInputConnection(EditorInfo())!!.commitText("x", 1)
+                val typed = view.selectionStart
+                untilStill(view)
+                assertEquals("the caret moved", typed, view.selectionStart)
+                assertTrue("the text didn't come back to the caret", inSight(view, typed))
+            }
+        }
+    }
+
+    /**
+     * Runs [block] with frames that come only as the test lets time pass.
+     * A frame asked for when none is due would otherwise move the test's
+     * clock on by a frame, and a fling with it, mid-frame.
+     */
+    private fun pausedFrames(block: () -> Unit) {
+        val paused = ShadowChoreographer.isPaused()
+        ShadowChoreographer.setPaused(true)
+        try {
+            block()
+        } finally {
+            ShadowChoreographer.setPaused(paused)
+        }
+    }
+
+    /** A quick drag up the screen, which flings the text on down. */
+    private fun flingUp(view: QuietmarkEditText) {
+        val time = SystemClock.uptimeMillis()
+        listOf(
+            MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, 100f, 500f, 0),
+            MotionEvent.obtain(time, time + 10, MotionEvent.ACTION_MOVE, 100f, 400f, 0),
+            MotionEvent.obtain(time, time + 20, MotionEvent.ACTION_MOVE, 100f, 250f, 0),
+            MotionEvent.obtain(time, time + 30, MotionEvent.ACTION_MOVE, 100f, 100f, 0),
+            MotionEvent.obtain(time, time + 31, MotionEvent.ACTION_UP, 100f, 100f, 0),
+        ).forEach {
+            view.dispatchTouchEvent(it)
+            it.recycle()
+        }
+    }
+
+    /** A frame: the text scrolls, draws, and the main thread runs what's due. */
+    private fun frame(view: QuietmarkEditText) {
+        view.computeScroll()
+        draw(view)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+    }
+
+    /** Frames until the text has stopped scrolling. */
+    private fun untilStill(view: QuietmarkEditText) {
+        var still = 0
+        var frames = 0
+        while (still < 3) {
+            val was = view.scrollY
+            frame(view)
+            still = if (view.scrollY == was) still + 1 else 0
+            frames += 1
+            assertTrue("the text kept scrolling", frames < 600)
+        }
+    }
+
+    private fun inSight(view: QuietmarkEditText, at: Int) = view.shownRange!!.let { at in it.start..it.end }
 
     /**
      * A long note with a view for each math block and formula, in an

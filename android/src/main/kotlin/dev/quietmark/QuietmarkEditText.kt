@@ -290,6 +290,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
             if (!ready || installing) return
             val inserted = s.subSequence(start, start + count).toString()
+            stopFling()
             remember(model.replace(Utf16Range(start, start + before), inserted))
             moveStale(Utf16Range(start, start + before), count)
             editEnd = start + count
@@ -315,6 +316,12 @@ open class QuietmarkEditText @JvmOverloads constructor(
     // A text view scrolls while the finger drags but stops when it lifts.
     // These carry a quick drag on, as a scroll view would.
     private val flinger = Scroller(context)
+    // A fling can carry the caret out of sight, and each time the text
+    // lays out, as a piece restyled to another height makes it, the view
+    // would stop the fling to scroll back to the caret. Until the fling
+    // stops, the caret stays where it is; then it moves into sight, as
+    // after a drag.
+    private var flinging = false
     private var velocity: VelocityTracker? = null
     private var downScrollY = 0
     private val minFling = ViewConfiguration.get(context).scaledMinimumFlingVelocity
@@ -746,6 +753,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
         if (heldShift != 0 && (!running || heldFrom != flinger.startY)) heldShift = 0
         super.computeScroll()
         if (running && heldShift != 0) scrollTo(scrollX, (scrollY + heldShift).coerceIn(0, mostScroll()))
+        if (flinging && flinger.isFinished) {
+            flinging = false
+            moveCursorToVisibleOffset()
+        }
         // A fling moves the text here, as the view draws, and doesn't call
         // onScrollChanged. The layer draws the hosted views after the
         // editor, so they move in the same frame, to where holding the
@@ -913,6 +924,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         super.onSelectionChanged(selStart, selEnd)
         if (!ready || installing) return
         keepScroll = false
+        stopFling()
         selectionMoved()
         if (!applying) listener?.onSelectionChanged(this)
     }
@@ -1001,7 +1013,14 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
     // A text taller than the view scrolls to the caret each time it lays
     // out, and a view that grows makes it lay out.
-    override fun bringPointIntoView(offset: Int): Boolean = !keepScroll && super.bringPointIntoView(offset)
+    override fun bringPointIntoView(offset: Int): Boolean = !keepScroll && !flinging && super.bringPointIntoView(offset)
+
+    /** Stops a fling, as a caret the user moves or text they edit does, so the view scrolls to the caret. */
+    private fun stopFling() {
+        if (!flinging) return
+        flinging = false
+        flinger.forceFinished(true)
+    }
 
     /**
      * After a drag leaves the caret out of sight, Android moves it to the
@@ -1693,6 +1712,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         val range = layout.height - (height - totalPaddingTop - totalPaddingBottom)
         if (scrollY == downScrollY || range <= 0 || abs(speed) < minFling) return
         flinger.fling(scrollX, scrollY, 0, speed, scrollX, scrollX, 0, range)
+        flinging = true
         postInvalidateOnAnimation()
     }
 
