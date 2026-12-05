@@ -358,6 +358,43 @@ describe("hooks", () => {
     expect(all(".qm-block")).toHaveLength(0);
   });
 
+  test("the key that opens a link marks the editor while it's down", () => {
+    const { view } = open("[a](https://example.com) b‸");
+    const linking = () => view.dom.classList.contains("qm-linking");
+    const key = (kind: string, init: KeyboardEventInit) => window.dispatchEvent(new KeyboardEvent(kind, init));
+    // Off a Mac it's Control.
+    key("keydown", { key: "Control", ctrlKey: true });
+    expect(linking()).toBe(true);
+    // A transaction draws the editor's attributes again and keeps the class.
+    type(view, "c");
+    expect(linking()).toBe(true);
+    expect(view.dom.classList.contains("qm-editor")).toBe(true);
+    key("keyup", { key: "Control" });
+    expect(linking()).toBe(false);
+    // Going down in another window shows on the next move over the editor.
+    view.dom.dispatchEvent(new MouseEvent("mousemove", { ctrlKey: true }));
+    expect(linking()).toBe(true);
+    // Switching away sends no key up.
+    window.dispatchEvent(new Event("blur"));
+    expect(linking()).toBe(false);
+    // On a Mac it's Command.
+    Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+    try {
+      key("keydown", { key: "Control", ctrlKey: true });
+      expect(linking()).toBe(false);
+      key("keydown", { key: "Meta", metaKey: true });
+      expect(linking()).toBe(true);
+    } finally {
+      delete (navigator as { platform?: string }).platform;
+    }
+    // A destroyed editor stops listening and drops the class.
+    editor!.destroy();
+    editor = undefined;
+    expect(linking()).toBe(false);
+    key("keydown", { key: "Control", ctrlKey: true });
+    expect(linking()).toBe(false);
+  });
+
   test("the default drawings show text and never markup", () => {
     open('<div onclick="x()">hi</div>\n\n![alt](javascript:alert(1))\n\nend‸');
     expect(editor!.view.dom.querySelector("[onclick]")).toBeNull();

@@ -1065,10 +1065,24 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         frame = requestAnimationFrame(drawShown);
       };
 
+      // While the key that opens a link is down, the editor says so with a
+      // class, and a link under the pointer shows it opens. ProseMirror keeps
+      // a class it didn't set, so this needs no transaction.
+      const linking = (event: KeyboardEvent | MouseEvent) => {
+        view.dom.classList.toggle("qm-linking", onMac() ? event.metaKey : event.ctrlKey);
+      };
+      // Switching away with the key down sends no key up.
+      const notLinking = () => view.dom.classList.remove("qm-linking");
+
       window.addEventListener("mouseup", letGo);
       // Dragging selected text ends with this, and no mouseup.
       window.addEventListener("dragend", letGo);
       window.addEventListener("scroll", scrolled, { capture: true, passive: true });
+      window.addEventListener("keydown", linking);
+      window.addEventListener("keyup", linking);
+      window.addEventListener("blur", notLinking);
+      // The key can go down while another window has the focus.
+      view.dom.addEventListener("mousemove", linking);
       return {
         update: (_view, prev) => {
           checkEditable();
@@ -1090,6 +1104,11 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           window.removeEventListener("mouseup", letGo);
           window.removeEventListener("dragend", letGo);
           window.removeEventListener("scroll", scrolled, { capture: true });
+          window.removeEventListener("keydown", linking);
+          window.removeEventListener("keyup", linking);
+          window.removeEventListener("blur", notLinking);
+          view.dom.removeEventListener("mousemove", linking);
+          notLinking();
           context.registry.destroyAll();
         },
       };
