@@ -293,6 +293,66 @@ fn an_edit_with_overlapping_changes_is_refused() {
     assert_eq!(document.text(), "abcd");
 }
 
+/// The UTF-16 offset of `byte` in `text`, a byte inside a character
+/// counting as its start, worked out from the text itself.
+fn units_up_to(text: &str, byte: usize) -> u32 {
+    let start = (0..=byte.min(text.len()))
+        .rev()
+        .find(|&at| text.is_char_boundary(at))
+        .unwrap_or(0);
+    u32::try_from(text[..start].encode_utf16().count()).unwrap()
+}
+
+#[test]
+fn a_core_edit_counts_in_utf16_without_the_text_after_it() {
+    // Changes that take out and put in wide characters, at the start, in
+    // the middle and at the end, so the selection can land before, inside
+    // and after each one.
+    let text = "é😀 one\n😀 two é\nthree";
+    let change = |from: usize, to: usize, insert: &str| quietmark::Change {
+        range: quietmark::Range::new(from, to),
+        insert: insert.into(),
+    };
+    let two = text.find("two").unwrap();
+    let edits = [
+        vec![
+            change(0, 0, "😀"),
+            change(2, 6, "ab"),
+            change(two, two + 3, "😀é😀"),
+            change(text.len(), text.len(), "\n- é"),
+        ],
+        vec![change(0, text.len(), "")],
+        vec![change(text.len() - 1, text.len(), "😀😀")],
+        vec![],
+    ];
+    let map = Utf16Map::new(text);
+    for changes in edits {
+        let edit = quietmark::Edit {
+            changes,
+            selection: quietmark::Range::caret(0),
+        };
+        let after = edit.apply(text);
+        for byte in 0..=after.len() {
+            let edit = quietmark::Edit {
+                selection: quietmark::Range::new(byte, after.len()),
+                ..edit.clone()
+            };
+            let converted = convert::edit_to_units(&edit, &map);
+            assert_eq!(
+                converted.selection,
+                range(units_up_to(&after, byte), units_up_to(&after, after.len())),
+                "byte {byte} of {after:?}"
+            );
+            for (change, units) in edit.changes.iter().zip(&converted.changes) {
+                let from = units_up_to(text, change.range.from);
+                let to = units_up_to(text, change.range.to);
+                assert_eq!(units.range, range(from, to));
+                assert_eq!(units.insert, change.insert);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_glyph_block_carries_its_lines() {
     let text = "😀\n\n$$\nx^2\n$$";

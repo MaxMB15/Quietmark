@@ -296,7 +296,7 @@ impl Document {
             Key::Right => quietmark::Key::Right,
         };
         let edit = state.document.key(selection, key)?;
-        Some(edit_to_units(&edit, &state.map, state.document.text()))
+        Some(edit_to_units(&edit, &state.map))
     }
 
     /// The marks, in text order.
@@ -369,7 +369,7 @@ impl Document {
         let state = self.lock();
         let at = bytes(&state.map, state.units, TextRange { from: at, to: at })?.from;
         let edit = state.document.toggle_task(at)?;
-        Some(edit_to_units(&edit, &state.map, state.document.text()))
+        Some(edit_to_units(&edit, &state.map))
     }
 
     /// The address a reference link's definition gives, wherever in the

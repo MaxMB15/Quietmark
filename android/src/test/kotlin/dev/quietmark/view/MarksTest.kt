@@ -520,8 +520,8 @@ class MarksTest {
      * A mark's fill goes where the mark goes. An edit before it moves it
      * along, as the text after an edit moves, and the text layout isn't
      * told of that move; the view still draws again, the fill where the
-     * mark now is. The same when a mark comes or goes: inserted, undone,
-     * redone, or set.
+     * mark now is, a letter's width along for a letter typed before it.
+     * The same when a mark comes or goes: inserted, undone, redone, or set.
      */
     @Test
     fun aMarksFillFollowsItAsTheTextMoves() {
@@ -536,34 +536,41 @@ class MarksTest {
         assertTrue(drawn(view).filledAt(view, 4))
         assertTrue(drawn(view).filledAt(view, 22))
 
-        // Letters before the first mark move it along its line.
+        // A letter before the first mark moves its fill along the line by
+        // the letter's width.
         val a = spot(view, 4)
+        val row = a.second
+        val before = drawn(view).firstFill(row)
         val shadow = shadowOf(view)
         shadow.clearWasInvalidated()
-        view.connection.commitText("xx", 1)
+        view.connection.commitText("x", 1)
         window.idle()
-        assertEquals(listOf(mark("a", 6, 14), mark("b", 24, 31)), view.marks)
+        assertEquals(listOf(mark("a", 5, 13), mark("b", 23, 30)), view.marks)
         assertTrue("the view draws again", shadow.wasInvalidated())
         window.settle(view)
+        val width = view.layout.getPrimaryHorizontal(1) - view.layout.getPrimaryHorizontal(0)
+        assertTrue(width > 4)
         drawn(view).let { bitmap ->
-            assertTrue(bitmap.filledAt(view, 6))
+            val after = bitmap.firstFill(row)
+            assertTrue("a fill before and after", before >= 0 && after >= 0)
+            assertEquals(width, (after - before).toFloat(), 1f)
             assertFalse(bitmap.filled(a))
-            assertTrue(bitmap.filledAt(view, 24))
+            assertTrue(bitmap.filledAt(view, 23))
         }
 
         // A new paragraph above the second moves it down a line, and its
         // own paragraph isn't read again.
-        val b = spot(view, 24)
-        view.setSelection(18)
+        val b = spot(view, 23)
+        view.setSelection(17)
         window.idle()
         shadow.clearWasInvalidated()
         press(view, KeyEvent.KEYCODE_ENTER)
         val moved = view.marks.single { it.id == "b" }.range.from.toInt()
-        assertTrue("the mark moved", moved > 24)
+        assertTrue("the mark moved", moved > 23)
         assertTrue("the view draws again", shadow.wasInvalidated())
         window.settle(view)
         drawn(view).let { bitmap ->
-            assertTrue(view.layout.getLineForOffset(moved) > view.layout.getLineForOffset(18))
+            assertTrue(view.layout.getLineForOffset(moved) > view.layout.getLineForOffset(17))
             assertTrue(bitmap.filledAt(view, moved))
             assertFalse(bitmap.filled(b))
         }
@@ -598,7 +605,7 @@ class MarksTest {
         assertTrue(drawn(view).filled(c))
 
         // Marks set to none take every fill, the text as it was.
-        val first = spot(view, 6)
+        val first = spot(view, 5)
         shadow.clearWasInvalidated()
         view.marks = emptyList()
         window.idle()
@@ -632,4 +639,7 @@ class MarksTest {
     }
 
     private fun Bitmap.filledAt(view: QuietmarkEditText, offset: Int) = filled(spot(view, offset))
+
+    /** Where the first red from the left is on row [y], or -1. */
+    private fun Bitmap.firstFill(y: Int): Int = (0 until width).firstOrNull { getPixel(it, y) == Color.RED } ?: -1
 }
