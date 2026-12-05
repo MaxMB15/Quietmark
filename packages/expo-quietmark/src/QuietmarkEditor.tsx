@@ -27,6 +27,8 @@ import type {
   BlockRule,
   ContentInset,
   ContentSize,
+  Mark,
+  MarkStyle,
   PressedBlock,
   QuietmarkEditorProps,
   QuietmarkEditorRef,
@@ -46,9 +48,27 @@ interface NativeOptions {
   blocks?: BlockRule[];
 }
 
+/**
+ * What the app controls, with the number of the latest change it had
+ * heard of. `text` is left out when the editor keeps its own text.
+ */
+interface NativeValue {
+  text?: string;
+  marks?: Mark[];
+  eventCount: number;
+}
+
+interface NativeChange {
+  text: string;
+  marks: Mark[];
+  eventCount: number;
+}
+
 interface NativeProps extends ViewProps {
   defaultValue?: string;
-  value?: { text: string; eventCount: number };
+  defaultMarks?: Mark[];
+  value?: NativeValue;
+  markStyles?: Record<string, MarkStyle>;
   options?: NativeOptions;
   editable?: boolean;
   placeholder?: string;
@@ -60,7 +80,7 @@ interface NativeProps extends ViewProps {
   editBlockOnPress?: boolean;
   imageBaseUrl?: string;
   allowedImageDirectories?: string[];
-  onNativeChange: (event: NativeSyntheticEvent<{ text: string; eventCount: number }>) => void;
+  onNativeChange: (event: NativeSyntheticEvent<NativeChange>) => void;
   onNativeSelection: (event: NativeSyntheticEvent<Selection>) => void;
   onNativeBlockPress: (event: NativeSyntheticEvent<PressedBlock>) => void;
   onNativeLinkPress: (event: NativeSyntheticEvent<{ url: string }>) => void;
@@ -78,6 +98,8 @@ interface NativeMethods {
   setText(text: string): Promise<void>;
   insertText(text: string): Promise<void>;
   setSelection(start: number, end: number): Promise<void>;
+  insertMark(id: string, kind: string, text: string): Promise<void>;
+  setMarks(marks: Mark[]): Promise<void>;
   editDirectiveSource(id: number): Promise<void>;
   unstable_benchmark(kind: "scroll" | "type", seconds: number): Promise<Unstable_BenchmarkReport>;
 }
@@ -85,6 +107,13 @@ interface NativeMethods {
 const NativeEditor = requireNativeView("ExpoQuietmark") as ComponentType<
   NativeProps & { ref?: Ref<NativeMethods> }
 >;
+
+function nativeValue(text: string | undefined, marks: Mark[] | undefined, eventCount: number): NativeValue {
+  const value: NativeValue = { eventCount };
+  if (text !== undefined) value.text = text;
+  if (marks !== undefined) value.marks = marks;
+  return value;
+}
 
 function nativeOptions(options: QuietmarkOptions | undefined): NativeOptions | undefined {
   return typeof options === "string" ? { preset: options } : options;
@@ -98,7 +127,9 @@ function nativeOptions(options: QuietmarkOptions | undefined): NativeOptions | u
 export function QuietmarkEditor({
   ref,
   value,
+  marks,
   options,
+  onChange,
   onChangeText,
   onSelectionChange,
   onBlockPress,
@@ -117,9 +148,10 @@ export function QuietmarkEditor({
   // that change from one that is older than the typing since.
   const eventCount = useRef(0);
   // A controlled editor renders again after every change, even when the
-  // app keeps its value, so a change the app turned down is undone.
+  // app keeps its value or marks, so a change the app turned down is
+  // undone.
   const [, rerender] = useReducer((count: number) => count + 1, 0);
-  const controlled = value !== undefined;
+  const controlled = value !== undefined || marks !== undefined;
   // The directives the app draws, as the editor last listed them.
   const [held, setHeld] = useState<HeldDirectives>(none);
   // The same specs give the editor the same prop, however often the app
@@ -140,6 +172,8 @@ export function QuietmarkEditor({
       setText: (text) => native.current?.setText(text) ?? Promise.resolve(),
       insertText: (text) => native.current?.insertText(text) ?? Promise.resolve(),
       setSelection: (start, end = start) => native.current?.setSelection(start, end) ?? Promise.resolve(),
+      insertMark: ({ id, kind, text }) => native.current?.insertMark(id, kind, text) ?? Promise.resolve(),
+      setMarks: (next) => native.current?.setMarks(next) ?? Promise.resolve(),
       unstable_benchmark: (kind, seconds) =>
         native.current?.unstable_benchmark(kind, seconds) ?? Promise.reject(new Error("The editor isn't mounted")),
     }),
@@ -150,12 +184,14 @@ export function QuietmarkEditor({
     <NativeEditor
       {...rest}
       ref={native}
-      value={controlled ? { text: value, eventCount: eventCount.current } : undefined}
+      value={controlled ? nativeValue(value, marks, eventCount.current) : undefined}
       options={nativeOptions(options)}
       openLinks={!onLinkPress}
       onNativeChange={(event) => {
-        eventCount.current = event.nativeEvent.eventCount;
-        onChangeText?.(event.nativeEvent.text);
+        const { text, marks: held, eventCount: count } = event.nativeEvent;
+        eventCount.current = count;
+        onChange?.({ text, marks: held });
+        onChangeText?.(text);
         if (controlled) rerender();
       }}
       onNativeSelection={(event) => {

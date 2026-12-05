@@ -47,7 +47,8 @@
     "vendor": "node scripts/vendor.mjs",
     "prepack": "node scripts/vendor.mjs --build",
     "test": "vitest run",
-    "test:ios": "sh test/ios/run.sh"
+    "test:ios": "sh test/ios/run.sh",
+    "test:ios-sync": "sh test/ios-sync/run.sh"
   },
   "devDependencies": {
     "react": "19.3.0",

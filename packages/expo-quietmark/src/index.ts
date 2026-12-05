@@ -18,10 +18,13 @@ export type {
   ContentInset,
   ContentSize,
   EditorOptions,
+  Mark,
+  MarkStyle,
   PressedBlock,
   QuietmarkEditorProps,
   QuietmarkEditorRef,
   QuietmarkOptions,
   QuietmarkTheme,
   Selection,
+  TextChange,
 } from "./types";

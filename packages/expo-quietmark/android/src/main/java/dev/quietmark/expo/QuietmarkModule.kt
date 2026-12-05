@@ -28,9 +28,16 @@ class QuietmarkModule : Module() {
             Prop("defaultValue") { view: QuietmarkEditorView, text: String? ->
                 view.props.defaultValue = text
             }
+            Prop("defaultMarks") { view: QuietmarkEditorView, marks: List<MarkRecord>? ->
+                view.props.defaultMarks = marks
+            }
             Prop("value") { view: QuietmarkEditorView, value: ValueRecord? ->
                 view.props.value = value
                 view.props.valueChanged = true
+            }
+            Prop("markStyles") { view: QuietmarkEditorView, styles: Map<String, MarkStyleRecord>? ->
+                view.props.markStyles = styles
+                view.props.markStylesChanged = true
             }
             Prop("options") { view: QuietmarkEditorView, options: OptionsRecord? ->
                 view.props.options = options
@@ -103,6 +110,12 @@ class QuietmarkModule : Module() {
             AsyncFunction("insertText") { view: QuietmarkEditorView, text: String ->
                 view.insertText(text)
             }.runOnQueue(Queues.MAIN)
+            AsyncFunction("insertMark") { view: QuietmarkEditorView, id: String, kind: String, text: String ->
+                view.insertMark(id, kind, text)
+            }.runOnQueue(Queues.MAIN)
+            AsyncFunction("setMarks") { view: QuietmarkEditorView, marks: List<MarkRecord> ->
+                view.setMarks(marks)
+            }.runOnQueue(Queues.MAIN)
             AsyncFunction("setSelection") { view: QuietmarkEditorView, start: Int, end: Int ->
                 view.setSelection(start, end)
             }.runOnQueue(Queues.MAIN)
@@ -141,13 +154,44 @@ class DirectiveSpecRecord : Record {
 }
 
 /**
- * A controlled text with the number of changes the app had seen when it
- * set it, so a value that lags behind the typing doesn't undo it.
+ * The text and marks the app controls, with the number of changes it had
+ * seen when it set them, so a value that lags behind the typing doesn't
+ * undo it. A part left out is the editor's own.
  */
 class ValueRecord : Record {
-    @Field val text: String = ""
+    @Field val text: String? = null
+
+    @Field val marks: List<MarkRecord>? = null
 
     @Field val eventCount: Int = 0
+}
+
+/**
+ * A run of text that stands for something of the app's. Offsets count
+ * UTF-16 units, as JavaScript does.
+ */
+class MarkRecord : Record {
+    @Field val id: String = ""
+
+    @Field val kind: String = ""
+
+    @Field val range: MarkRangeRecord = MarkRangeRecord()
+}
+
+class MarkRangeRecord : Record {
+    @Field val from: Int = 0
+
+    @Field val to: Int = 0
+}
+
+/** How one kind of mark draws. Colors resolve as the theme's do. */
+class MarkStyleRecord : Record {
+    @Field val background: Any? = null
+
+    @Field val foreground: Any? = null
+
+    /** In dp. */
+    @Field val radius: Double? = null
 }
 
 class OptionsRecord : Record {

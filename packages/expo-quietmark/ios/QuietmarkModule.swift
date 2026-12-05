@@ -19,9 +19,16 @@ public final class QuietmarkModule: Module {
             Prop("defaultValue") { (view: QuietmarkEditorView, text: String?) in
                 view.props.defaultValue = text
             }
+            Prop("defaultMarks") { (view: QuietmarkEditorView, marks: [MarkRecord]?) in
+                view.props.defaultMarks = marks
+            }
             Prop("value") { (view: QuietmarkEditorView, value: ValueRecord?) in
                 view.props.value = value
                 view.props.valueChanged = true
+            }
+            Prop("markStyles") { (view: QuietmarkEditorView, styles: [String: MarkStyleRecord]?) in
+                view.props.markStyles = styles
+                view.props.markStylesChanged = true
             }
             Prop("options") { (view: QuietmarkEditorView, options: OptionsRecord?) in
                 view.props.options = options
@@ -85,6 +92,12 @@ public final class QuietmarkModule: Module {
             AsyncFunction("insertText") { (view: QuietmarkEditorView, text: String) in
                 MainActor.assumeIsolated { view.insertText(text) }
             }.runOnQueue(.main)
+            AsyncFunction("insertMark") { (view: QuietmarkEditorView, id: String, kind: String, text: String) in
+                MainActor.assumeIsolated { view.insertMark(id: id, kind: kind, text: text) }
+            }.runOnQueue(.main)
+            AsyncFunction("setMarks") { (view: QuietmarkEditorView, marks: [MarkRecord]) in
+                MainActor.assumeIsolated { view.setMarks(marks) }
+            }.runOnQueue(.main)
             AsyncFunction("setSelection") { (view: QuietmarkEditorView, start: Int, end: Int) in
                 MainActor.assumeIsolated { view.setSelection(start: start, end: end) }
             }.runOnQueue(.main)
@@ -121,11 +134,34 @@ struct DirectiveSpecRecord: Record {
     @Field var estimatedHeight: Double?
 }
 
-/// A controlled text with the number of changes the app had seen when it
-/// set it, so a value that lags behind the typing doesn't undo it.
+/// The text and marks the app controls, with the number of changes it had
+/// seen when it set them, so a value that lags behind the typing doesn't
+/// undo it. A part left out is the editor's own.
 struct ValueRecord: Record {
-    @Field var text: String = ""
+    @Field var text: String?
+    @Field var marks: [MarkRecord]?
     @Field var eventCount: Int = 0
+}
+
+/// A run of text that stands for something of the app's. Offsets count
+/// UTF-16 units, as JavaScript does.
+struct MarkRecord: Record {
+    @Field var id: String = ""
+    @Field var kind: String = ""
+    @Field var range: MarkRangeRecord = MarkRangeRecord()
+}
+
+struct MarkRangeRecord: Record {
+    @Field var from: Int = 0
+    @Field var to: Int = 0
+}
+
+/// How one kind of mark draws.
+struct MarkStyleRecord: Record {
+    @Field var background: UIColor?
+    @Field var foreground: UIColor?
+    /// In points.
+    @Field var radius: Double?
 }
 
 struct OptionsRecord: Record {
