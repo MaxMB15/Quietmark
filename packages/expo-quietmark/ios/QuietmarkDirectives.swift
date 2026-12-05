@@ -48,9 +48,11 @@ final class QuietmarkDirectiveView: ExpoView {
 /// Expo 58 keeps its content origin registry to SwiftUI views: the C++
 /// registry is header-only inside a prebuilt framework, so a copy compiled
 /// here wouldn't be the one Expo's shadow nodes read. The view borrows the
-/// SwiftUI views' Objective-C methods, which only read `tag` and
-/// `publishedContentOriginTag` from the receiver. Without them, presses
-/// still work, but `measure` reports the layout's place.
+/// SwiftUI views' Objective-C methods, which in the releases
+/// `CheckedExpoCore` names only read `tag` and `publishedContentOriginTag`
+/// from the receiver through messages. In any other release, or without
+/// the methods, presses still work, but `measure` reports the layout's
+/// place.
 private enum ContentOrigin {
     typealias Set = @convention(c) (AnyObject, Selector, CGPoint) -> Void
     typealias Clear = @convention(c) (AnyObject, Selector) -> Void
@@ -63,8 +65,28 @@ private enum ContentOrigin {
     static let set: Set? = implementation(setSelector)
     static let clear: Clear? = implementation(clearSelector)
 
+    /// The version of the ExpoModulesCore the app runs, as its binary
+    /// reports it. Looked up by name, so a release without the helper
+    /// reads as unknown rather than failing to build.
+    static let coreVersion: String? = {
+        guard let helper = NSClassFromString("CoreModuleHelper") else { return nil }
+        let selector = NSSelectorFromString("getVersion")
+        let object = helper as AnyObject
+        guard object.responds(to: selector) else { return nil }
+        return object.perform(selector)?.takeUnretainedValue() as? String
+    }()
+
+    private static let checked: Bool = {
+        if let coreVersion, CheckedExpoCore.contains(coreVersion) { return true }
+        NSLog(
+            "expo-quietmark: ExpoModulesCore %@ isn't a release checked for content origin, "
+                + "so measure inside a directive view reports its layout's place.",
+            coreVersion ?? "of unknown version")
+        return false
+    }()
+
     private static func implementation<T>(_ selector: Selector) -> T? {
-        guard let source, let method = class_getInstanceMethod(source, selector) else { return nil }
+        guard checked, let source, let method = class_getInstanceMethod(source, selector) else { return nil }
         return unsafeBitCast(method_getImplementation(method), to: T.self)
     }
 }

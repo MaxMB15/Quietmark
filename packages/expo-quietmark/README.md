@@ -356,9 +356,13 @@ whose top doesn't move. Let the editor scroll itself when its views can
 change height.
 
 `measure` on a view inside a directive reports where the text put it. On
-iOS this borrows two methods Expo keeps for its SwiftUI views. If a later
-Expo drops them, presses still work, but `measure` reports the place the
-view's own layout gave it.
+iOS this borrows two methods Expo keeps for its SwiftUI views, and only
+with ExpoModulesCore 57.0.14 through 58.2.1, the releases whose methods
+have been read and found safe to borrow. `npm ls expo-modules-core` shows
+the one an app has. With any other release, a prerelease included,
+presses still work, but `measure` reports the place the view's own layout
+gave it, and the app logs a line saying so once. Android uses a public
+Expo API for this and needs no such check.
 
 ## Platform differences
 
