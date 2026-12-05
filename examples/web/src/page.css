@@ -129,6 +129,7 @@ li code {
 }
 
 h1,
+.why h2,
 .guide h2 {
   position: relative;
 }
@@ -529,6 +530,112 @@ main {
   min-height: 1.5em;
   color: var(--graphite);
   font: 14px/1.5 var(--sans);
+}
+
+/* Why use it: the reasons, then how it compares. */
+.why {
+  margin-top: 64px;
+}
+
+.why h2 {
+  margin: 0 0 12px;
+  font: 600 1.5rem/1.3 var(--serif);
+}
+
+.why-lede {
+  max-width: 40rem;
+  margin: 0 0 28px;
+  color: var(--graphite);
+  font-size: 1.1rem;
+  line-height: 1.55;
+}
+
+.reasons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reasons li {
+  padding: 20px 22px 22px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--sheet);
+}
+
+.reasons h3 {
+  margin: 0 0 8px;
+  font: 600 1.1rem/1.35 var(--serif);
+}
+
+.reasons p {
+  margin: 0;
+  color: var(--graphite);
+  font-size: 0.95em;
+  line-height: 1.6;
+}
+
+.compare-title {
+  margin: 44px 0 12px;
+  font: 600 1.2rem/1.3 var(--serif);
+}
+
+.compare-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--sheet);
+}
+
+.compare {
+  width: 100%;
+  min-width: 600px;
+  border-collapse: collapse;
+  font: 15px/1.5 var(--sans);
+}
+
+.compare th,
+.compare td {
+  padding: 12px 16px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.compare tbody tr {
+  border-top: 1px solid var(--rule);
+}
+
+.compare thead th {
+  color: var(--graphite);
+  font-weight: 600;
+}
+
+.compare tbody th {
+  width: 24%;
+  font-weight: 600;
+}
+
+.compare td {
+  color: var(--graphite);
+}
+
+.compare .ours {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.compare thead .ours {
+  color: var(--accent);
+}
+
+.why-note {
+  max-width: 46rem;
+  margin: 14px 0 0;
+  color: var(--graphite);
+  font-size: 0.95em;
 }
 
 /* How to use it. */

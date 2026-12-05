@@ -86,6 +86,8 @@
 .qm-editor .qm-done { text-decoration: line-through; }
 .qm-editor .qm-done { color: var(--qm-muted); }
 .qm-editor .qm-link { color: var(--qm-primary); }
+/* The key that opens a link is down: Command, or Control off a Mac. */
+.qm-editor.qm-linking .qm-link { cursor: pointer; }
 .qm-editor .qm-comment { color: var(--qm-subtle); font-style: italic; }
 .qm-editor .qm-code,
 .qm-editor .qm-math {

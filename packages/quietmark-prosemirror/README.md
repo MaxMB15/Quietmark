@@ -156,7 +156,9 @@ not the value it had before.
 ## Links
 
 A link opens on a Command-click, or a Control-click off a Mac. A reference
-link finds its address in its definition, wherever that is.
+link finds its address in its definition, wherever that is. While that key
+is down, the editor has the class `qm-linking`, and the stylesheet gives a
+link under the pointer the pointer cursor.
 
 Without `onLinkClick`, only `http:`, `https:` and `mailto:` addresses open,
 in a new window with `noopener`. With it, the plugin calls it with the
@@ -575,6 +577,7 @@ Each part of the look has a class, for styling beyond the variables:
   `qm-link`, `qm-done`, `qm-comment`, and `qm-tag-kbd` and the like for
   what a paired HTML tag holds.
 - Markers: `qm-marker` while one shows, `qm-hidden` while it hides.
+- The editor: `qm-linking` while the key that opens a link is down.
 - Lines: `qm-heading` with `qm-h1` to `qm-h6`, `qm-quote` with
   `qm-quote-2` and deeper, `qm-callout-note` and the other kinds,
   `qm-code-line` with `qm-code-first` and `qm-code-last`, `qm-fence`,
