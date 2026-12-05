@@ -383,28 +383,68 @@ pub fn marks_to_bytes(map: &Utf16Map, units: usize, marks: &[Mark]) -> Vec<quiet
 }
 
 /// An edit from the core in UTF-16: its changes counted in the text before
-/// it, and its selection in the text after it.
-pub fn edit_to_units(edit: &quietmark::Edit, before: &Utf16Map, text: &str) -> Edit {
-    let after_text = edit.apply(text);
-    let after = Utf16Map::new(&after_text);
-    let at = |map: &Utf16Map, byte: usize| unit(map.to_utf16(byte));
+/// it, and its selection in the text after it. Both come from the map of
+/// the text before and the changes' own text, so a key in a long text
+/// neither copies it nor reads it again.
+pub fn edit_to_units(edit: &quietmark::Edit, before: &Utf16Map) -> Edit {
+    let at = |byte: usize| unit(before.to_utf16(byte));
+    let after = |byte: usize| unit(unit_after(edit, before, byte));
     Edit {
         changes: edit
             .changes
             .iter()
             .map(|change| Change {
                 range: TextRange {
-                    from: at(before, change.range.from),
-                    to: at(before, change.range.to),
+                    from: at(change.range.from),
+                    to: at(change.range.to),
                 },
                 insert: change.insert.clone(),
             })
             .collect(),
         selection: TextRange {
-            from: at(&after, edit.selection.from),
-            to: at(&after, edit.selection.to),
+            from: after(edit.selection.from),
+            to: after(edit.selection.to),
         },
     }
+}
+
+/// The UTF-16 offset of `byte` in the text after `edit`, whose changes are
+/// in order and don't overlap. A byte inside a character counts as its
+/// start, as it does in [`Utf16Map::to_utf16`].
+fn unit_after(edit: &quietmark::Edit, before: &Utf16Map, byte: usize) -> usize {
+    // Where the last change ended: in bytes of the text before the edit,
+    // and in bytes and units of the text after it.
+    let (mut old, mut new, mut new_unit) = (0, 0, 0);
+    // The unit of a byte from `new` on that no change touched, read from
+    // where it was before the edit.
+    let kept = |old: usize, new: usize, new_unit: usize, byte: usize| {
+        new_unit + before.to_utf16(old + byte - new) - before.to_utf16(old)
+    };
+    for change in &edit.changes {
+        let from = change.range.from.max(old);
+        let start = new + from - old;
+        if byte < start {
+            return kept(old, new, new_unit, byte);
+        }
+        let start_unit = kept(old, new, new_unit, start);
+        let insert = &change.insert;
+        if byte - start <= insert.len() {
+            return start_unit + units_in(insert, byte - start);
+        }
+        old = change.range.to.max(from);
+        new = start + insert.len();
+        new_unit = start_unit + units_in(insert, insert.len());
+    }
+    kept(old, new, new_unit, byte)
+}
+
+/// The UTF-16 units in `text` up to `byte`, one inside a character
+/// counting as its start.
+fn units_in(text: &str, byte: usize) -> usize {
+    text.char_indices()
+        .take_while(|&(at, char)| at + char.len_utf8() <= byte)
+        .map(|(_, char)| char.len_utf16())
+        .sum()
 }
 
 /// An edit in UTF-16 as the core's, or `None` when a change runs off the

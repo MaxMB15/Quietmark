@@ -170,6 +170,131 @@ final class ViewMarksTests: XCTestCase {
         XCTAssertNotEqual(try pixel(image, at: CGPoint(x: rect.minX - 8, y: rect.midY)), red)
     }
 
+    /// A mark's fill goes where the mark goes, in what the view shows. A
+    /// letter typed before it moves the fill by that letter's width; a new
+    /// paragraph above another moves that one's fill a line down; a mark
+    /// inserted shows its fill, its undo takes it, and redo brings it back.
+    func testAMarksFillFollowsItAsTheTextMoves() throws {
+        let view = TestTextView.make("Ask @main.rs now\n\nSee @lib.rs too", selection: caret(0))
+        view.markStyles = ["file": QuietmarkMarkStyle(background: red)]
+        view.marks = [mark("a", 4, 12), mark("b", 22, 29)]
+        let row = try rect(view, 4).midY
+        let before = try XCTUnwrap(try Pixels(shown(view)).firstFill(row: row), "the fill before")
+
+        type(view, "x")
+        XCTAssertEqual(view.marks, [mark("a", 5, 13), mark("b", 23, 30)])
+        let width = try rect(view, 0).width
+        let after = try XCTUnwrap(try Pixels(shown(view)).firstFill(row: row), "the fill after")
+        XCTAssertGreaterThan(width, 4)
+        XCTAssertEqual(after - before, width, accuracy: 1)
+
+        // The second's paragraph isn't read again; it only moves down.
+        let old = try rect(view, 23)
+        view.selectedRange = caret(17)
+        type(view, "\n")
+        let moved = try XCTUnwrap(view.marks.first { $0.id == "b" }).range.from
+        XCTAssertGreaterThan(moved, 23)
+        let new = try rect(view, Int(moved))
+        XCTAssertGreaterThan(new.midY, old.maxY)
+        var pixels = try Pixels(shown(view))
+        XCTAssertNotNil(pixels.firstFill(row: new.midY), "the fill where it moved")
+        XCTAssertNil(pixels.firstFill(row: old.midY), "the fill where it was")
+
+        // One inserted after a space, so no letter's ink is where its fill
+        // shows past it.
+        view.selectedRange = caret(view.textStorage.length)
+        type(view, " ")
+        let end = view.textStorage.length
+        view.insertMark(id: "c", kind: "file", text: "@x.rs")
+        XCTAssertEqual(view.marks.last, mark("c", end, end + 5))
+        let spot = try rect(view, end)
+        pixels = try Pixels(shown(view))
+        XCTAssertTrue(pixels.filled(at: CGPoint(x: spot.minX - 1, y: spot.midY)), "the inserted mark's fill")
+        view.undo.undo()
+        drain()
+        XCTAssertEqual(view.marks.count, 2)
+        pixels = try Pixels(shown(view))
+        XCTAssertFalse(pixels.filled(at: CGPoint(x: spot.minX - 1, y: spot.midY)), "the fill its undo took")
+        view.undo.redo()
+        drain()
+        XCTAssertEqual(view.marks.count, 3)
+        pixels = try Pixels(shown(view))
+        XCTAssertTrue(pixels.filled(at: CGPoint(x: spot.minX - 1, y: spot.midY)), "the fill redo brought back")
+    }
+
+    private let red = UIColor(red: 1, green: 0, blue: 0, alpha: 1)
+
+    /// Types `text` as one undo step, as a key press in an app is.
+    private func type(_ view: TestTextView, _ text: String) {
+        view.undo.beginUndoGrouping()
+        view.insertText(text)
+        view.undo.endUndoGrouping()
+    }
+
+    /// Where the character at `offset` shows, in the view.
+    private func rect(_ view: QuietmarkTextView, _ offset: Int) throws -> CGRect {
+        view.layoutIfNeeded()
+        return view.firstRect(for: try XCTUnwrap(view.textRange(for: NSRange(location: offset, length: 1))))
+    }
+
+    /// What the view shows: its layers as they draw once the view lays out
+    /// and draws what it has to, as a screen update would.
+    private func shown(_ view: UIView) -> UIImage {
+        view.layoutIfNeeded()
+        func display(_ layer: CALayer) {
+            layer.layoutIfNeeded()
+            layer.displayIfNeeded()
+            layer.sublayers?.forEach(display)
+        }
+        display(view.layer)
+        return UIGraphicsImageRenderer(bounds: view.bounds).image { context in
+            UIColor.white.setFill()
+            context.fill(view.bounds)
+            view.layer.render(in: context.cgContext)
+        }
+    }
+
+    /// An image's pixels, to find a fill's red in, in the view's points.
+    private struct Pixels {
+        let width: Int
+        let height: Int
+        let scale: CGFloat
+        let bytes: [UInt8]
+
+        init(_ image: UIImage) throws {
+            let cgImage = try XCTUnwrap(image.cgImage)
+            width = cgImage.width
+            height = cgImage.height
+            scale = image.scale
+            var bytes = [UInt8](repeating: 0, count: width * height * 4)
+            let (width, height) = (width, height)
+            try bytes.withUnsafeMutableBytes { buffer in
+                let context = try XCTUnwrap(
+                    CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                              bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+            self.bytes = bytes
+        }
+
+        private func red(_ x: Int, _ y: Int) -> Bool {
+            guard x >= 0, x < width, y >= 0, y < height else { return false }
+            let at = (y * width + x) * 4
+            return bytes[at] > 240 && bytes[at + 1] < 16 && bytes[at + 2] < 16
+        }
+
+        func filled(at point: CGPoint) -> Bool {
+            red(Int(point.x * scale), Int(point.y * scale))
+        }
+
+        /// Where the first red from the left is on the row at `y`, in points.
+        func firstFill(row y: CGFloat) -> CGFloat? {
+            let row = Int(y * scale)
+            return (0..<width).first { red($0, row) }.map { CGFloat($0) / scale }
+        }
+    }
+
     private func pixel(_ image: UIImage, at point: CGPoint) throws -> UIColor {
         let cgImage = try XCTUnwrap(image.cgImage)
         var bytes = [UInt8](repeating: 0, count: 4)
