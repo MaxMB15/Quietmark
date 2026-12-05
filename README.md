@@ -105,7 +105,7 @@ off, so every line stays where it is and only markers hide.
 | --- | --- | --- |
 | [`quietmark`](packages/quietmark) | The core compiled to WebAssembly, with TypeScript types. | npm |
 | [`quietmark-prosemirror`](packages/quietmark-prosemirror) | An editor plugin for ProseMirror, and an extension for TipTap. | npm |
-| [`expo-quietmark`](packages/expo-quietmark) | A native editor for React Native, in an Expo app with a development build. | npm |
+| [`expo-quietmark`](packages/expo-quietmark) | A native editor for React Native, in an Expo app with a development build or a bare app with Expo Modules. | npm |
 | [`Quietmark` for iOS](apple) | `QuietmarkTextView`, a UIKit view, as a Swift package. | a checkout |
 | [Quietmark for Android](android) | `QuietmarkEditText`, an `EditText`, as a Gradle library. | a checkout |
 | [`quietmark` crate](crates/quietmark) | The Rust core. | a checkout |
@@ -182,8 +182,10 @@ export function Note({ initial, onChange }: { initial: string; onChange: (text: 
 }
 ```
 
-Expo Go can't load native code, so the app needs a development build. See
-the [`expo-quietmark` README](packages/expo-quietmark/README.md).
+Expo Go can't load native code, so the app needs a development build. A
+bare React Native app works too, once it sets up Expo Modules. The
+[`expo-quietmark` README](packages/expo-quietmark/README.md#bare-react-native)
+has the steps.
 
 ### iOS and Android
 
