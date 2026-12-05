@@ -14,6 +14,19 @@ where the two behave differently.
 The same core runs the web editor you can try in your browser:
 <https://maxmb15.github.io/Quietmark/>
 
+## When to pick it
+
+Pick it when a React Native app stores Markdown and people should read it
+formatted while they write, in the platform's own text view, so
+selection, autocorrect and every keyboard work as in any other text
+field. The text the app gets back is the text that was typed. A web app
+can run the same editor with
+[`quietmark-prosemirror`](https://www.npmjs.com/package/quietmark-prosemirror).
+
+Look elsewhere when the app must run in Expo Go, since this package has
+native code, or when people should never see Markdown, where a rich-text
+editor fits better.
+
 ## Requirements
 
 - An Expo app with a development build. Expo Go can't load the native
