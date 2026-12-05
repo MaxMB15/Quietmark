@@ -29,11 +29,14 @@ editor fits better.
 
 ## Requirements
 
-- An Expo app with a development build. Expo Go can't load the native
-  code.
+- An Expo app with a development build, or a bare React Native app with
+  Expo Modules set up (see [Bare React Native](#bare-react-native)). Expo
+  Go can't load the native code.
 - React 19, since the component takes `ref` as a prop. The example app
   uses Expo SDK 58 and React Native 0.88.
-- iOS 16.4 or later, or Android 7.0 (API 24) or later.
+- iOS 16.4 or later, or Android 7.0 (API 24) or later. On Android the
+  package carries the core for arm64-v8a, armeabi-v7a and x86_64. There's
+  no 32-bit x86 build, so use an x86_64 emulator image.
 
 ## Installing
 
@@ -51,6 +54,96 @@ npx expo run:android
 
 The package carries the native core already built for both platforms, so
 the app that installs it needs no Rust.
+
+### Bare React Native
+
+The package is an Expo module, so a bare React Native app sets up Expo
+Modules once. It doesn't need Expo Go, EAS or prebuild. Checked on
+2026-12-05 with React Native 0.88.1, `install-expo-modules` 0.18.3 and
+Expo SDK 58, in release builds on an iOS Simulator and an Android
+emulator.
+
+1. Use a React Native version the current Expo SDK supports. Expo SDK 58
+   goes with React Native 0.88.
+2. In the app folder, run `npx install-expo-modules@latest`. It adds the
+   `expo` package and sets up Babel, Metro, CocoaPods, Gradle and the
+   native entry files.
+3. Check the iOS entry files. On React Native 0.88 the tool can leave
+   `AppDelegate.swift` and `SceneDelegate.swift` as they were, and the
+   build then fails with "overriding declaration requires an 'override'
+   keyword". They should read:
+
+   ```swift
+   // AppDelegate.swift
+   internal import Expo
+   import React
+   import ReactAppDependencyProvider
+   import UIKit
+
+   @main
+   class AppDelegate: ExpoAppDelegate, ExpoReactNativeFactoryProvider {
+     var window: UIWindow?
+     var reactNativeDelegate: ExpoReactNativeFactoryDelegate?
+     var reactNativeFactory: RCTReactNativeFactory?
+
+     // The name your index.js registers. Expo apps use "main".
+     var reactNativeFactoryModuleName: String { "YourAppName" }
+
+     override func application(
+       _ application: UIApplication,
+       didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+     ) -> Bool {
+       let delegate = ReactNativeDelegate()
+       let factory = ExpoReactNativeFactory(delegate: delegate)
+       delegate.dependencyProvider = RCTAppDependencyProvider()
+       reactNativeDelegate = delegate
+       reactNativeFactory = factory
+       return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+     }
+   }
+
+   class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
+     override func sourceURL(for bridge: RCTBridge) -> URL? {
+       bridge.bundleURL ?? bundleURL()
+     }
+
+     override func bundleURL() -> URL? {
+   #if DEBUG
+       RCTBundleURLProvider.sharedSettings().jsBundleURL(forBundleRoot: "index")
+   #else
+       Bundle.main.url(forResource: "main", withExtension: "jsbundle")
+   #endif
+     }
+   }
+   ```
+
+   ```swift
+   // SceneDelegate.swift
+   internal import Expo
+
+   class SceneDelegate: ExpoAppSceneDelegate {
+   }
+   ```
+
+4. Check where the build finds the Expo CLI: `cliFile` in the `react { }`
+   block of `android/app/build.gradle`, and `CLI_PATH` in the Xcode build
+   phase "Bundle React Native code and images". Resolve it from the `expo`
+   package:
+
+   ```js
+   require.resolve("@expo/cli", { paths: [require.resolve("expo/package.json")] })
+   ```
+
+   npm can put `@expo/cli` inside `node_modules/expo/node_modules`, where a
+   plain `require.resolve("@expo/cli")` doesn't find it. The Android release
+   build then stops at `createBundleReleaseJsAndAssets`.
+5. Run `npm install expo-quietmark`.
+6. On iOS, keep the deployment target at 16.4 or later (the tool sets it)
+   and run `pod install` in `ios`.
+
+After that, `QuietmarkEditor` works as it does in an Expo app. Steps 3
+and 4 work around `install-expo-modules`, not Quietmark, and may not be
+needed with a later release of it.
 
 ### Working on the package
 
