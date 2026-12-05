@@ -3,7 +3,7 @@
 
 // The directives the page draws, one in each form:
 //
-//   :::panel[Title]{tone=info}   lines in a coloured panel
+//   :::panel[Title]{tone=info}   lines in a colored panel
 //   ::card[Caption]{src=…}       a picture with a caption, on its own line
 //   :tag[text]{tone=warn}        a small tag in a sentence
 //
@@ -29,7 +29,7 @@ const attribute = (d: DirectiveData, name: string): string => {
   return value;
 };
 
-// A tone the page has colours for, or the plain one.
+// A tone the page has colors for, or the plain one.
 const TONES = new Set(["info", "good", "warn"]);
 const toneOf = (d: DirectiveData) => {
   const tone = attribute(d, "tone");

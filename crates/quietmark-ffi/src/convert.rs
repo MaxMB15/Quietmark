@@ -8,9 +8,8 @@ use quietmark::Utf16Map;
 
 use crate::types::{
     Align, Attribute, Attributes, BlockKind, BlockRule, Change, CodeLine, Directive, DirectiveRule,
-    DrawnBlock, Edit, FenceCode, Form, Glyph, Labelled, LineStyle, Link, LinkDefinition,
-    LinkTarget, Look, Mark, Marker, NoteDefinition, Options, SpanStyle, StyleSpan, Table, TableRow,
-    TextRange,
+    DrawnBlock, Edit, FenceCode, Form, Glyph, Labeled, LineStyle, Link, LinkDefinition, LinkTarget,
+    Look, Mark, Marker, NoteDefinition, Options, SpanStyle, StyleSpan, Table, TableRow, TextRange,
 };
 
 /// A count as the bindings carry it. A text past 4 GiB doesn't fit an
@@ -257,7 +256,7 @@ impl<'a> Units<'a> {
             name: directive.name.clone(),
             form: form_to(directive.form),
             range: self.range(directive.range),
-            label: directive.label.as_ref().map(|label| Labelled {
+            label: directive.label.as_ref().map(|label| Labeled {
                 text: label.text.clone(),
                 range: self.range(label.range),
             }),
@@ -350,7 +349,7 @@ pub fn form_from(form: Form) -> quietmark::Form {
     }
 }
 
-/// A UTF-16 range in a text as bytes, or `None` when it runs backwards or
+/// A UTF-16 range in a text as bytes, or `None` when it runs backward or
 /// past the text's end. An end between a surrogate pair's halves counts as
 /// the character's start, as [`Utf16Map::to_byte`] does.
 pub fn bytes(map: &Utf16Map, units: usize, range: TextRange) -> Option<quietmark::Range> {
@@ -448,7 +447,7 @@ fn units_in(text: &str, byte: usize) -> usize {
 }
 
 /// An edit in UTF-16 as the core's, or `None` when a change runs off the
-/// text, backwards, or into the change before it.
+/// text, backward, or into the change before it.
 pub fn edit_to_bytes(edit: &Edit, map: &Utf16Map, units: usize) -> Option<quietmark::Edit> {
     let mut changes = Vec::with_capacity(edit.changes.len());
     let mut end = 0;

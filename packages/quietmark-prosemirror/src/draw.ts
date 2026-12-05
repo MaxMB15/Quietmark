@@ -36,21 +36,21 @@ import { textBetween } from "./schema.js";
 import { tablePads } from "./table.js";
 import { blockWidget, type DrawHooks, glyphWidget, padWidget, type TaskToggle } from "./widgets.js";
 
-/** A span of code to colour, counted from the start of the code. */
+/** A span of code to color, counted from the start of the code. */
 export interface Token {
   from: number;
   to: number;
   class: string;
 }
 
-/** Colours a fence's code: its language as written, and its text. */
+/** Colors a fence's code: its language as written, and its text. */
 export type Highlight = (code: string, lang: string) => readonly Token[];
 
 /** How a mark of one kind looks. */
 export interface MarkStyle {
-  /** Its background colour, as CSS. */
+  /** Its background color, as CSS. */
   background?: string | undefined;
-  /** Its text colour, as CSS. */
+  /** Its text color, as CSS. */
   foreground?: string | undefined;
   /** Its corners' radius: pixels, or any CSS length. */
   radius?: number | string | undefined;
@@ -157,7 +157,7 @@ const SPAN_CLASS: Record<SpanStyle, string> = {
   tag: "qm-tag",
 };
 
-// Code colours are worked out once per fence's code, and kept while its
+// Code colors are worked out once per fence's code, and kept while its
 // block's look is the same object.
 const tokenCache = new WeakMap<object, readonly Token[]>();
 

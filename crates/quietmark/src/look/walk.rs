@@ -458,7 +458,7 @@ impl Builder<'_> {
     }
 
     /// A quote's lines, and a callout when it opens with `[!NOTE]` or
-    /// another callout's mark. A callout takes its kind's colour, its mark
+    /// another callout's mark. A callout takes its kind's color, its mark
     /// always shows, and on lines of its own it draws whole.
     fn quote(&mut self, quote: &mdast::Blockquote, range: Range, top: bool) {
         let first = self.lines.of(range.from);

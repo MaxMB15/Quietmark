@@ -227,7 +227,7 @@ pub struct Directive {
     /// closing line.
     pub range: Range,
     /// What its `[label]` holds, as written.
-    pub label: Option<Labelled>,
+    pub label: Option<Labeled>,
     pub attributes: Attributes,
     /// Its `{attributes}` as written, braces and all, or empty.
     pub raw_attributes: String,
@@ -253,7 +253,7 @@ impl Directive {
 
 /// A directive's label: its Markdown as written, and where that is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Labelled {
+pub struct Labeled {
     pub text: String,
     pub range: Range,
 }
@@ -294,7 +294,7 @@ pub struct Look {
     pub markers: Vec<Marker>,
     /// The lines of each fence, where Enter adds a line and nothing else.
     pub fences: Vec<Fence>,
-    /// The code of each fence that names a language, for syntax colours.
+    /// The code of each fence that names a language, for syntax colors.
     pub code: Vec<FenceCode>,
     /// Tables, which a view lays out as a grid around their cells' text.
     pub tables: Vec<Table>,

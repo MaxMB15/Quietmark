@@ -131,7 +131,7 @@ const plugins = (marks: readonly Mark[]) => [
     renderBlock: (block) => drawFlow(block) ?? drawPicture(block),
     directives: [panel, card, tag, ...noteDirectives],
     marks,
-    // Colours from the page's variables, so the pills follow its theme.
+    // Colors from the page's variables, so the pills follow its theme.
     markStyles: { person: { background: "var(--pill-bg)", foreground: "var(--pill-text)", radius: 999 } },
     onChange: ({ text, marks }) => {
       showSource(text);
@@ -708,7 +708,7 @@ byId<HTMLButtonElement>("copy-install").addEventListener("click", async () => {
   }, 2500);
 });
 
-// The code on the page, coloured by the same highlighter as the editor's.
+// The code on the page, colored by the same highlighter as the editor's.
 for (const block of document.querySelectorAll<HTMLElement>("pre.code[data-lang] > code")) {
   const code = block.textContent ?? "";
   const tokens = highlight(code, block.parentElement?.dataset.lang ?? "");

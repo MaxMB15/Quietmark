@@ -11,10 +11,11 @@ import type {
   DirectiveData as ExpoData,
   DirectivePress as ExpoPress,
   Form as ExpoForm,
+  Labeled as ExpoLabeled,
   Labelled as ExpoLabelled,
   Range as ExpoRange,
 } from "../../expo-quietmark/src/data.js";
-import type { Attributes, Form, Labelled, Range } from "quietmark";
+import type { Attributes, Form, Labeled, Labelled, Range } from "quietmark";
 import type { DirectiveContext, DirectiveData, DirectivePress } from "../src/directives.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -24,7 +25,10 @@ export type Shapes = [
   Expect<Equal<ExpoRange, Range>>,
   Expect<Equal<ExpoForm, Form>>,
   Expect<Equal<ExpoAttributes, Attributes>>,
+  Expect<Equal<ExpoLabeled, Labeled>>,
+  // The old names, kept so apps that import them still compile.
   Expect<Equal<ExpoLabelled, Labelled>>,
+  Expect<Equal<Labelled, Labeled>>,
   Expect<Equal<ExpoData, DirectiveData>>,
   Expect<Equal<ExpoContext, DirectiveContext>>,
   Expect<Equal<ExpoPress, DirectivePress>>,

@@ -167,7 +167,7 @@ pub struct Directive {
     pub form: Form,
     /// Its whole source, through a container's closing line.
     pub range: TextRange,
-    pub label: Option<Labelled>,
+    pub label: Option<Labeled>,
     pub attributes: Attributes,
     /// Its `{attributes}` as written, braces and all, or empty.
     pub raw_attributes: String,
@@ -179,7 +179,7 @@ pub struct Directive {
 
 /// A directive's label: its Markdown as written, and where that is.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct Labelled {
+pub struct Labeled {
     pub text: String,
     pub range: TextRange,
 }

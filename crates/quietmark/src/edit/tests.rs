@@ -338,7 +338,7 @@ fn every_key_anywhere_returns_an_edit_that_applies() {
                 }
             }
         }
-        // A selection backwards is no selection a view sends.
+        // A selection backward is no selection a view sends.
         assert_eq!(key(text, Range::new(1, 0), Key::Enter), None);
     }
 }

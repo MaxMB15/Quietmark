@@ -22,7 +22,7 @@ import type { DrawHooks } from "./widgets.js";
 export interface QuietmarkOptions extends DrawHooks {
   /** What the look draws; the note preset by default. */
   options?: Partial<Options> | undefined;
-  /** Colours a fence's code, by the language it names. */
+  /** Colors a fence's code, by the language it names. */
   highlight?: Highlight | undefined;
   /**
    * Opens a link the user Command-clicked, or Control-clicked off a Mac.

@@ -67,9 +67,9 @@ While the selection is off them:
 - `[ ]` and `[x]` draw as boxes you can tick, and a ticked task's words
   dim.
 - A quote draws with a bar beside it, and `> [!NOTE]` and the other
-  callouts in their own colour.
+  callouts in their own color.
 - A table draws as a grid. The row with the caret shows its pipes.
-- A fence's own lines fold away. On the web, the app can colour the code.
+- A fence's own lines fold away. On the web, the app can color the code.
 - A footnote call draws as its number, counted in the order the calls
   come.
 - `$x$` in a sentence and `$$` blocks draw as formulas, and a picture on a
@@ -213,7 +213,7 @@ The rules live in one Rust core, so every platform behaves the same:
   ProseMirror decorations, `apple/` in a `UITextView`, and `android/` in
   an `EditText`. `packages/expo-quietmark` wraps the iOS and Android views
   for React Native.
-- `corpus/` holds the behaviour as plain Markdown cases: a text with a
+- `corpus/` holds the behavior as plain Markdown cases: a text with a
   caret, keys to press, and what the text and the view should be after.
   The Rust tests, both web packages and the iOS and Android tests run
   every case.
@@ -313,9 +313,9 @@ pnpm ios          # or: pnpm android
 pnpm typecheck
 ```
 
-## Changing the behaviour
+## Changing the behavior
 
-New behaviour starts as a corpus case. Write the case in `corpus/`, watch
+New behavior starts as a corpus case. Write the case in `corpus/`, watch
 it fail in `cargo test`, then change the core until it passes. The web
 packages and the iOS and Android tests then run the same case against
 what they draw. The [corpus README](corpus/README.md) says how a case is written.

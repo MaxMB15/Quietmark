@@ -102,7 +102,7 @@ A `Look` has these fields:
 | `lines` | The lines that have a block style: a heading's level, how many quotes deep, a line of code, a rule, a ticked task, a callout's kind, a table. |
 | `markers` | Syntax that hides while the selection is off its `reveal` range. `glyph` is what draws in its place, and `fold` is a line that folds away while it hides. A marker with no `reveal` always shows, as an ordered list's number does. |
 | `fences` | The first and last line of each fence. |
-| `code` | The code of each top-level fence that names a language, and the language, for syntax colours. |
+| `code` | The code of each top-level fence that names a language, and the language, for syntax colors. |
 | `tables` | Each table's rows, cells, column alignment and delimiter row. |
 | `links` | Each link, with its address in `url`, or the id of the definition it uses in `ref`. |
 | `defines` | The link and footnote definitions in the text. |
@@ -207,7 +207,7 @@ doc.free();
 | `setText(text)` | Replaces the text. Returns a `Changed`. |
 | `setOptions(options)` | Changes what the look draws. Returns a `Changed`. |
 | `replace(range, insert)` | Replaces `range` with `insert`. A range past the end changes nothing. Returns a `Changed`. |
-| `apply(edit)` | Applies an edit, such as one `key` returned. Throws if its changes overlap or run backwards. Returns a `Changed`. |
+| `apply(edit)` | Applies an edit, such as one `key` returned. Throws if its changes overlap or run backward. Returns a `Changed`. |
 | `key(selection, pressed)` | What a key does in the document's text. It returns the edit and doesn't apply it. |
 | `toggleTask(at)` | The edit that ticks or clears a task. It doesn't apply it. |
 | `free()` | Releases the document's memory in the module. |
@@ -270,7 +270,7 @@ The package exports a type for everything it hands back: `Range`, `Look`,
 
 The repository's
 [`corpus/`](https://github.com/MaxMB15/Quietmark/tree/main/corpus) holds
-Quietmark's behaviour as Markdown cases. `view` writes a text the way a
+Quietmark's behavior as Markdown cases. `view` writes a text the way a
 case's `view` step does, so a view's tests can run the same cases. The
 [corpus README](https://github.com/MaxMB15/Quietmark/blob/main/corpus/README.md)
 says how a case is written.
