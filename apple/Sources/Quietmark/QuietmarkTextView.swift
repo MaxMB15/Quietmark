@@ -118,8 +118,11 @@ open class QuietmarkTextView: UITextView {
 
     /// The marks, in text order: runs of text that stand for something of
     /// the app's, such as a mention or a file, and edit and select whole.
-    /// Ranges are UTF-16 offsets into the Markdown. Setting them tells the
-    /// delegate nothing, and a caret inside one goes to its nearer edge.
+    /// Ranges are UTF-16 offsets into the Markdown. A mark's text reads as
+    /// plain, so a directive under one isn't one. Setting them doesn't tell
+    /// the delegate the text changed, only that the directives did if a
+    /// mark covers or uncovers one, and a caret inside one goes to its
+    /// nearer edge.
     public var marks: [Mark] {
         get { pendingText == nil ? model.marks : pendingMarks }
         set { setMarks(newValue) }
@@ -224,6 +227,9 @@ open class QuietmarkTextView: UITextView {
     private let directiveIndex = DirectiveIndex()
     private var drawsDirectives = false
     private var directivesChanged = false
+    /// An edit left pieces of a mark in the text that the model took, so
+    /// the directives wait to be read again once they're gone.
+    private var directivesStale = false
 
     // What the delegate hears: one change, then at most one selection
     // change, for each edit.
@@ -449,8 +455,9 @@ open class QuietmarkTextView: UITextView {
         reportDirectives()
     }
 
-    /// Sets the marks without telling the delegate, and moves a selection
-    /// end inside one to its nearer edge.
+    /// Sets the marks, telling the delegate only of the directives they
+    /// cover or uncover, and moves a selection end inside one to its
+    /// nearer edge.
     private func setMarks(_ marks: [Mark]) {
         if pendingText != nil {
             pendingMarks = marks
@@ -458,6 +465,8 @@ open class QuietmarkTextView: UITextView {
         }
         if marks.isEmpty, model.marks.isEmpty { return }
         restyle(model.setMarks(marks), selection: currentSelection, soon: true)
+        followDirectives(textStorage.mutableString)
+        reportDirectives()
         guard !composing, markedTextRange == nil else { return }
         let snapped = model.snap(selectedRange)
         if snapped != selectedRange {
@@ -535,8 +544,21 @@ open class QuietmarkTextView: UITextView {
             if case .directive = $0 { return true }
             return false
         }
+        directivesStale = false
         let changed = drawsDirectives ? directiveIndex.read(model, text: textStorage.mutableString) : directiveIndex.clear()
         if changed { directivesChanged = true }
+    }
+
+    /// Follows the model's last change in the directives, whose sources
+    /// come from `text`. While the text still holds pieces of a mark the
+    /// model took, the two disagree, and the directives wait.
+    private func followDirectives(_ text: NSString) {
+        guard drawsDirectives else { return }
+        guard remnants.isEmpty else {
+            directivesStale = true
+            return
+        }
+        if directiveIndex.follow(model, text: text) { directivesChanged = true }
     }
 
     private func reportDirectives() {
@@ -576,9 +598,7 @@ open class QuietmarkTextView: UITextView {
             }
             dirty = model.replace(old, with: inserted)
         }
-        if !repairing, drawsDirectives, directiveIndex.follow(model, text: storage.mutableString) {
-            directivesChanged = true
-        }
+        if !repairing { followDirectives(storage.mutableString) }
         moveHostedViews(after: old, by: delta)
         moveStale(replacing: old, with: edited.length)
         if applying || composing || markedTextRange != nil || repairing || !remnants.isEmpty {
@@ -1668,6 +1688,7 @@ open class QuietmarkTextView: UITextView {
         }
         if selectedRange != selection { selectedRange = selection.clamped(to: textStorage.length) }
         repairing = false
+        if directivesStale { readDirectives() }
         flush()
         selectionMoved()
     }
@@ -1711,6 +1732,7 @@ open class QuietmarkTextView: UITextView {
         restoring = nil
         if let restored {
             restyle(model.setMarks(restored.marks), selection: currentSelection, soon: true)
+            followDirectives(textStorage.mutableString)
         }
         undoEnd = (restored?.selection, changedWhileUndoing || restored != nil)
         changedWhileUndoing = false

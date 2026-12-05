@@ -512,6 +512,63 @@ final class HostingTests: XCTestCase {
         XCTAssertTrue(view.directives.isEmpty)
     }
 
+    /// A mark over a directive's text keeps it from reading as one, as it
+    /// does any Markdown there, and the delegate hears it go and come back.
+    func testAMarkOverADirectiveTakesItAway() {
+        let host = Directives()
+        host.atom = { _ in Fixed(CGSize(width: 40, height: 14)) }
+        host.block = { _ in Fixed(CGSize(width: 0, height: 100)) }
+        let view = Self.view("Say :abbr[HT] here\n\n:::card\nbody\n:::\n\nend", directives: host)
+        XCTAssertEqual(host.changes, 1)
+        let card = view.directives[1].id
+        let abbr = (view.textStorage.string as NSString).range(of: ":abbr[HT]")
+        view.marks = [Mark(id: "pill", range: TextRange(abbr), kind: "file")]
+        XCTAssertEqual(host.changes, 2)
+        XCTAssertEqual(view.directives.map(\.id), [card])
+        view.marks = []
+        XCTAssertEqual(host.changes, 3)
+        XCTAssertEqual(view.directives.map(\.name), ["abbr", "card"])
+        XCTAssertEqual(view.directives[1].id, card)
+    }
+
+    /// Text that reaches into a mark some way the view didn't widen takes
+    /// all of it, and a directive after it still reads its own source.
+    func testAnEditIntoAMarkKeepsTheDirectivesAfterItRight() {
+        let host = Directives()
+        host.atom = { _ in Fixed(CGSize(width: 40, height: 14)) }
+        let view = Self.view("A pill then :abbr[HT] end", directives: host)
+        let pill = (view.textStorage.string as NSString).range(of: "pill")
+        view.marks = [Mark(id: "pill", range: TextRange(pill), kind: "file")]
+        let id = view.directives.first?.id
+        // As the system edits: the characters, then word of the change.
+        view.textStorage.replaceCharacters(in: NSRange(location: 0, length: pill.location + 1), with: "B")
+        view.delegate?.textViewDidChange?(view)
+        XCTAssertEqual(view.markdown, "B then :abbr[HT] end")
+        XCTAssertEqual(view.directives.map(\.source), [":abbr[HT]"])
+        XCTAssertEqual(view.directives.first?.id, id)
+    }
+
+    /// Undo and redo take a mark and put it back with its text, which
+    /// spells no directive.
+    func testRedoingAMarkKeepsTheDirectiveItSpellsAway() throws {
+        let host = Directives()
+        host.atom = { _ in Fixed(CGSize(width: 40, height: 14)) }
+        let view = Self.view("Say  here", directives: host)
+        let undo = try XCTUnwrap(view.undoManager)
+        undo.groupsByEvent = false
+        view.selectedRange = NSRange(location: 4, length: 0)
+        view.insertMark(id: "f", kind: "file", text: ":abbr[HT]")
+        XCTAssertEqual(view.directives.map(\.name), [])
+        undo.undo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(view.markdown, "Say  here")
+        undo.redo()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(view.markdown, "Say :abbr[HT] here")
+        XCTAssertEqual(view.marks.count, 1)
+        XCTAssertEqual(view.directives.map(\.name), [])
+    }
+
     /// Editing a directive's source puts the caret where it says, which
     /// shows the source.
     func testEditingADirectivesSourceShowsIt() throws {

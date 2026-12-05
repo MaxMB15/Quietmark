@@ -290,8 +290,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
      * Spans of the text that edit as one piece, each with an app's id and
      * kind: the caret steps over a mark whole, and an edit that reaches
      * into one takes all of it. They're in text order, and move with the
-     * text. Setting them tells the listener nothing, and moves a selection
-     * end inside one to its nearer edge.
+     * text. A mark's text reads as plain, so a directive under one isn't
+     * one. Setting them doesn't tell the listener the text changed, only
+     * that the directives did if a mark covers or uncovers one, and moves
+     * a selection end inside one to its nearer edge.
      */
     var marks: List<Mark>
         get() = if (pendingText != null) pendingMarks else model.marks
@@ -303,7 +305,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
             if (!ready || (value.isEmpty() && model.marks.isEmpty())) return
             history.seal()
             styleSoon(model.setMarks(value), currentSelection, around = max(selectionStart, 0))
+            followDirectives()
             snapSelection()
+            // An event under way tells the listener as it ends.
+            if (depth == 0) reportDirectives()
         }
 
     /** How each kind of mark draws. A kind with no style draws as the text around it. */
@@ -644,6 +649,12 @@ open class QuietmarkEditText @JvmOverloads constructor(
         drawsDirectives = options.directives.isNotEmpty() || options.blocks.any { it is BlockRule.Directive }
         val changed = if (drawsDirectives) directiveIndex.read(model, text) else directiveIndex.clear()
         if (changed) directivesChanged = true
+    }
+
+    /** Follows the model's last change, which left the text alone, in the directives. */
+    private fun followDirectives() {
+        val text = text ?: return
+        if (drawsDirectives && directiveIndex.follow(model, text)) directivesChanged = true
     }
 
     private fun reportDirectives() {
@@ -1327,7 +1338,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 } else {
                     step.marks?.let { (before, after) ->
                         val marks = if (back) before else after
-                        if (marks != model.marks) remember(model.setMarks(marks))
+                        if (marks != model.marks) {
+                            remember(model.setMarks(marks))
+                            followDirectives()
+                        }
                     }
                 }
                 select(if (back) step.before else step.after)

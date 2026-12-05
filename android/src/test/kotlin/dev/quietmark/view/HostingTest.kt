@@ -32,6 +32,7 @@ import dev.quietmark.ffi.BlockKind
 import dev.quietmark.ffi.DirectiveRule
 import dev.quietmark.ffi.DrawnBlock
 import dev.quietmark.ffi.Form
+import dev.quietmark.ffi.Mark
 import dev.quietmark.ffi.Options
 import dev.quietmark.ffi.TextRange
 import dev.quietmark.ffi.noteOptions
@@ -732,6 +733,66 @@ class HostingTest {
         assertEquals(4, asked.directiveChanges)
         assertEquals(card, view.directives[1].id)
         assertTrue(view.directives[0].id !in listOf(abbr, card))
+    }
+
+    /**
+     * A mark over a directive's text keeps it from reading as one, as it
+     * does any Markdown there, and the listener hears it go and come back.
+     */
+    @Test
+    fun aMarkOverADirectiveTakesItAway() {
+        val asked = Asked()
+        val view = editor(
+            "Say :abbr[HT] here\n\n:::card\nbody\n:::\n\nend", asked, options = directiveOptions,
+            atom = { Box(activity, 40, 20) }, block = { Box(activity, 0, 100) },
+        )
+        assertEquals(1, asked.directiveChanges)
+        val card = view.directives[1].id
+        val start = view.text!!.indexOf(":abbr")
+        view.marks = listOf(Mark("pill", TextRange(start.toUInt(), (start + ":abbr[HT]".length).toUInt()), "file"))
+        settle()
+        assertEquals(2, asked.directiveChanges)
+        assertEquals(listOf(card), view.directives.map { it.id })
+        view.marks = emptyList()
+        settle()
+        assertEquals(3, asked.directiveChanges)
+        assertEquals(listOf("abbr", "card"), view.directives.map { it.directive.name })
+        assertEquals(card, view.directives[1].id)
+    }
+
+    /**
+     * An edit that reaches into a mark takes all of it, and a directive
+     * after it still reads its own source.
+     */
+    @Test
+    fun anEditIntoAMarkKeepsTheDirectivesAfterItRight() {
+        val view = editor("A pill then :abbr[HT] end", options = directiveOptions, atom = { Box(activity, 40, 20) })
+        val pill = view.text!!.indexOf("pill")
+        view.marks = listOf(Mark("pill", TextRange(pill.toUInt(), (pill + 4).toUInt()), "file"))
+        val id = view.directives.first().id
+        view.text!!.replace(0, pill + 1, "B")
+        settle()
+        assertEquals("B then :abbr[HT] end", view.markdown)
+        assertEquals(listOf(":abbr[HT]"), view.directives.map { it.source })
+        assertEquals(id, view.directives.first().id)
+    }
+
+    /** Undo and redo take a mark and put it back with its text, which spells no directive. */
+    @Test
+    fun redoingAMarkKeepsTheDirectiveItSpellsAway() {
+        val view = editor("Say  here", options = directiveOptions, atom = { Box(activity, 40, 20) })
+        view.setSelection(4)
+        view.insertMark("f", "file", ":abbr[HT]")
+        settle()
+        assertEquals(emptyList<String>(), view.directives.map { it.directive.name })
+        view.onTextContextMenuItem(android.R.id.undo)
+        settle()
+        assertEquals("Say  here", view.markdown)
+        view.onTextContextMenuItem(android.R.id.redo)
+        settle()
+        assertEquals("Say :abbr[HT] here", view.markdown)
+        assertEquals(1, view.marks.size)
+        assertEquals(emptyList<String>(), view.directives.map { it.directive.name })
     }
 
     /** Editing a directive's source puts the caret where it says, which shows the source. */
