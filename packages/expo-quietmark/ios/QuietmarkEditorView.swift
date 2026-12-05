@@ -23,8 +23,11 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     /// Props from the latest batch that apply together.
     struct PendingProps {
         var defaultValue: String?
+        var defaultMarks: [MarkRecord]?
         var value: ValueRecord?
         var valueChanged = false
+        var markStyles: [String: MarkStyleRecord]?
+        var markStylesChanged = false
         var options: OptionsRecord?
         var optionsChanged = false
         var theme: ThemeRecord?
@@ -38,13 +41,14 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     var openLinks = true
     var editBlockOnPress = true
 
-    /// How many changes the view has sent. A `value` carries the count the
-    /// app had seen, and one older than the latest change is dropped: the
-    /// app hasn't seen the typing yet, and setting it would undo it.
-    private var eventCount = 0
-    private var startedText = false
+    /// The text and marks in step with the app's, and the events that
+    /// tell it of them.
+    private(set) lazy var sync = TextSync(
+        editor: editor,
+        onChange: { [weak self] in self?.onNativeChange($0) },
+        onSelection: { [weak self] in self?.onNativeSelection($0) }
+    )
     private var focusedOnce = false
-    private var sentSelection: NSRange?
     private var sentContentSize: CGSize = .zero
     private var sizesToContent = false
     private var fittedHeight: CGFloat = 0
@@ -117,19 +121,36 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         if props.themeChanged {
             editor.theme = Self.theme(props.theme)
         }
-        if props.valueChanged, let value = props.value {
-            startedText = true
-            if value.eventCount >= eventCount, value.text != editor.markdown {
-                editor.setMarkdown(value.text)
-                sendSelectionIfMoved()
-            }
-        } else if !startedText {
-            startedText = true
-            if let text = props.defaultValue, !text.isEmpty {
-                editor.setMarkdown(text)
-            }
+        if props.markStylesChanged {
+            editor.markStyles = Self.markStyles(props.markStyles)
         }
+        sync.apply(
+            props.valueChanged ? props.value.map(Self.value) : nil,
+            defaultText: props.defaultValue,
+            defaultMarks: (props.defaultMarks ?? []).map(Self.mark)
+        )
         fitToText()
+    }
+
+    static func value(_ record: ValueRecord) -> AppValue {
+        AppValue(text: record.text, marks: record.marks?.map(mark), eventCount: record.eventCount)
+    }
+
+    static func mark(_ record: MarkRecord) -> Mark {
+        // A negative offset lands past the text, so the editor leaves the
+        // mark out.
+        func offset(_ value: Int) -> UInt32 { UInt32(exactly: value) ?? .max }
+        return Mark(
+            id: record.id, range: TextRange(from: offset(record.range.from), to: offset(record.range.to)),
+            kind: record.kind)
+    }
+
+    static func markStyles(_ records: [String: MarkStyleRecord]?) -> [String: QuietmarkMarkStyle] {
+        (records ?? [:]).mapValues { record in
+            QuietmarkMarkStyle(
+                background: record.background, foreground: record.foreground,
+                cornerRadius: CGFloat(max(record.radius ?? 0, 0)))
+        }
     }
 
     static func options(_ record: OptionsRecord?) -> Options {
@@ -216,44 +237,34 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
 
     /// Replaces the text, as the app asked, and tells it the text changed.
     func setText(_ text: String) {
-        startedText = true
-        editor.setMarkdown(text)
-        sendChange()
-        sendSelectionIfMoved()
+        sync.setText(text)
         fitToText()
     }
 
     /// Inserts at the selection as typing would, so it undoes.
     func insertText(_ text: String) {
-        let before = eventCount
-        editor.insertMarkdown(text)
-        // The text view may already have reported the change.
-        if eventCount == before { sendChange() }
-        sendSelectionIfMoved()
+        sync.insertText(text)
+        fitToText()
+    }
+
+    /// Puts a mark's text in place of the selection, as one undo step.
+    func insertMark(id: String, kind: String, text: String) {
+        sync.insertMark(id: id, kind: kind, text: text)
+        fitToText()
+    }
+
+    /// Replaces the marks and tells nothing. A directive a mark covers
+    /// reads as plain text, so the height can change.
+    func setMarks(_ marks: [MarkRecord]) {
+        sync.setMarks(marks.map(Self.mark))
         fitToText()
     }
 
     func setSelection(start: Int, end: Int) {
-        let length = (editor.markdown as NSString).length
-        let from = min(max(min(start, end), 0), length)
-        let to = min(max(max(start, end), 0), length)
-        editor.selectedRange = NSRange(location: from, length: to - from)
-        sendSelectionIfMoved()
+        sync.setSelection(start: start, end: end)
     }
 
     // MARK: Events
-
-    private func sendChange() {
-        eventCount += 1
-        onNativeChange(["text": editor.markdown, "eventCount": eventCount])
-    }
-
-    private func sendSelectionIfMoved() {
-        let range = editor.selectedRange
-        guard range != sentSelection else { return }
-        sentSelection = range
-        onNativeSelection(["start": range.location, "end": range.location + range.length])
-    }
 
     private func contentSizeChanged() {
         let size = editor.contentSize
@@ -276,13 +287,12 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     }
 
     func quietmarkTextViewDidChange(_ textView: QuietmarkTextView) {
-        sendChange()
-        sendSelectionIfMoved()
+        sync.textChanged()
         fitToText()
     }
 
     func quietmarkTextViewDidChangeSelection(_ textView: QuietmarkTextView) {
-        sendSelectionIfMoved()
+        sync.selectionChanged()
         // Syntax that shows or hides with the caret can change the height.
         fitToText()
     }
@@ -454,7 +464,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     /// press on its view or the app's `editSource` asks.
     func editSource(of id: Int) {
         guard editor.editDirectiveSource(id: id) else { return }
-        sendSelectionIfMoved()
+        sync.selectionChanged()
     }
 
     func quietmarkTextView(_ textView: QuietmarkTextView, viewFor block: DrawnBlock) -> UIView? {

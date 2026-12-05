@@ -128,6 +128,9 @@ The editor also takes the usual view props, such as `style`.
 | --- | --- | --- | --- |
 | `defaultValue` | `string` | | The starting text, for an editor that keeps its own. |
 | `value` | `string` | | The text, for an editor the app controls. See below. |
+| `defaultMarks` | `Mark[]` | | The starting marks, with `defaultValue`. See [Marks](#marks). |
+| `marks` | `Mark[]` | | The marks, for an editor whose marks the app controls. |
+| `markStyles` | `Record<string, MarkStyle>` | | How each kind of mark draws. |
 | `options` | `"note"`, `"message"` or `EditorOptions` | `"note"` | What the editor draws. See below. |
 | `editable` | `boolean` | `true` | |
 | `placeholder` | `string` | | Shown while the text is empty. |
@@ -195,6 +198,7 @@ for markers that show and list numbers, `secondaryText`, `placeholder`,
 
 | Event | Argument | Fires when |
 | --- | --- | --- |
+| `onChange` | `{ text, marks }` | the text changed, with the marks after it |
 | `onChangeText` | `text: string` | the text changed |
 | `onSelectionChange` | `{ start, end }` | the selection moved |
 | `onBlockPress` | `PressedBlock` | a card was pressed |
@@ -202,6 +206,12 @@ for markers that show and list numbers, `secondaryText`, `placeholder`,
 | `onFocus` | | the editor took focus |
 | `onBlur` | | the editor gave up focus |
 | `onContentSizeChange` | `{ width, height }` | the text's size changed |
+
+An edit calls `onChange`, then `onChangeText`, then `onSelectionChange` if
+it moved the selection. Typing, `setText`, `insertText`, `insertMark`,
+undo and redo are edits. Setting `value`, `marks` or `setMarks` isn't. A
+new `value` calls only `onSelectionChange`, and only if it moved the caret,
+as clearing a message box does.
 
 Without `onLinkPress`, web and mail links open in the system. With it, the
 app decides what a link does.
@@ -237,6 +247,71 @@ Each method returns a promise that settles once the editor has done it.
 | `setText(text)` | Replaces the text and clears undo. `onChangeText` reports it. |
 | `insertText(text)` | Inserts at the selection the way typing does, so it undoes. |
 | `setSelection(start, end?)` | Selects from `start` to `end`, or puts the caret at `start`. |
+| `insertMark({ id, kind, text })` | Puts `text` in place of the selection as one mark, with the caret after it, as one undo step. |
+| `setMarks(marks)` | Replaces the marks and keeps the text and undo. Calls no event. |
+
+## Marks
+
+A mark is a run of the text the editor keeps whole, such as a mention or a
+file the app put there. The caret steps over it in one move, an edit that
+reaches into it takes all of it, and it moves with the text around it. Markdown inside a mark doesn't draw. A `Mark` has an `id`, a `kind`
+the app names, and a `range` as `{ from, to }`, in UTF-16 code units like
+a selection.
+
+`defaultMarks` goes with `defaultValue`, and `marks` with `value`. An app
+can control the marks alone and leave the text to the editor, or control
+both. `onChange` reports the text and the marks after each edit, so a
+controlled editor sets both from it:
+
+```tsx
+import { type Mark, QuietmarkEditor, type QuietmarkEditorRef } from "expo-quietmark";
+import { useRef, useState } from "react";
+import { Button, View } from "react-native";
+
+export function Composer() {
+  const editor = useRef<QuietmarkEditorRef>(null);
+  const [text, setText] = useState("");
+  const [marks, setMarks] = useState<Mark[]>([]);
+  return (
+    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
+      <QuietmarkEditor
+        ref={editor}
+        style={{ flex: 1, minHeight: 38 }}
+        value={text}
+        marks={marks}
+        markStyles={{ mention: { background: "#e6e0ff", foreground: "#4a2fc4", radius: 4 } }}
+        onChange={(change) => {
+          setText(change.text);
+          setMarks(change.marks);
+        }}
+        options="message"
+        scrollEnabled={false}
+      />
+      <Button
+        title="@ada"
+        onPress={() => editor.current?.insertMark({ id: "user-17", kind: "mention", text: "@ada" })}
+      />
+    </View>
+  );
+}
+```
+
+A `value` that differs from the text replaces the marks too: with `marks`
+if the app gives them, or with none. Marks that arrive after newer typing
+are dropped, as a stale `value` is.
+
+`markStyles` maps a kind to `{ background, foreground, radius }`. Colors
+work as in the theme, and `radius` is in the same units as a style's
+sizes. A kind left out draws as the text around it.
+
+The editor leaves out a mark that is empty, reaches past the text or
+overlaps one before it. It keeps marks in text order, so `onChange`
+reports them sorted by `from`, and the same marks given in another order
+count as unchanged.
+
+Setting marks calls no event, even when the caret was inside a new mark
+and had to move to its nearer edge. `onSelectionChange` reports the caret's
+place at its next move.
 
 ## Directives
 
@@ -356,9 +431,13 @@ whose top doesn't move. Let the editor scroll itself when its views can
 change height.
 
 `measure` on a view inside a directive reports where the text put it. On
-iOS this borrows two methods Expo keeps for its SwiftUI views. If a later
-Expo drops them, presses still work, but `measure` reports the place the
-view's own layout gave it.
+iOS this borrows two methods Expo keeps for its SwiftUI views, and only
+with ExpoModulesCore 57.0.14 through 58.2.1, the releases whose methods
+have been read and found safe to borrow. `npm ls expo-modules-core` shows
+the one an app has. With any other release, a prerelease included,
+presses still work, but `measure` reports the place the view's own layout
+gave it, and the app logs a line saying so once. Android uses a public
+Expo API for this and needs no such check.
 
 ## Platform differences
 

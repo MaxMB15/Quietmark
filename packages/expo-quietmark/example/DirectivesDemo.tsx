@@ -20,7 +20,7 @@ import {
   type Unstable_EditorMethods,
 } from "expo-quietmark";
 import { File, Paths } from "expo-file-system";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentRef, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type ColorValue, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { HILLS_PNG } from "./picture";
 
@@ -130,8 +130,12 @@ function Counter({ d, colors }: { d: DirectiveData; colors: Colors }) {
   useCounted();
   const [count, setCount] = useState(() => Number(attribute(d, "start") ?? 0));
   const [taps, setTaps] = useState<string[]>([]);
+  const card = useRef<ComponentRef<typeof View>>(null);
   return (
-    <View style={[styles.counter, { backgroundColor: colors.secondaryBackground, borderColor: colors.separator }]}>
+    <View
+      ref={card}
+      style={[styles.counter, { backgroundColor: colors.secondaryBackground, borderColor: colors.separator }]}
+    >
       <Text style={[styles.counterTitle, { color: colors.secondaryLabel }]}>
         {d.form} counter · {d.rawAttributes || "no attributes"}
       </Text>
@@ -140,7 +144,12 @@ function Counter({ d, colors }: { d: DirectiveData; colors: Colors }) {
           accessibilityLabel={`Add one to the counter that started at ${attribute(d, "start") ?? 0}`}
           onPress={() => {
             setCount((value) => value + 1);
-            setTaps((lines) => [...lines, `tap at ${new Date().toLocaleTimeString()}`].slice(-3));
+            // Where React Native thinks the card is, to check against where
+            // the text drew it.
+            card.current?.measureInWindow((x, y) => {
+              const line = `tap at ${new Date().toLocaleTimeString()}, card at ${Math.round(x)}, ${Math.round(y)}`;
+              setTaps((lines) => [...lines, line].slice(-3));
+            });
           }}
           style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
         >

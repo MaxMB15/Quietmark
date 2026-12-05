@@ -34,6 +34,11 @@ android {
   testOptions {
     unitTests {
       includeAndroidResources = true
+      all {
+        // The tests drive the editor, whose core JNA loads as built for
+        // this machine by android/build.sh at the repository's root.
+        systemProperty 'jna.library.path', file('../../../android/generated/host').path
+      }
     }
   }
 }
@@ -46,4 +51,7 @@ dependencies {
   implementation 'androidx.annotation:annotation:1.9.1'
   testImplementation 'junit:junit:4.13.2'
   testImplementation 'org.robolectric:robolectric:4.18.1'
+  // The jar carries JNA's library for desktop systems, which the tests
+  // run on.
+  testImplementation 'net.java.dev.jna:jna:5.19.1'
 }

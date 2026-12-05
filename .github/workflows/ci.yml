@@ -56,11 +56,33 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm --filter quietmark-example-web build
 
+  # The Expo module's tests install on their own, apart from the workspace,
+  # and need no Rust build, so they run beside the other jobs.
+  expo:
+    name: Expo
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/expo-quietmark
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: packages/expo-quietmark/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
   apple:
     name: Apple
     runs-on: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Expo module's Swift that needs no app, such as the Expo
+      # releases it trusts. It takes seconds and needs no Rust.
+      - run: sh packages/expo-quietmark/test/ios/run.sh
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim

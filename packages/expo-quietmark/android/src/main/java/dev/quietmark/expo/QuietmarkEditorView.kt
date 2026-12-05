@@ -16,6 +16,7 @@ import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.uimanager.events.NativeGestureUtil
 import dev.quietmark.HostedItem
 import dev.quietmark.InlineAtom
+import dev.quietmark.MarkStyle
 import dev.quietmark.QuietmarkEditText
 import dev.quietmark.QuietmarkPalette
 import dev.quietmark.QuietmarkTheme
@@ -25,6 +26,7 @@ import dev.quietmark.ffi.BlockRule
 import dev.quietmark.ffi.DirectiveRule
 import dev.quietmark.ffi.DrawnBlock
 import dev.quietmark.ffi.Form
+import dev.quietmark.ffi.Mark
 import dev.quietmark.ffi.Options
 import dev.quietmark.ffi.TextRange
 import dev.quietmark.ffi.messageOptions
@@ -63,8 +65,11 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
     /** Props from the latest batch that apply together. */
     class PendingProps {
         var defaultValue: String? = null
+        var defaultMarks: List<MarkRecord>? = null
         var value: ValueRecord? = null
         var valueChanged = false
+        var markStyles: Map<String, MarkStyleRecord>? = null
+        var markStylesChanged = false
         var options: OptionsRecord? = null
         var optionsChanged = false
         var theme: ThemeRecord? = null
@@ -78,15 +83,9 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
     var openLinks = true
     var editBlockOnPress = true
 
-    /**
-     * How many changes the view has sent. A `value` carries the count the
-     * app had seen, and one older than the latest change is dropped: the
-     * app hasn't seen the typing yet, and setting it would undo it.
-     */
-    private var eventCount = 0
-    private var startedText = false
+    /** The text and marks in step with the app's, and the events that tell it of them. */
+    private val sync = TextSync(editor, { onNativeChange(it) }, { onNativeSelection(it) })
     private var focusedOnce = false
-    private var sentSelection: Pair<Int, Int>? = null
     private var sentContentSize: Pair<Double, Double>? = null
     private var sizesToContent = false
     private var fittedHeight = 0.0
@@ -95,6 +94,10 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
     /** The theme as the app gave it, kept to resolve again in the other appearance. */
     private var themeRecord: ThemeRecord? = null
     private var themeNight: Boolean? = null
+
+    /** The mark styles as the app gave them, kept for the same reason. */
+    private var markStylesRecord: Map<String, MarkStyleRecord>? = null
+    private var markStylesNight: Boolean? = null
 
     /** The options as the app last gave them, before its directives join. */
     private var optionsRecord: OptionsRecord? = null
@@ -182,6 +185,7 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
         // before the editor hears of the change, so the editor restyles
         // once, with the new colors.
         if (themeRecord != null && night() != themeNight) applyTheme(themeRecord)
+        if (markStylesRecord != null && night() != markStylesNight) applyMarkStyles(markStylesRecord)
     }
 
     // MARK: Props
@@ -201,17 +205,12 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
             if (options != editor.options) editor.options = options
         }
         if (props.themeChanged) applyTheme(props.theme)
-        val value = props.value
-        if (props.valueChanged && value != null) {
-            startedText = true
-            if (value.eventCount >= eventCount && value.text != editor.markdown) {
-                editor.markdown = value.text
-                sendSelectionIfMoved()
-            }
-        } else if (!startedText) {
-            startedText = true
-            props.defaultValue?.takeIf { it.isNotEmpty() }?.let { editor.markdown = it }
-        }
+        if (props.markStylesChanged) applyMarkStyles(props.markStyles)
+        sync.apply(
+            if (props.valueChanged) props.value?.let(::value) else null,
+            props.defaultValue,
+            props.defaultMarks.orEmpty().map(::mark),
+        )
         fitToText()
     }
 
@@ -219,6 +218,18 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
         themeRecord = record
         themeNight = night()
         editor.theme = theme(record)
+    }
+
+    private fun applyMarkStyles(records: Map<String, MarkStyleRecord>?) {
+        markStylesRecord = records
+        markStylesNight = night()
+        editor.markStyles = records.orEmpty().mapValues { (_, record) ->
+            MarkStyle(
+                background = color(record.background),
+                foreground = color(record.foreground),
+                cornerRadius = ((record.radius ?: 0.0).coerceAtLeast(0.0) * density).toFloat(),
+            )
+        }
     }
 
     private fun night(): Boolean =
@@ -270,47 +281,34 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
 
     /** Replaces the text, as the app asked, and tells it the text changed. */
     fun setText(text: String) {
-        startedText = true
-        editor.markdown = text
-        sendChange()
-        sendSelectionIfMoved()
+        sync.setText(text)
         fitToText()
     }
 
     /** Inserts at the selection as typing would, so it undoes. */
     fun insertText(text: String) {
-        val before = eventCount
-        editor.insertMarkdown(text)
-        // The editor may already have reported the change.
-        if (eventCount == before) sendChange()
-        sendSelectionIfMoved()
+        sync.insertText(text)
         fitToText()
     }
 
-    fun setSelection(start: Int, end: Int) {
-        val length = editor.length()
-        val from = minOf(start, end).coerceIn(0, length)
-        val to = maxOf(start, end).coerceIn(0, length)
-        editor.setSelection(from, to)
-        sendSelectionIfMoved()
+    /** Puts a mark's text in place of the selection, as one undo step. */
+    fun insertMark(id: String, kind: String, text: String) {
+        sync.insertMark(id, kind, text)
+        fitToText()
     }
+
+    /**
+     * Replaces the marks and tells nothing. A directive a mark covers
+     * reads as plain text, so the height can change.
+     */
+    fun setMarks(marks: List<MarkRecord>) {
+        sync.setMarks(marks.map(::mark))
+        fitToText()
+    }
+
+    fun setSelection(start: Int, end: Int) = sync.setSelection(start, end)
 
     // MARK: Events
-
-    private fun sendChange() {
-        eventCount += 1
-        onNativeChange(mapOf("text" to editor.markdown, "eventCount" to eventCount))
-    }
-
-    private fun sendSelectionIfMoved() {
-        val start = minOf(editor.selectionStart, editor.selectionEnd)
-        val end = maxOf(editor.selectionStart, editor.selectionEnd)
-        if (start < 0) return
-        val range = start to end
-        if (range == sentSelection) return
-        sentSelection = range
-        onNativeSelection(mapOf("start" to start, "end" to end))
-    }
 
     private fun sendContentSize() {
         val height = editor.contentHeight
@@ -337,14 +335,11 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
     }
 
     override fun onMarkdownChanged(view: QuietmarkEditText) {
-        sendChange()
-        sendSelectionIfMoved()
+        sync.textChanged()
         fitToText()
     }
 
-    override fun onSelectionChanged(view: QuietmarkEditText) {
-        sendSelectionIfMoved()
-    }
+    override fun onSelectionChanged(view: QuietmarkEditText) = sync.selectionChanged()
 
     override fun onEditingChanged(view: QuietmarkEditText, editing: Boolean) {
         if (editing) onNativeFocus(emptyMap()) else onNativeBlur(emptyMap())
@@ -430,7 +425,7 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
      */
     fun editSource(id: Long) {
         if (!editor.editDirectiveSource(id)) return
-        sendSelectionIfMoved()
+        sync.selectionChanged()
     }
 
     override fun viewForBlock(view: QuietmarkEditText, block: DrawnBlock): View? {
@@ -721,6 +716,15 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
         paths?.firstNotNullOfOrNull { ColorPropConverter.resolveResourcePath(context, it as? String) }
 
     companion object {
+        fun value(record: ValueRecord) = AppValue(record.text, record.marks?.map(::mark), record.eventCount)
+
+        fun mark(record: MarkRecord): Mark {
+            // A negative offset lands past the text, so the editor leaves
+            // the mark out.
+            fun offset(value: Int) = if (value < 0) UInt.MAX_VALUE else value.toUInt()
+            return Mark(record.id, TextRange(offset(record.range.from), offset(record.range.to)), record.kind)
+        }
+
         fun options(record: OptionsRecord?): Options {
             record ?: return noteOptions()
             val options = if (record.preset == "message") messageOptions() else noteOptions()
