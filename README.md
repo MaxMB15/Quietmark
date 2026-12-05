@@ -14,6 +14,46 @@ pads the rest of the table.
 One Rust core decides all of this, and editors on the web, iOS, Android
 and React Native draw what it says.
 
+## When to pick it
+
+Pick Quietmark when:
+
+- The Markdown file is what you keep, and a diff should show only what
+  someone typed. Editors that import Markdown into rich text write it out
+  again in their own style, so lines nobody touched can change.
+- Notes should read formatted while people write them, with no second
+  preview pane.
+- One editor should behave the same in a web app and in iOS, Android or
+  React Native apps, with the platform's own text view on phones.
+- The app puts its own components in the text, such as a chart block or a
+  pill for a person, and the file should keep plain directive syntax.
+
+Look elsewhere when:
+
+- People should never see Markdown at all. A rich-text editor such as
+  TipTap or Lexical on its own fits better.
+- You want every marker on screen all the time, as in a code editor.
+  CodeMirror or Monaco fit better.
+- You need collaboration built in. On the web Quietmark is a ProseMirror
+  plugin, and its steps go to and from JSON like any other, but it ships
+  no collaboration of its own, and the iOS and Android editors have none.
+- A React Native app must run in Expo Go. `expo-quietmark` has native
+  code, so it needs a development build.
+
+| | Quietmark | Rich-text editors that import Markdown | Source editors and split previews |
+| --- | --- | --- | --- |
+| What you edit | The Markdown | A rich-text copy, turned back into Markdown | The Markdown |
+| Text you didn't touch | Stays as it was | Can come back changed | Stays as it was |
+| What you read while you write | Formatting, with markers at the caret | Formatting | Markers, or a second copy beside them |
+| One editor on the web, iOS and Android | Yes, with native views on phones | Rarely | Rarely |
+
+## Used in
+
+- [MaxHQ](https://github.com/MaxMB15/MaxHQ), a desktop and phone app for
+  running coding agents. On the desktop its notes and message box use
+  `quietmark-prosemirror`, and on the phone its notes use
+  `expo-quietmark`.
+
 ## What it does
 
 While the selection is off them:

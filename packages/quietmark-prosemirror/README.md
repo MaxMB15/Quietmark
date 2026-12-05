@@ -21,6 +21,23 @@ that went in. The look is drawn over it with decorations, from the
 [`quietmark`](https://www.npmjs.com/package/quietmark) core. A change reads
 again only the blocks it touched.
 
+## When to pick it
+
+Pick it for notes, docs or a message box in a ProseMirror or TipTap app,
+when the Markdown you store should come back exactly as it was typed and
+people should read it formatted while they write.
+
+Look elsewhere when people should never see Markdown, where a rich-text
+schema fits better, or when every marker should stay on screen, as in
+CodeMirror. Collaboration isn't built in. The plugin's steps go to and
+from JSON like any other ProseMirror step, so a collaboration layer of
+your own can send them.
+
+The same core runs a native editor for React Native,
+[`expo-quietmark`](https://www.npmjs.com/package/expo-quietmark), and
+views for iOS and Android, so a web app and its phone app can share one
+editor's behaviour.
+
 ## Installing
 
 For ProseMirror:
