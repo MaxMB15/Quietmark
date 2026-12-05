@@ -146,6 +146,110 @@
         </form>
       </dialog>
 
+      <section class="why" aria-labelledby="why-title">
+        <h2 id="why-title"><span class="hash" aria-hidden="true">## </span>Why Quietmark</h2>
+        <p class="why-lede">
+          A Markdown editor usually makes you pick. Either you read your note formatted and let the editor rewrite the
+          file, or you keep the file as you wrote it and read past its markers. Quietmark does both.
+        </p>
+        <ul class="reasons">
+          <li>
+            <h3>Your text, byte for byte</h3>
+            <p>
+              Editors that turn Markdown into rich text write fresh Markdown when they hand it back, so lines you never
+              touched can change. Bullets, emphasis markers, escapes and a table's padding come back in the editor's
+              style. Quietmark edits the Markdown itself and changes only the characters you type, so a diff shows your
+              change and nothing else. Type in the tour and watch the Stored Markdown pane.
+            </p>
+          </li>
+          <li>
+            <h3>Markers only where you're working</h3>
+            <p>
+              A source editor shows every <code>**</code> and every link's address. A split preview makes you read two
+              copies. Here the note reads formatted, and a marker comes back when the caret reaches it, so you can still
+              edit it. You make lists, tasks and tables by typing.
+            </p>
+          </li>
+          <li>
+            <h3>Native on iOS and Android</h3>
+            <p>
+              On a phone the editor is the platform's own text view, a <code>UITextView</code> or an
+              <code>EditText</code>, not a web page in a frame. Selection, autocorrect and every keyboard work as in any
+              other text field. React Native apps get it from <code>expo-quietmark</code>. Swift and Kotlin apps use
+              the views directly.
+            </p>
+          </li>
+          <li>
+            <h3>One core, the same everywhere</h3>
+            <p>
+              A Rust core decides how every character looks and what Enter, Tab and Backspace do. Each platform draws
+              what the core says. Over 200 cases, written as plain Markdown, run in the core's tests and in the web, iOS
+              and Android editors' tests.
+            </p>
+          </li>
+          <li>
+            <h3>Your components, in the text</h3>
+            <p>
+              Register a directive, and a <code>:::name</code> block or a <code>:name[label]</code> in a sentence draws
+              as your own component, on the web and in React Native. The file keeps plain directive syntax. Pills for
+              mentions and files sit on top of the text. The caret steps over a pill, and one Backspace deletes it
+              whole. Try Add pill above.
+            </p>
+          </li>
+          <li>
+            <h3>Quick on long notes</h3>
+            <p>
+              A keystroke makes the core read again only the blocks it touched. Open the 100 KB note above and type.
+              The toolbar shows how long each keystroke took.
+            </p>
+          </li>
+        </ul>
+
+        <h3 class="compare-title" id="compare-title">How it compares</h3>
+        <div class="compare-wrap" role="region" aria-labelledby="compare-title" tabindex="0">
+          <table class="compare">
+            <thead>
+              <tr>
+                <td></td>
+                <th scope="col" class="ours">Quietmark</th>
+                <th scope="col">Rich-text editors that import Markdown</th>
+                <th scope="col">Source editors and split previews</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">What you edit</th>
+                <td class="ours">The Markdown</td>
+                <td>A rich-text copy, turned back into Markdown</td>
+                <td>The Markdown</td>
+              </tr>
+              <tr>
+                <th scope="row">Text you didn't touch</th>
+                <td class="ours">Stays as it was</td>
+                <td>Can come back changed</td>
+                <td>Stays as it was</td>
+              </tr>
+              <tr>
+                <th scope="row">What you read while you write</th>
+                <td class="ours">Formatting, with markers at the caret</td>
+                <td>Formatting</td>
+                <td>Markers, or a second copy beside them</td>
+              </tr>
+              <tr>
+                <th scope="row">One editor on the web, iOS and Android</th>
+                <td class="ours">Yes, with native views on phones</td>
+                <td>Rarely</td>
+                <td>Rarely</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="why-note">
+          Other live-preview editors hide markers too. Most of them live inside one app or run only on the web.
+          Quietmark is a library, and the same editor runs in your own web, iOS, Android and React Native apps.
+        </p>
+      </section>
+
       <section class="guide" aria-labelledby="web-title">
         <h2 id="web-title"><span class="hash" aria-hidden="true">## </span>On the web</h2>
         <p>
