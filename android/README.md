@@ -240,7 +240,7 @@ The two views follow the same core and the same corpus. Where they differ:
   stays an ordinary `EditText` that selects and copies.
 - A fenced code block's background reaches the right edge, without the
   indent iOS leaves there.
-- `<kbd>` keys draw as pills with less space between neighbours.
+- `<kbd>` keys draw as pills with less space between neighbors.
 - On the empty line after a final line break, the caret stands a little
   higher than the text typed there will. In an empty editor it stands
   where the text will.

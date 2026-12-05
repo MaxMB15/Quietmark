@@ -62,7 +62,7 @@ impl Edit {
 
 /// What `key` does with the selection at `selection`, or `None` where the
 /// Markdown gives it no meaning and the view does what it always does. A
-/// selection that runs backwards or splits a character gets `None` too.
+/// selection that runs backward or splits a character gets `None` too.
 pub fn key(text: &str, selection: Range, key: Key) -> Option<Edit> {
     let valid = selection.from <= selection.to
         && text.is_char_boundary(selection.from)

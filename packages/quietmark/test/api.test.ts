@@ -96,7 +96,7 @@ describe("Document", () => {
         ],
         selection: { from: 0, to: 0 },
       }),
-    ).toThrow(/overlaps|backwards/);
+    ).toThrow(/overlaps|backward/);
     expect(doc.text).toBe("abc");
     doc.free();
   });

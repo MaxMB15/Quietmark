@@ -534,7 +534,7 @@ class QuietmarkEditorView(context: Context, appContext: AppContext) :
     }
 
     // A drag that starts on a directive's view scrolls the text, as on
-    // iOS: the press on the view is cancelled and the editor takes the
+    // iOS: the press on the view is canceled and the editor takes the
     // touch from its start.
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {

@@ -172,7 +172,7 @@ function lineAtTop(view: EditorView, stage: Stage): { start: number; top: number
 const inDocument = (stage: Stage, top: number) => top - stage.clip().top + stage.at();
 
 /** Scrolls until the caret is mid-clip. */
-function centreCaret(view: EditorView, stage: Stage): void {
+function centerCaret(view: EditorView, stage: Stage): void {
   for (let round = 0; round < 8; round++) {
     const clip = stage.clip();
     const off = view.coordsAtPos(view.state.selection.head).top - (clip.top + clip.bottom) / 2;
@@ -215,7 +215,7 @@ async function pieces(stage: Stage, text: string): Promise<Check> {
     await settle(view);
     const caret = text.indexOf("\nPlanning", Math.floor(text.length / 2)) + 1;
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, posAt(view.state.doc, caret))));
-    centreCaret(view, stage);
+    centerCaret(view, stage);
     await nextFrame();
     await nextFrame();
     if (stage.at() < stage.clip().bottom - stage.clip().top) throw new Error("the caret isn't far enough down");

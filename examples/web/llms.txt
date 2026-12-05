@@ -41,6 +41,6 @@ const view = new EditorView(document.querySelector("#editor"), {
 
 ## Optional
 
-- [Corpus](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/corpus/README.md): the behaviour as plain Markdown test cases, which every platform runs
+- [Corpus](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/corpus/README.md): the behavior as plain Markdown test cases, which every platform runs
 - [Demo](https://maxmb15.github.io/Quietmark/): the editor in a browser, beside the Markdown it stores
 - [Source](https://github.com/MaxMB15/Quietmark): the repository on GitHub

@@ -97,10 +97,13 @@ export interface Attributes {
 }
 
 /** A directive's `[label]`: its text, and its range inside the brackets. */
-export interface Labelled {
+export interface Labeled {
   text: string;
   range: Range;
 }
+
+/** @deprecated Use Labeled. */
+export type Labelled = Labeled;
 
 /** A directive the app registered, read whole. */
 export interface Directive {
@@ -108,7 +111,7 @@ export interface Directive {
   form: Form;
   /** All of it, from its first colon. */
   range: Range;
-  label: Labelled | null;
+  label: Labeled | null;
   attributes: Attributes;
   /** Its `{attributes}` as written, braces and all, or empty. */
   rawAttributes: string;

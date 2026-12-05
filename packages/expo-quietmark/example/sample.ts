@@ -23,7 +23,7 @@ The text stays **exactly** as typed. Syntax hides while the caret is away and sh
 
 ---
 
-| Fruit | Count | Colour |
+| Fruit | Count | Color |
 | :--- | ---: | :---: |
 | Apples | 3 | red |
 | Pears | 12 | green |

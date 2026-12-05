@@ -3,7 +3,7 @@
 
 /* The demo page around the editor. The editor's own look comes from
    quietmark-prosemirror/style.css; the page sets its variables from the
-   colours below, so both follow the theme. The theme is the system's,
+   colors below, so both follow the theme. The theme is the system's,
    unless data-theme on <html> says light or dark. */
 
 :root {
@@ -205,7 +205,7 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
-/* Buttons, all sans and quiet; pressed ones say so in more than colour. */
+/* Buttons, all sans and quiet; pressed ones say so in more than color. */
 button {
   min-height: 34px;
   padding: 4px 12px;
@@ -683,7 +683,7 @@ main {
   margin: 0;
 }
 
-/* Code colours from the page's highlighter. */
+/* Code colors from the page's highlighter. */
 .tok-keyword { color: var(--tok-keyword); }
 .tok-string { color: var(--tok-string); }
 .tok-number { color: var(--tok-number); }
