@@ -25,9 +25,22 @@ export interface QuietmarkOptions extends DrawHooks {
   /** Colors a fence's code, by the language it names. */
   highlight?: Highlight | undefined;
   /**
-   * Opens a link the user Command-clicked, or Control-clicked off a Mac.
-   * Returning `false` leaves the click to the editor. Without it, web and
-   * mail addresses open in a new window and nothing else opens.
+   * What a click on a link does. With `"open"`, the default, a plain click
+   * opens it, and with the open key down a click puts the caret in it as it
+   * would in text. The open key is Command on a Mac and Control elsewhere.
+   * With `"edit"` a click puts the caret in it, and the open key and a click
+   * open it. A link being edited takes clicks as `"edit"` does in either
+   * mode. That's a link the selection touches, so its brackets and address
+   * show. A read-only editor opens a link on a plain click in either mode.
+   */
+  linkClick?: LinkClick | undefined;
+  /**
+   * Opens a link the user clicked. With `linkClick: "open"` it runs when a
+   * plain click on a link lets go. With `"edit"`, and for a link being
+   * edited in either mode, it runs when a press with the open key goes
+   * down. In a read-only editor it runs for either click. Returning `false`
+   * leaves the click to the editor, which puts the caret there. Without it,
+   * web and mail addresses open in a new window and nothing else opens.
    */
   onLinkClick?: ((url: string, event: MouseEvent, view: EditorView) => boolean | void) | undefined;
   /** Whether Tab and Shift-Tab stay in the editor to indent. On by default. */
@@ -60,6 +73,12 @@ export interface QuietmarkOptions extends DrawHooks {
   onSelectionChange?: ((selection: Range) => void) | undefined;
 }
 
+/**
+ * What a plain click on a link does. `"open"` opens it and `"edit"` puts the
+ * caret in it. The open key and a click do the other.
+ */
+export type LinkClick = "open" | "edit";
+
 /** What `onChange` reports: the whole text and its marks after the edit. */
 export interface QuietmarkChange {
   text: string;
@@ -80,6 +99,8 @@ export interface QuietmarkState {
   focused: boolean;
   /** The editor is read-only, so everything draws as it reads. */
   reading: boolean;
+  /** What a click on a link does now. */
+  linkClick: LinkClick;
   context: DrawContext;
   /** The marks, in text order, where edits have moved them. */
   marks: readonly Mark[];
@@ -98,6 +119,8 @@ export interface QuietmarkMeta {
   reading?: boolean;
   /** New look options, which draw everything again. */
   options?: Partial<Options>;
+  /** What a click on a link does from now on. */
+  linkClick?: LinkClick;
   /** The change came from the app: no events report it. */
   quiet?: boolean;
   /** Every mark, replacing the ones there were. */

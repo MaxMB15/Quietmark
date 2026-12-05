@@ -16,6 +16,7 @@ export {
 } from "./commands.js";
 export {
   coreOf,
+  type LinkClick,
   type QuietmarkChange,
   type QuietmarkMeta,
   type QuietmarkOptions,

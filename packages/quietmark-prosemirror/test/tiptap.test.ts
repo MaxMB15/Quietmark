@@ -40,3 +40,21 @@ test("a TipTap editor holds the Markdown and draws its look", () => {
   expect(view.someProp("handleKeyDown", (handle) => handle(view, event))).toBe(true);
   expect(markdownOf(editor.state.doc)).toBe(`${text}\n- `);
 });
+
+test("a TipTap editor takes linkClick, and a plain click opens a link by default", () => {
+  const make = (configure: Parameters<typeof Quietmark.configure>[0]) => {
+    editor?.destroy();
+    const element = document.createElement("div");
+    document.body.append(element);
+    editor = new Editor({
+      element,
+      extensions: [...QuietmarkKit, Quietmark.configure(configure)],
+      content: markdownContent("[a](https://example.com)"),
+    });
+    return editor.view.dom;
+  };
+  expect(make({}).classList.contains("qm-links-open")).toBe(true);
+  const dom = make({ linkClick: "edit" });
+  expect(dom.classList.contains("qm-links-open")).toBe(false);
+  expect(dom.classList.contains("qm-editor")).toBe(true);
+});
