@@ -1,0 +1,20 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Quietmark",
+  "description": "Live-preview Markdown editor that never rewrites your text. One Rust core, with editors for ProseMirror, TipTap, React Native (expo-quietmark), iOS and Android.",
+  "branch": "main",
+  "excludeFolders": ["corpus", "vendor", "examples", "scripts"],
+  "excludeFiles": ["RELEASING.md"],
+  "rules": [
+    "Load the WebAssembly core once with init() or initSync() from quietmark before any other call. With Vite, import quietmark/quietmark_bg.wasm?url and pass that URL to init().",
+    "ProseMirror: make the document with docOf(markdown) and the schema from quietmark-prosemirror, add the quietmark() plugin, and read the Markdown back with textOf(doc).",
+    "TipTap: use extensions [...QuietmarkKit, Quietmark] and content markdownContent(md) from quietmark-prosemirror/tiptap. Read it back with markdownOf(doc). Don't add StarterKit or other nodes and marks.",
+    "Import quietmark-prosemirror/style.css for the editor's look.",
+    "The document holds only the Markdown, one plain paragraph per line. Don't convert it to HTML or rich-text nodes to edit it. The look is drawn over the text with decorations.",
+    "Don't add extensions or input rules that rewrite typed text, such as turning -- into a dash. They change the stored Markdown.",
+    "expo-quietmark has native code. It needs a development build (npx expo run:ios or run:android) and doesn't run in Expo Go.",
+    "expo-quietmark's QuietmarkEditor takes defaultValue or value and onChangeText, like a TextInput, and needs React 19.",
+    "Directives: describe each with defineDirective(spec) and pass them in the directives option (web plugin) or the directives prop (QuietmarkEditor). The file keeps plain remark-directive syntax.",
+    "Marks, such as a pill for a person, have id, kind and a range in UTF-16 code units. Add one with insertMark({ id, kind, text }) and replace them all with setMarks(marks)."
+  ]
+}
