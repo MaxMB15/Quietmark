@@ -35,6 +35,8 @@ final class Styler {
     /// The size of an app's view drawn over an inline item, or nil to
     /// draw the item itself.
     let atom: (InlineAtom) -> CGSize?
+    /// How each kind of mark draws.
+    let markStyles: [String: QuietmarkMarkStyle]
 
     private struct LineInfo {
         var heading: Int?
@@ -58,7 +60,8 @@ final class Styler {
         context: StyleContext, model: EditorModel, text: NSString, target: NSMutableAttributedString,
         offset: Int = 0, width: CGFloat, measuring: Bool = false,
         card: @escaping (DrawnBlock) -> CardMark,
-        atom: @escaping (InlineAtom) -> CGSize? = { _ in nil }
+        atom: @escaping (InlineAtom) -> CGSize? = { _ in nil },
+        markStyles: [String: QuietmarkMarkStyle] = [:]
     ) {
         self.context = context
         self.model = model
@@ -69,6 +72,7 @@ final class Styler {
         self.measuring = measuring
         self.card = card
         self.atom = atom
+        self.markStyles = markStyles
     }
 
     private var theme: QuietmarkTheme { context.theme }
@@ -96,6 +100,7 @@ final class Styler {
         for (look, base, _) in plans { links(look, base: base, in: range, selection: selection) }
         for (_, _, plan) in plans { hide(plan, in: range) }
         guard !measuring else { return }
+        marks(in: range)
         for (look, base, _) in plans { tables(look, base: base, in: range, selection: selection) }
         paragraphs(range)
     }
@@ -284,7 +289,7 @@ final class Styler {
         let r = t(range)
         target.addAttributes([.font: context.hidden, .foregroundColor: UIColor.clear], range: r)
         for key in [NSAttributedString.Key.kern, .quietmarkGlyph, .strikethroughStyle, .underlineStyle,
-                    .backgroundColor, .quietmarkInline, .baselineOffset]
+                    .backgroundColor, .quietmarkInline, .baselineOffset, .quietmarkMark]
         {
             target.removeAttribute(key, range: r)
         }
@@ -547,9 +552,46 @@ final class Styler {
         target.addAttributes(
             [.font: context.hidden, .foregroundColor: UIColor.clear, .paragraphStyle: style], range: r)
         for key in [NSAttributedString.Key.kern, .quietmarkGlyph, .quietmarkLine, .strikethroughStyle,
-                    .underlineStyle, .backgroundColor, .quietmarkInline, .baselineOffset, .quietmarkLink]
+                    .underlineStyle, .backgroundColor, .quietmarkInline, .baselineOffset, .quietmarkLink,
+                    .quietmarkMark]
         {
             target.removeAttribute(key, range: r)
+        }
+    }
+
+    // MARK: Marks
+
+    /// Colors the text of each mark in `range` whose kind has a style, and
+    /// leaves its background for the layout fragment to draw. A mark's
+    /// bytes are plain text to the looks, so this is all it gets.
+    private func marks(in range: NSRange) {
+        guard !markStyles.isEmpty else { return }
+        let marks = model.marks
+        // The first mark that ends after the range starts.
+        var low = 0
+        var high = marks.count
+        while low < high {
+            let middle = (low + high) / 2
+            if Int(marks[middle].range.to) <= range.location { low = middle + 1 } else { high = middle }
+        }
+        for mark in marks[low...] {
+            let whole = mark.range.nsRange
+            guard whole.location < range.end else { break }
+            guard let style = markStyles[mark.kind] else { continue }
+            let clipped = NSIntersectionRange(whole, range)
+            guard clipped.length > 0 else { continue }
+            let r = t(clipped)
+            if let foreground = style.foreground {
+                // Hidden characters, if any, stay clear.
+                target.enumerateAttribute(.font, in: r) { value, run, _ in
+                    guard ((value as? UIFont)?.pointSize ?? 1) >= 1 else { return }
+                    target.addAttribute(.foregroundColor, value: foreground, range: run)
+                }
+            }
+            if let background = style.background {
+                let look = MarkLook(background: background, cornerRadius: style.cornerRadius, context: context)
+                target.addAttribute(.quietmarkMark, value: look, range: r)
+            }
         }
     }
 

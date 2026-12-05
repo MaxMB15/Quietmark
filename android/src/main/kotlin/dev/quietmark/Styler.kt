@@ -48,6 +48,8 @@ internal class Styler(
     private val lineAt: (Int) -> LineMark? = { null },
     /** The listener's view for an inline item, if it draws one. */
     private val atom: (InlineAtom) -> HostedAtom? = { null },
+    /** How each kind of mark draws. A kind with none draws as plain text. */
+    private val markStyles: Map<String, MarkStyle> = emptyMap(),
 ) {
     private class LineInfo {
         var heading: Int? = null
@@ -80,6 +82,8 @@ internal class Styler(
     private val shifts = IntArray(size)
     private val linkIds = IntArray(size) { -1 }
     private val glyphAt = IntArray(size) { -1 }
+    private val markAt = IntArray(size) { -1 }
+    private val markRuns = ArrayList<MarkStyle>()
     private val linkRuns = ArrayList<LinkRun>()
     private val glyphRuns = ArrayList<GlyphRun>()
 
@@ -116,6 +120,7 @@ internal class Styler(
         for ((look, base) in plans) links(look, base)
         for ((_, _, plan) in plans) hide(plan)
         if (measuring) return
+        marks()
         for ((look, base) in plans) tables(look, base)
         assignKerns()
     }
@@ -237,6 +242,35 @@ internal class Styler(
             val id = linkRuns.size
             linkRuns.add(LinkRun(link.target, tappable))
             for (i in local(clipped)) linkIds[i] = id
+        }
+    }
+
+    // MARK: Marks
+
+    /**
+     * Each styled mark's color, and the fill the view draws behind it,
+     * after syntax so a mark's color wins over what the text would have.
+     */
+    private fun marks() {
+        if (markStyles.isEmpty()) return
+        val marks = model.marks
+        // The first mark that ends after the range starts.
+        var low = 0
+        var high = marks.size
+        while (low < high) {
+            val middle = (low + high) / 2
+            if (marks[middle].range.to.toInt() <= range.start) low = middle + 1 else high = middle
+        }
+        for (index in low until marks.size) {
+            val mark = marks[index]
+            if (mark.range.from.toInt() >= range.end) break
+            val style = markStyles[mark.kind] ?: continue
+            val local = local(mark.range.utf16)
+            if (local.isEmpty()) continue
+            style.foreground?.let { color -> for (i in local) colors[i] = color }
+            if (style.background == null) continue
+            markRuns += style
+            for (i in local) markAt[i] = markRuns.size - 1
         }
     }
 
@@ -632,6 +666,11 @@ internal class Styler(
         }
         runs(from, to, { s -> linkIds[s] }) { id, a, b ->
             if (id >= 0) sink(LinkSpan(linkRuns[id].target, linkRuns[id].tappable), a, b)
+        }
+        if (markRuns.isNotEmpty()) {
+            runs(from, to, { s -> markAt[s] }) { id, a, b ->
+                if (id >= 0) sink(MarkSpan(markRuns[id]), a, b)
+            }
         }
         runs(from, to, { s ->
             val bits = flags[s]

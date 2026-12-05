@@ -21,6 +21,7 @@ import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
 import android.text.Layout
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -55,6 +56,7 @@ import dev.quietmark.ffi.DrawnBlock
 import dev.quietmark.ffi.Form
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.Key
+import dev.quietmark.ffi.Mark
 import dev.quietmark.ffi.Options
 import dev.quietmark.ffi.noteOptions
 import java.net.URI
@@ -254,14 +256,65 @@ open class QuietmarkEditText @JvmOverloads constructor(
         restyleSomeStale()
     }
 
+    // One event, such as a key, a touch, or a keyboard's batch of edits,
+    // tells the listener once at its end: of the change, then of the
+    // selection if it moved. A selection end it left inside a mark moves
+    // out first.
+    private var depth = 0
+    private var batchDepth = 0
+    private var changePending = false
+    private var reportedSelection = Utf16Range(0, 0)
+
+    /** The selection as the last event left it, which an arrow key's step starts from. */
+    private var lastSelection = Utf16Range(0, 0)
+
+    /** Whether the selection last moved by touch rather than a key or the keyboard. */
+    private var touched = false
+    private var pendingMarks: List<Mark> = emptyList()
+    private var insertingMark: Pair<String, String>? = null
+    private var insertedMark = false
+    private var replaying = false
+    private var removedText = ""
+    private val history = EditHistory()
+
     /**
-     * The Markdown. Setting it replaces the text and clears undo. A long
-     * text is read off the main thread, and the view shows it once it's
-     * ready; this returns it meanwhile.
+     * The Markdown. Setting it replaces the text, clears undo and leaves
+     * no marks. A long text is read off the main thread, and the view
+     * shows it once it's ready; this returns it meanwhile.
      */
     var markdown: String
         get() = pendingText ?: text?.toString().orEmpty()
-        set(value) = load(value)
+        set(value) = load(value, emptyList())
+
+    /**
+     * Spans of the text that edit as one piece, each with an app's id and
+     * kind: the caret steps over a mark whole, and an edit that reaches
+     * into one takes all of it. They're in text order, and move with the
+     * text. Setting them tells the listener nothing, and moves a selection
+     * end inside one to its nearer edge.
+     */
+    var marks: List<Mark>
+        get() = if (pendingText != null) pendingMarks else model.marks
+        set(value) {
+            if (pendingText != null) {
+                pendingMarks = value
+                return
+            }
+            if (!ready || (value.isEmpty() && model.marks.isEmpty())) return
+            history.seal()
+            styleSoon(model.setMarks(value), currentSelection, around = max(selectionStart, 0))
+            snapSelection()
+        }
+
+    /** How each kind of mark draws. A kind with no style draws as the text around it. */
+    var markStyles: Map<String, MarkStyle> = emptyMap()
+        set(value) {
+            if (field == value) return
+            field = value
+            if (ready && pendingText == null && model.marks.isNotEmpty()) {
+                restyle(model.marks.map { it.range.utf16 }, currentSelection)
+            }
+        }
 
     var options: Options
         get() = model.options
@@ -320,6 +373,8 @@ open class QuietmarkEditText @JvmOverloads constructor(
         override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) {
             if (!ready || installing) return
             changing = true
+            removedText = s.subSequence(start, start + count).toString()
+            if (!replaying) history.begin(lastSelection, model.marks)
         }
 
         override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
@@ -327,29 +382,56 @@ open class QuietmarkEditText @JvmOverloads constructor(
             val inserted = s.subSequence(start, start + count).toString()
             stopFling()
             caretAway = false
-            remember(model.replace(Utf16Range(start, start + before), inserted))
+            val range = Utf16Range(start, start + before)
+            val mark = insertingMark
+            remember(
+                if (mark != null) model.insertMark(range, mark.first, mark.second, inserted) else model.replace(range, inserted),
+            )
             if (drawsDirectives && directiveIndex.follow(model, s)) directivesChanged = true
-            moveStale(Utf16Range(start, start + before), count)
+            moveStale(range, count)
             editEnd = start + count
+            if (inserted != removedText) {
+                changePending = true
+                if (!replaying) history.record(start, removedText, inserted)
+            }
+            removedText = ""
         }
 
         override fun afterTextChanged(s: Editable) {
             if (!ready || installing) return
             // The span watchers run after this, and a selection that moved
             // with the change restyles once they're done.
-            main.post(settle)
+            main.post(spansSettled)
             if (applying) return
             flush(if (isFocused) Utf16Range.caret(editEnd) else null, around = editEnd)
             updatePlaceholder()
-            reportDirectives()
-            listener?.onMarkdownChanged(this@QuietmarkEditText)
+            // A change outside any event, as an app's own, tells at once.
+            if (depth == 0) {
+                closeStep()
+                report()
+            }
         }
     }
 
-    private val settle = Runnable {
+    private val spansSettled = Runnable {
         changing = false
         layoutWatcher?.settled()
         selectionMoved()
+    }
+
+    /**
+     * The view's text. Each replacement in it that reaches into a mark
+     * takes the whole mark, as the document's does, wherever it comes
+     * from: a key, the keyboard, a paste, or an app.
+     */
+    private inner class MarkedText(source: CharSequence) : SpannableStringBuilder(source) {
+        override fun replace(start: Int, end: Int, tb: CharSequence, tbstart: Int, tbend: Int): SpannableStringBuilder {
+            if (!ready || installing || model.marks.isEmpty() || (start == end && tbstart == tbend)) {
+                return super.replace(start, end, tb, tbstart, tbend)
+            }
+            val wide = model.widen(Utf16Range(min(start, end), max(start, end)).clamped(length))
+            return super.replace(wide.start, wide.end, tb, tbstart, tbend)
+        }
     }
 
     // A text view scrolls while the finger drags but stops when it lifts.
@@ -388,34 +470,50 @@ open class QuietmarkEditText @JvmOverloads constructor(
         filters = filters + readOnly
         imageLoader.onLoad = ::imageLoaded
         addTextChangedListener(watcher)
+        setEditableFactory(object : Editable.Factory() {
+            override fun newEditable(source: CharSequence): Editable = MarkedText(source)
+        })
         applyContext()
         ready = true
         val initial = text?.toString().orEmpty()
-        if (initial.isNotEmpty()) load(initial) else install(model, "")
+        if (initial.isNotEmpty()) load(initial, emptyList()) else install(model, "")
     }
 
     // MARK: Text
 
-    private fun load(text: String) {
+    /**
+     * Replaces the text with [text] and its [marks] at once, clearing undo
+     * and telling the listener nothing. A long text is read off the main
+     * thread, as setting [markdown] does, and marks set meanwhile replace
+     * these.
+     */
+    fun setMarkdown(text: String, marks: List<Mark>) = load(text, marks)
+
+    private fun load(text: String, marks: List<Mark>) {
         generation += 1
         val options = model.options
         if (text.length < backgroundReadThreshold) {
             pendingText = null
-            install(EditorModel(text, options), text)
+            pendingMarks = emptyList()
+            install(EditorModel(text, options, marks), text)
             return
         }
         pendingText = text
+        pendingMarks = marks
         updatePlaceholder()
         val current = generation
         reader.execute {
-            val model = EditorModel(text, options)
+            val model = EditorModel(text, options, marks)
             for (index in model.blocks.indices) model.look(index)
             main.post {
                 if (generation != current) {
                     model.close()
                     return@post
                 }
+                val newer = pendingMarks
                 pendingText = null
+                pendingMarks = emptyList()
+                if (newer != marks) model.setMarks(newer)
                 install(model, text)
             }
         }
@@ -424,21 +522,52 @@ open class QuietmarkEditText @JvmOverloads constructor(
     /** Inserts Markdown at the selection, as typing it would. */
     fun insertMarkdown(text: String) {
         val editable = this.text ?: return
-        val start = max(0, min(selectionStart, selectionEnd))
-        val end = max(0, max(selectionStart, selectionEnd))
-        watchLayout()
-        applying = true
-        try {
-            editable.replace(start, end, text)
-            setSelection(min(start + text.length, editable.length))
-        } finally {
-            applying = false
+        oneEvent {
+            val start = max(0, min(selectionStart, selectionEnd))
+            val end = max(0, max(selectionStart, selectionEnd))
+            watchLayout()
+            applying = true
+            try {
+                editable.replace(start, end, text)
+                setSelection(min(start + text.length, editable.length))
+            } finally {
+                applying = false
+            }
+            flush(currentSelection)
+            selectionMoved()
+            updatePlaceholder()
         }
-        flush(currentSelection)
-        selectionMoved()
-        updatePlaceholder()
-        reportDirectives()
-        listener?.onMarkdownChanged(this)
+    }
+
+    /**
+     * Puts [text] in place of the selection as one mark of [id] and
+     * [kind], and the caret after it, as one undo step. A mark the
+     * selection reaches into goes whole. The listener hears of the change,
+     * then of the selection.
+     */
+    fun insertMark(id: String, kind: String, text: String) {
+        if (!ready || text.isEmpty() || pendingText != null) return
+        val editable = this.text ?: return
+        oneEvent {
+            BaseInputConnection.removeComposingSpans(editable)
+            val start = max(0, min(selectionStart, selectionEnd))
+            val end = max(0, max(selectionStart, selectionEnd))
+            val wide = model.widen(Utf16Range(start, end))
+            watchLayout()
+            applying = true
+            insertingMark = id to kind
+            try {
+                editable.replace(wide.start, wide.end, text)
+                setSelection(min(wide.start + text.length, editable.length))
+            } finally {
+                insertingMark = null
+                applying = false
+            }
+            insertedMark = true
+            flush(currentSelection)
+            selectionMoved()
+            updatePlaceholder()
+        }
     }
 
     private fun install(model: EditorModel, text: String) {
@@ -447,7 +576,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
             this.model = model
             old.close()
         }
-        val caret = min(max(selectionStart, 0), text.length)
+        val caret = model.snap(Utf16Range.caret(min(max(selectionStart, 0), text.length))).start
         val selection = if (isFocused) Utf16Range.caret(caret) else null
         this.text?.let { current -> for (entry in hostedEntries) poolHosted(current, entry.span) }
         readDirectives(text)
@@ -463,6 +592,11 @@ open class QuietmarkEditText @JvmOverloads constructor(
         }
         pendingStart = -1
         styledSelection = selection
+        history.clear()
+        changePending = false
+        insertedMark = false
+        reportedSelection = Utf16Range.caret(caret)
+        lastSelection = reportedSelection
         refreshHostedViews()
         updatePlaceholder()
         checkContentHeight()
@@ -538,7 +672,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
             }
             Styler(
                 styleContext, model, text, Utf16Range(start, end), selection, card = ::cardMark,
-                lineAt = { lines[Paragraphs.start(text, it)] }, atom = ::hostedAtom,
+                lineAt = { lines[Paragraphs.start(text, it)] }, atom = ::hostedAtom, markStyles = markStyles,
             ).style { span, from, to ->
                 styled.setSpan(span, from, to, StyledText.FLAGS)
                 if (span is LineSpan) lines[from] = span.mark
@@ -607,7 +741,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
             }
             Styler(
                 styleContext, model, editable, whole, selection, card = ::cardMark, lineAt = ::lineAt,
-                atom = ::hostedAtom,
+                atom = ::hostedAtom, markStyles = markStyles,
             ).style { span, from, to ->
                 editable.setSpan(span, from, to, StyledText.FLAGS)
                 noteHosted(span)
@@ -984,11 +1118,6 @@ open class QuietmarkEditText @JvmOverloads constructor(
         return layoutWatcher
     }
 
-    override fun onBeginBatchEdit() {
-        super.onBeginBatchEdit()
-        watchLayout()
-    }
-
     /**
      * The ranges grown to whole paragraphs and merged, and with
      * [neighbours] one paragraph more on each side, whose look can follow
@@ -1033,7 +1162,184 @@ open class QuietmarkEditText @JvmOverloads constructor(
         caretAway = false
         stopFling()
         selectionMoved()
-        if (!applying) listener?.onSelectionChanged(this)
+        // A selection set outside any event, as an app's or a handle's,
+        // is one by itself.
+        if (depth == 0) endEvent()
+    }
+
+    // MARK: Events
+
+    /** The selection, its ends in order. */
+    private val orderedSelection: Utf16Range
+        get() {
+            val start = max(selectionStart, 0)
+            val end = max(selectionEnd, 0)
+            return Utf16Range(min(start, end), max(start, end))
+        }
+
+    /** Runs [body] as one event, or as part of the one under way. */
+    private inline fun <T> oneEvent(body: () -> T): T {
+        depth += 1
+        try {
+            return body()
+        } finally {
+            depth -= 1
+            if (depth == 0) endEvent()
+        }
+    }
+
+    override fun onBeginBatchEdit() {
+        super.onBeginBatchEdit()
+        watchLayout()
+        if (!ready) return
+        batchDepth += 1
+        depth += 1
+    }
+
+    override fun onEndBatchEdit() {
+        super.onEndBatchEdit()
+        if (!ready || batchDepth == 0) return
+        batchDepth -= 1
+        depth -= 1
+        if (depth == 0) endEvent()
+    }
+
+    /**
+     * Ends an event: a selection end left inside a mark moves out, the
+     * edit becomes an undo step, and the listener hears of the change,
+     * then of the selection.
+     */
+    private fun endEvent() {
+        if (!ready || installing) return
+        depth += 1
+        try {
+            settleSelection()
+        } finally {
+            depth -= 1
+        }
+        closeStep()
+        report()
+    }
+
+    private fun settleSelection() {
+        val now = orderedSelection
+        val composing = text?.let { BaseInputConnection.getComposingSpanStart(it) >= 0 } ?: false
+        if (applying || replaying || composing || model.marks.isEmpty()) {
+            lastSelection = now
+            return
+        }
+        val settled = settled(now, lastSelection, touched, model)
+        if (settled != now) select(settled)
+        lastSelection = settled
+    }
+
+    /** Selects [range], keeping which end the selection grows from. */
+    private fun select(range: Utf16Range) {
+        val clamped = range.clamped(text?.length ?: 0)
+        if (selectionStart > selectionEnd) setSelection(clamped.end, clamped.start) else setSelection(clamped.start, clamped.end)
+    }
+
+    /** Moves a selection end inside a mark to its nearer edge, telling no one. */
+    private fun snapSelection() {
+        val editable = text ?: return
+        if (BaseInputConnection.getComposingSpanStart(editable) >= 0) return
+        val now = orderedSelection
+        val snapped = model.snap(now)
+        if (snapped != now) {
+            depth += 1
+            try {
+                select(snapped)
+            } finally {
+                depth -= 1
+            }
+            reportedSelection = snapped
+        }
+        lastSelection = snapped
+    }
+
+    private fun closeStep() {
+        history.close(orderedSelection, model.marks, insertedMark)
+        insertedMark = false
+    }
+
+    /**
+     * Tells the listener of the directives if they changed, then of the
+     * change, then of the selection if it moved since it last heard.
+     */
+    private fun report() {
+        reportDirectives()
+        if (changePending) {
+            changePending = false
+            listener?.onMarkdownChanged(this)
+        }
+        val selection = orderedSelection
+        if (selection != reportedSelection) {
+            reportedSelection = selection
+            listener?.onSelectionChanged(this)
+        }
+    }
+
+    /** Whether there's an edit to undo. */
+    internal val canUndo: Boolean get() = history.canUndo
+
+    internal val canRedo: Boolean get() = history.canRedo
+
+    /** Keeps the next edit from joining the last undo step. */
+    internal fun endUndoStep() = history.seal()
+
+    internal fun undo() {
+        val step = history.undo() ?: return
+        replay(step, back = true)
+    }
+
+    internal fun redo() {
+        val step = history.redo() ?: return
+        replay(step, back = false)
+    }
+
+    /**
+     * Undoes [step], or with [back] false does it again: its changes go
+     * into the text in turn, then its marks and its selection. If the text
+     * no longer holds what the step expects, as after the app set marks
+     * across it, undo stops there and forgets the rest.
+     */
+    private fun replay(step: EditHistory.Step, back: Boolean) {
+        val editable = text ?: return
+        oneEvent {
+            applying = true
+            replaying = true
+            beginBatchEdit()
+            try {
+                val changes = if (back) step.changes.asReversed() else step.changes
+                val held = changes.all { change ->
+                    val (from, to) = if (back) change.inserted to change.removed else change.removed to change.inserted
+                    val range = Utf16Range(change.at, change.at + from.length)
+                    if (range.end > editable.length || editable.substring(range.start, range.end) != from ||
+                        model.widen(range) != range
+                    ) {
+                        return@all false
+                    }
+                    editable.replace(range.start, range.end, to)
+                    true
+                }
+                if (!held) {
+                    history.clear()
+                } else {
+                    step.marks?.let { (before, after) ->
+                        val marks = if (back) before else after
+                        if (marks != model.marks) remember(model.setMarks(marks))
+                    }
+                }
+                select(if (back) step.before else step.after)
+            } finally {
+                endBatchEdit()
+                replaying = false
+                applying = false
+            }
+            flush(currentSelection)
+            selectionMoved()
+            updatePlaceholder()
+        }
     }
 
     override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
@@ -1606,6 +1912,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
      */
     private inner class KeyConnection(target: InputConnection) : InputConnectionWrapper(target, true) {
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            touched = false
             val key = when (text?.toString()) {
                 "\n" -> Key.ENTER
                 "\t" -> Key.TAB
@@ -1616,17 +1923,76 @@ open class QuietmarkEditText @JvmOverloads constructor(
         }
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+            touched = false
             if (beforeLength == 1 && afterLength == 0 && caretOnly() && key(Key.BACKSPACE)) return true
+            // The platform deletes before the selection first and counts
+            // on what it took after, which a mark can make more.
+            if (beforeLength > 0 && afterLength > 0 && model.marks.isNotEmpty()) {
+                return deleteAround(beforeLength, afterLength)
+            }
             return super.deleteSurroundingText(beforeLength, afterLength)
         }
 
         override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean {
+            touched = false
             if (beforeLength == 1 && afterLength == 0 && caretOnly() && key(Key.BACKSPACE)) return true
             return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength)
         }
+
+        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+            touched = false
+            return super.setComposingText(text, newCursorPosition)
+        }
+
+        /** A word to compose again stops at a mark's edge, and inside one there's none. */
+        override fun setComposingRegion(start: Int, end: Int): Boolean {
+            touched = false
+            var from = min(start, end)
+            var to = max(start, end)
+            for (mark in model.marks) {
+                val range = mark.range.utf16
+                if (range.end <= from || range.start >= to) continue
+                if (range.start <= from) from = max(from, range.end) else to = min(to, range.start)
+            }
+            if (from >= to && start != end) return finishComposingText()
+            return super.setComposingRegion(from, max(from, to))
+        }
+
+        override fun setSelection(start: Int, end: Int): Boolean {
+            touched = false
+            return super.setSelection(start, end)
+        }
+    }
+
+    /** Deletes [after] units after the selection, then [before] units before it, as one batch. */
+    private fun deleteAround(before: Int, after: Int): Boolean {
+        val editable = text ?: return false
+        beginBatchEdit()
+        try {
+            var from = orderedSelection.start
+            var to = orderedSelection.end
+            // The composing text stays.
+            val composingStart = BaseInputConnection.getComposingSpanStart(editable)
+            val composingEnd = BaseInputConnection.getComposingSpanEnd(editable)
+            if (composingStart >= 0 && composingEnd >= 0) {
+                from = min(from, min(composingStart, composingEnd))
+                to = max(to, max(composingStart, composingEnd))
+            }
+            editable.delete(to, min(to + after, editable.length))
+            editable.delete(max(from - before, 0), from)
+        } finally {
+            endBatchEdit()
+        }
+        return true
     }
 
     private fun caretOnly(): Boolean = selectionStart == selectionEnd
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!ready) return super.dispatchKeyEvent(event)
+        touched = false
+        return oneEvent { super.dispatchKeyEvent(event) }
+    }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (ready && isEditable) {
@@ -1635,6 +2001,25 @@ open class QuietmarkEditText @JvmOverloads constructor(
                     if (event.hasNoModifiers() && key(Key.ENTER)) return true
 
                 KeyEvent.KEYCODE_DEL -> if (event.hasNoModifiers() && key(Key.BACKSPACE)) return true
+
+                KeyEvent.KEYCODE_FORWARD_DEL -> if (event.hasNoModifiers() && key(Key.DELETE)) return true
+
+                // The view keeps its own undo, which puts marks back.
+                KeyEvent.KEYCODE_Z -> when {
+                    event.hasModifiers(KeyEvent.META_CTRL_ON) -> {
+                        undo()
+                        return true
+                    }
+                    event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) -> {
+                        redo()
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_Y -> if (event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+                    redo()
+                    return true
+                }
 
                 KeyEvent.KEYCODE_TAB -> when {
                     event.hasNoModifiers() -> {
@@ -1680,29 +2065,43 @@ open class QuietmarkEditText @JvmOverloads constructor(
      */
     fun apply(edit: Edit, keepingSelection: Boolean = false) {
         val editable = text ?: return
-        val before = Utf16Range(max(selectionStart, 0), max(selectionEnd, 0))
-        applying = true
-        beginBatchEdit()
-        try {
-            edit.applyBackToFront { range, insert -> editable.replace(range.start, range.end, insert) }
-            val selection = (if (keepingSelection) before else edit.selectedRange).clamped(editable.length)
-            setSelection(selection.start, selection.end)
-        } finally {
-            endBatchEdit()
-            applying = false
+        oneEvent {
+            val before = Utf16Range(max(selectionStart, 0), max(selectionEnd, 0))
+            applying = true
+            beginBatchEdit()
+            try {
+                edit.applyBackToFront { range, insert -> editable.replace(range.start, range.end, insert) }
+                val selection = (if (keepingSelection) before else edit.selectedRange).clamped(editable.length)
+                setSelection(selection.start, selection.end)
+            } finally {
+                endBatchEdit()
+                applying = false
+            }
+            flush(currentSelection)
+            selectionMoved()
+            updatePlaceholder()
         }
-        flush(currentSelection)
-        selectionMoved()
-        updatePlaceholder()
-        reportDirectives()
-        listener?.onMarkdownChanged(this)
     }
 
     override fun onTextContextMenuItem(id: Int): Boolean {
+        if (!ready) return super.onTextContextMenuItem(id)
         if (!isEditable && id in EDITING_ITEMS) return true
-        // Markdown is plain text; styles from elsewhere don't come along.
-        if (id == android.R.id.paste) return super.onTextContextMenuItem(android.R.id.pasteAsPlainText)
-        return super.onTextContextMenuItem(id)
+        return oneEvent {
+            when (id) {
+                // The view keeps its own undo, which puts marks back.
+                android.R.id.undo -> {
+                    undo()
+                    true
+                }
+                android.R.id.redo -> {
+                    redo()
+                    true
+                }
+                // Markdown is plain text; styles from elsewhere don't come along.
+                android.R.id.paste -> super.onTextContextMenuItem(android.R.id.pasteAsPlainText)
+                else -> super.onTextContextMenuItem(id)
+            }
+        }
     }
 
     // MARK: Taps
@@ -1759,6 +2158,11 @@ open class QuietmarkEditText @JvmOverloads constructor(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!ready) return super.onTouchEvent(event)
+        touched = true
+        return oneEvent { touch(event) }
+    }
+
+    private fun touch(event: MotionEvent): Boolean {
         track(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1977,7 +2381,43 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 canvas.drawRect(left, lineBottom - line, right, lineBottom, paint)
             }
         }
+        drawMarks(canvas, layout, text, from, to)
         drawInline(canvas, layout, text, from, to)
+    }
+
+    /** Each mark's background, a line's height of the font around it, a piece per line it spans. */
+    private fun drawMarks(canvas: Canvas, layout: Layout, text: Spanned, from: Int, to: Int) {
+        if (model.marks.isEmpty()) return
+        val context = styleContext
+        val paint = context.fill
+        val pad = context.dp(2f)
+        for (span in text.getSpans(from, to, MarkSpan::class.java)) {
+            val color = span.style.background ?: continue
+            val start = text.getSpanStart(span)
+            val end = text.getSpanEnd(span)
+            if (start < 0 || end <= start) continue
+            val mark = text.getSpans(start, start + 1, LineSpan::class.java).firstOrNull()?.mark ?: continue
+            if (mark.hidesLines) continue
+            val font = text.getSpans(start, start + 1, FontSpan::class.java).firstOrNull()?.font ?: context.body
+            val height = min(context.lineHeightOf(font) + context.dp(2f), mark.height.toFloat())
+            val radius = span.style.cornerRadius
+            for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {
+                val lineStart = layout.getLineStart(line)
+                val lineEnd = layout.getLineEnd(line)
+                val a = max(start, lineStart)
+                val b = min(end, lineEnd)
+                if (b <= a) continue
+                val x1 = layout.getPrimaryHorizontal(a)
+                val x2 = if (b < lineEnd) layout.getPrimaryHorizontal(b) else layout.getLineRight(line)
+                if (x2 <= x1) continue
+                val center = layout.getLineBaseline(line) - mark.above + mark.height / 2f
+                box.set(x1 - pad, center - height / 2, x2 + pad, center + height / 2)
+                paint.reset()
+                paint.isAntiAlias = true
+                paint.color = color
+                canvas.drawRoundRect(box, radius, radius, paint)
+            }
+        }
     }
 
     private fun drawInline(canvas: Canvas, layout: Layout, text: Spanned, from: Int, to: Int) {
@@ -2027,7 +2467,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        main.removeCallbacks(settle)
+        main.removeCallbacks(spansSettled)
         main.removeCallbacks(restyleLater)
         restyleScheduled = false
     }
@@ -2039,6 +2479,28 @@ open class QuietmarkEditText @JvmOverloads constructor(
          */
         @JvmStatic
         var backgroundReadThreshold = 100_000
+
+        /**
+         * Where [selection] goes when an end lies inside a mark, coming from
+         * [from]: an arrow key's step in from one edge goes on to the other,
+         * and a touch, or anything else, goes to the nearer edge.
+         */
+        @JvmStatic
+        internal fun settled(selection: Utf16Range, from: Utf16Range, byTouch: Boolean, model: EditorModel): Utf16Range {
+            fun end(at: Int, was: Int): Int {
+                val mark = model.widen(Utf16Range.caret(at))
+                if (mark.isEmpty) return at
+                if (!byTouch) {
+                    if (was == mark.start) return mark.end
+                    if (was == mark.end) return mark.start
+                }
+                return model.snap(Utf16Range.caret(at)).start
+            }
+            val start = end(selection.start, from.start)
+            if (selection.isEmpty) return Utf16Range.caret(start)
+            val stop = end(selection.end, from.end)
+            return Utf16Range(min(start, stop), max(start, stop))
+        }
 
         /** How much text one styling pass takes while the whole text is set. */
         private const val CHUNK = 32_768
