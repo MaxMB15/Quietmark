@@ -41,15 +41,19 @@ import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
 import android.widget.Scroller
 import dev.quietmark.ffi.Edit
+import dev.quietmark.core.DirectiveIndex
 import dev.quietmark.core.EditorModel
 import dev.quietmark.core.Utf16Range
 import dev.quietmark.core.absolute
+import dev.quietmark.core.at
 import dev.quietmark.core.applyBackToFront
 import dev.quietmark.core.moved
 import dev.quietmark.core.selectedRange
 import dev.quietmark.core.utf16
 import dev.quietmark.ffi.BlockKind
+import dev.quietmark.ffi.BlockRule
 import dev.quietmark.ffi.DrawnBlock
+import dev.quietmark.ffi.Form
 import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.Key
 import dev.quietmark.ffi.Mark
@@ -126,6 +130,15 @@ open class QuietmarkEditText @JvmOverloads constructor(
          * Experimental: its shape may change in a minor version.
          */
         fun viewForAtom(view: QuietmarkEditText, atom: InlineAtom): View? = null
+
+        /**
+         * A directive the app registered came, went, or reads differently:
+         * its label, attributes or body changed. [directives] lists them.
+         * Text typed elsewhere, which only moves them, doesn't call this.
+         *
+         * Experimental: its shape may change in a minor version.
+         */
+        fun onDirectivesChanged(view: QuietmarkEditText) {}
     }
 
     var listener: Listener? = null
@@ -166,6 +179,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
     }
 
     private val hostPool = HashMap<HostKey, View>()
+
+    private val directiveIndex = DirectiveIndex()
+    private var drawsDirectives = false
+    private var directivesChanged = false
     private val hostedEntries = ArrayList<HostedEntry>()
     private val addedHosted = ArrayList<HostedEntry>()
     private val hostedSet: MutableSet<View> = Collections.newSetFromMap(IdentityHashMap())
@@ -182,6 +199,13 @@ open class QuietmarkEditText @JvmOverloads constructor(
      * out. The caret didn't move, so the text doesn't scroll to it.
      */
     private var keepScroll = false
+
+    /**
+     * Set when a drag or a fling leaves the caret out of sight, until the
+     * caret moves or the text changes. The text keeps its scroll, as on
+     * iOS, rather than scroll back to the caret as it lays out.
+     */
+    private var caretAway = false
 
     // The platform's constructor calls overridden methods before this
     // class's fields exist; they wait for this.
@@ -266,8 +290,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
      * Spans of the text that edit as one piece, each with an app's id and
      * kind: the caret steps over a mark whole, and an edit that reaches
      * into one takes all of it. They're in text order, and move with the
-     * text. Setting them tells the listener nothing, and moves a selection
-     * end inside one to its nearer edge.
+     * text. A mark's text reads as plain, so a directive under one isn't
+     * one. Setting them doesn't tell the listener the text changed, only
+     * that the directives did if a mark covers or uncovers one, and moves
+     * a selection end inside one to its nearer edge.
      */
     var marks: List<Mark>
         get() = if (pendingText != null) pendingMarks else model.marks
@@ -279,7 +305,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
             if (!ready || (value.isEmpty() && model.marks.isEmpty())) return
             history.seal()
             styleSoon(model.setMarks(value), currentSelection, around = max(selectionStart, 0))
+            followDirectives()
             snapSelection()
+            // An event under way tells the listener as it ends.
+            if (depth == 0) reportDirectives()
         }
 
     /** How each kind of mark draws. A kind with no style draws as the text around it. */
@@ -317,9 +346,17 @@ open class QuietmarkEditText @JvmOverloads constructor(
     var baseUrl: String? = null
         set(value) {
             field = value
-            imageLoader.forgetFailures()
-            restyleCards { it.kind is BlockKind.Image }
+            reloadImages()
         }
+
+    /**
+     * Tries every picture again, one that failed or was refused included,
+     * as when what [Listener.allowsFileUrl] allows changed.
+     */
+    fun reloadImages() {
+        imageLoader.forgetFailures()
+        restyleCards { it.kind is BlockKind.Image }
+    }
 
     /**
      * Whether the person can change the text. A read-only editor still
@@ -349,11 +386,13 @@ open class QuietmarkEditText @JvmOverloads constructor(
             if (!ready || installing) return
             val inserted = s.subSequence(start, start + count).toString()
             stopFling()
+            caretAway = false
             val range = Utf16Range(start, start + before)
             val mark = insertingMark
             remember(
                 if (mark != null) model.insertMark(range, mark.first, mark.second, inserted) else model.replace(range, inserted),
             )
+            if (drawsDirectives && directiveIndex.follow(model, s)) directivesChanged = true
             moveStale(range, count)
             editEnd = start + count
             if (inserted != removedText) {
@@ -545,6 +584,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         val caret = model.snap(Utf16Range.caret(min(max(selectionStart, 0), text.length))).start
         val selection = if (isFocused) Utf16Range.caret(caret) else null
         this.text?.let { current -> for (entry in hostedEntries) poolHosted(current, entry.span) }
+        readDirectives(text)
         val styled = StyledText(text)
         styleWhole(styled, text, selection)
         stale = emptyList()
@@ -565,6 +605,62 @@ open class QuietmarkEditText @JvmOverloads constructor(
         refreshHostedViews()
         updatePlaceholder()
         checkContentHeight()
+        reportDirectives()
+    }
+
+    // MARK: Directives
+
+    /**
+     * The directives the app registered in [options] that the text holds,
+     * in text order. Each keeps its id while its first character stays,
+     * and its offsets count from that character.
+     *
+     * Experimental: its shape may change in a minor version.
+     */
+    val directives: List<DirectiveIndex.Entry> get() = directiveIndex.entries
+
+    /**
+     * The directive in [form] whose first character is at [location], as
+     * a block or an inline item the listener draws starts.
+     *
+     * Experimental: its shape may change in a minor version.
+     */
+    fun directive(location: Int, form: Form): DirectiveIndex.Entry? = directiveIndex.at(location, form)
+
+    /**
+     * Puts the caret where the directive [id] says its source is edited
+     * from, which shows its source, as a tap that lets through does.
+     * Returns false if no directive has that id or the text can't change.
+     *
+     * Experimental: its shape may change in a minor version.
+     */
+    fun editDirectiveSource(id: Long): Boolean {
+        val entry = directiveIndex.entries.firstOrNull { it.id == id } ?: return false
+        if (!isEditable) return false
+        if (!isFocused) requestFocus()
+        setSelection(min(entry.location + entry.directive.caret.toInt(), text?.length ?: 0))
+        showKeyboard()
+        return true
+    }
+
+    /** Reads the directives of the whole text again, which the model holds as [text]. */
+    private fun readDirectives(text: String) {
+        val options = model.options
+        drawsDirectives = options.directives.isNotEmpty() || options.blocks.any { it is BlockRule.Directive }
+        val changed = if (drawsDirectives) directiveIndex.read(model, text) else directiveIndex.clear()
+        if (changed) directivesChanged = true
+    }
+
+    /** Follows the model's last change, which left the text alone, in the directives. */
+    private fun followDirectives() {
+        val text = text ?: return
+        if (drawsDirectives && directiveIndex.follow(model, text)) directivesChanged = true
+    }
+
+    private fun reportDirectives() {
+        if (!directivesChanged) return
+        directivesChanged = false
+        listener?.onDirectivesChanged(this)
     }
 
     /**
@@ -1074,6 +1170,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         super.onSelectionChanged(selStart, selEnd)
         if (!ready || installing) return
         keepScroll = false
+        caretAway = false
         stopFling()
         selectionMoved()
         // A selection set outside any event, as an app's or a handle's,
@@ -1176,8 +1273,12 @@ open class QuietmarkEditText @JvmOverloads constructor(
         insertedMark = false
     }
 
-    /** Tells the listener of the change, then of the selection if it moved since it last heard. */
+    /**
+     * Tells the listener of the directives if they changed, then of the
+     * change, then of the selection if it moved since it last heard.
+     */
     private fun report() {
+        reportDirectives()
         if (changePending) {
             changePending = false
             listener?.onMarkdownChanged(this)
@@ -1237,7 +1338,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 } else {
                     step.marks?.let { (before, after) ->
                         val marks = if (back) before else after
-                        if (marks != model.marks) remember(model.setMarks(marks))
+                        if (marks != model.marks) {
+                            remember(model.setMarks(marks))
+                            followDirectives()
+                        }
                     }
                 }
                 select(if (back) step.before else step.after)
@@ -1336,7 +1440,8 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
     // A text taller than the view scrolls to the caret each time it lays
     // out, and a view that grows makes it lay out.
-    override fun bringPointIntoView(offset: Int): Boolean = !keepScroll && !flinging && super.bringPointIntoView(offset)
+    override fun bringPointIntoView(offset: Int): Boolean =
+        !keepScroll && !caretAway && !flinging && super.bringPointIntoView(offset)
 
     /** Stops a fling, as a caret the user moves or text they edit does, so the view scrolls to the caret. */
     private fun stopFling() {
@@ -1346,58 +1451,24 @@ open class QuietmarkEditText @JvmOverloads constructor(
     }
 
     /**
-     * After a drag leaves the caret out of sight, Android moves it to the
-     * start of the first line in sight, or the end of the last. On a
-     * card's line the card would show its source and move the lines under
-     * it, so the caret takes the nearest line in sight that keeps every
-     * card. With none, it stays out of sight and the text keeps its
-     * scroll until the caret moves.
+     * After a drag or a fling leaves the caret out of sight, Android moves
+     * it onto a line in sight. On a card's line the card would show its
+     * source and move the lines under it, so the caret stays where it was,
+     * as on iOS, and the text keeps its scroll until the caret moves.
      */
     override fun moveCursorToVisibleOffset(): Boolean {
         val layout = layout
-        val start = selectionStart
-        if (!ready || layout == null || pendingStart >= 0 || start < 0 || start != selectionEnd) {
-            return super.moveCursorToVisibleOffset()
-        }
-        // Where Android looks, as TextView works it out.
-        val caretLine = layout.getLineForOffset(start)
-        val tall = layout.getLineTop(caretLine + 1) - layout.getLineTop(caretLine)
+        val end = selectionEnd
+        if (!ready || layout == null || pendingStart >= 0 || end < 0) return super.moveCursorToVisibleOffset()
+        // Out of sight as TextView works it out.
+        val line = layout.getLineForOffset(end)
+        val tall = layout.getLineTop(line + 1) - layout.getLineTop(line)
         val space = height - extendedPaddingTop - extendedPaddingBottom
         val slack = min(tall / 2, space / 4)
-        val above = layout.getLineTop(caretLine) < scrollY + slack
-        val below = layout.getLineTop(caretLine + 1) > scrollY + space - slack
-        if (!above && !below) return super.moveCursorToVisibleOffset()
-        val wide = width - compoundPaddingLeft - compoundPaddingRight
-        fun offset(line: Int): Int {
-            val left = layout.getOffsetForHorizontal(line, scrollX.toFloat())
-            val right = layout.getOffsetForHorizontal(line, (scrollX + wide).toFloat())
-            return if (above) min(left, right) else max(left, right)
+        if (layout.getLineTop(line) < scrollY + slack || layout.getLineTop(line + 1) > scrollY + space - slack) {
+            caretAway = true
         }
-        fun keepsCards(offset: Int) = model.flips(null, Utf16Range.caret(offset)).none { it.wholeLines }
-        val target = if (above) scrollY + slack + tall else scrollY + space - slack - tall
-        if (keepsCards(offset(layout.getLineForVertical(target)))) return super.moveCursorToVisibleOffset()
-        var nearest = -1
-        var distance = Int.MAX_VALUE
-        for (line in layout.getLineForVertical(scrollY)..layout.getLineForVertical(scrollY + space)) {
-            val top = layout.getLineTop(line)
-            val bottom = layout.getLineTop(line + 1)
-            // In sight with room to spare, as TextView wants a caret's line.
-            val margin = min((bottom - top) / 2, space / 4)
-            if (top < scrollY + margin || bottom > scrollY + space - margin) continue
-            val away = max(top - target, target - bottom).coerceAtLeast(0)
-            // A tie goes to the line further in.
-            if (away > distance || (away == distance && !above)) continue
-            if (!keepsCards(offset(line))) continue
-            nearest = line
-            distance = away
-        }
-        if (nearest < 0) {
-            // A pre-draw would scroll back to the caret.
-            keepScroll = true
-            return false
-        }
-        setSelection(offset(nearest))
-        return true
+        return false
     }
 
     private fun checkWidth() {
@@ -1458,7 +1529,10 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 View.MeasureSpec.makeMeasureSpec(styleContext.width.roundToInt(), View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
             )
-            return CardMark(block, Cards.hostedHeight(view.measuredHeight, styleContext), null, view)
+            // A view not yet sized keeps a line's room, so the text below
+            // moves less when it shows.
+            val height = view.measuredHeight.takeIf { it > 0 } ?: styleContext.lineHeight(styleContext.body).roundToInt()
+            return CardMark(block, Cards.hostedHeight(height, styleContext), null, view)
         }
         val kind = block.kind
         val image = if (kind is BlockKind.Image) resolveImage(kind.url)?.let(imageLoader::image) else null
@@ -1527,7 +1601,8 @@ open class QuietmarkEditText @JvmOverloads constructor(
             .map { it.range.utf16 }
         if (ranges.isEmpty()) return
         keepScroll = true
-        restyle(ranges, currentSelection, wholeLines = true)
+        // A picture above the screen that loads keeps the text in sight still.
+        holdingShown { restyle(ranges, currentSelection, wholeLines = true) }
     }
 
     /**
@@ -1552,7 +1627,9 @@ open class QuietmarkEditText @JvmOverloads constructor(
             cardBlock(editable, span)?.let { ranges.add(it.range.utf16) }
         }
         for (span in editable.getSpans(0, editable.length, GlyphSpan::class.java)) {
-            if (span.glyph is Glyph.Formula) ranges.add(Utf16Range(editable.getSpanStart(span), editable.getSpanEnd(span)))
+            if (span.glyph is Glyph.Formula || span.hosted != null) {
+                ranges.add(Utf16Range(editable.getSpanStart(span), editable.getSpanEnd(span)))
+            }
         }
         if (ranges.isNotEmpty()) restyle(ranges, currentSelection, wholeLines = true)
     }
@@ -1576,7 +1653,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         view.forceLayout()
         view.measure(unspecified, unspecified)
-        return HostedAtom(view, min(max(view.measuredWidth.toFloat(), 1f), max(styleContext.width, 1f)))
+        return HostedAtom(view, min(view.measuredWidth.toFloat(), max(styleContext.width, 1f)), view.measuredHeight)
     }
 
     /** Puts the view a span being replaced holds where the new spans for its item find it. */
@@ -1589,19 +1666,29 @@ open class QuietmarkEditText @JvmOverloads constructor(
             }
             is GlyphSpan -> {
                 val view = span.hosted ?: return
-                val glyph = span.glyph as? Glyph.Formula ?: return
-                val start = text.getSpanStart(span)
-                val end = text.getSpanEnd(span)
-                if (start < 0) return
-                hostPool[HostKey(start, true, InlineAtom.Kind.Formula(glyph.source), (end - start).toString())] = view
+                val atom = hostedAtomOf(text, span) ?: return
+                hostPool[HostKey(atom.start, true, atom.kind, (atom.end - atom.start).toString())] = view
             }
         }
+    }
+
+    /** The inline item [span] draws, where it is now. */
+    private fun hostedAtomOf(text: Spanned, span: GlyphSpan): InlineAtom? {
+        val start = text.getSpanStart(span)
+        val end = text.getSpanEnd(span)
+        if (start < 0) return null
+        val kind = when (val glyph = span.glyph) {
+            is Glyph.Formula -> InlineAtom.Kind.Formula(glyph.source)
+            is Glyph.Directive -> InlineAtom.Kind.Directive(glyph.directive.at(start))
+            else -> return null
+        }
+        return InlineAtom(kind, start, end)
     }
 
     private fun noteHosted(span: Any) {
         when (span) {
             is LineSpan -> span.mark.card?.hosted?.let { addedHosted.add(HostedEntry(span, it, false, 0)) }
-            is GlyphSpan -> span.hosted?.let { addedHosted.add(HostedEntry(span, it, true, it.measuredHeight)) }
+            is GlyphSpan -> span.hosted?.let { addedHosted.add(HostedEntry(span, it, true, span.hostedHeight)) }
         }
     }
 
@@ -1649,8 +1736,12 @@ open class QuietmarkEditText @JvmOverloads constructor(
         placedScrollY = scrollY
         val relocate = hostRectsDirty
         hostRectsDirty = false
-        val top = (scrollY - totalPaddingTop).toFloat()
-        val bottom = top + height
+        // The text shows within the padding, and so do the views: one
+        // partly out of it is cut to it.
+        val top = scrollY.toFloat()
+        val bottom = top + height - totalPaddingTop - totalPaddingBottom
+        val left = scrollX.toFloat()
+        val right = left + width - totalPaddingLeft - totalPaddingRight
         for (entry in hostedEntries) {
             val view = entry.view
             // Text still styled as it was before an edit may not be a card
@@ -1678,11 +1769,31 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 )
                 view.layout(0, 0, width, height)
             }
-            view.translationX = (hostOrigin.x + rect.left).roundToInt().toFloat()
-            view.translationY = (hostOrigin.y + rect.top).roundToInt().toFloat()
+            val x = (hostOrigin.x + rect.left).roundToInt()
+            val y = (hostOrigin.y + rect.top).roundToInt()
+            view.translationX = x.toFloat()
+            view.translationY = y.toFloat()
+            clipToContent(view, x - (hostOrigin.x + left).roundToInt(), y - (hostOrigin.y + top).roundToInt(), right - left, bottom - top)
             if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
         }
     }
+
+    /**
+     * Cuts [view] to the text's area, [wide] by [tall] pixels, from which
+     * it lies [x] and [y] pixels in.
+     */
+    private fun clipToContent(view: View, x: Int, y: Int, wide: Float, tall: Float) {
+        val clip = hostClip
+        clip.set(max(-x, 0), max(-y, 0), min(wide.toInt() - x, view.width), min(tall.toInt() - y, view.height))
+        val whole = clip.left == 0 && clip.top == 0 && clip.right == view.width && clip.bottom == view.height
+        val current = view.clipBounds
+        if (whole) {
+            if (current != null) view.clipBounds = null
+        } else if (current != clip) {
+            view.clipBounds = Rect(clip)
+        }
+    }
+    private val hostClip = Rect()
 
     /** Places every hosted view as a layout does, from where its item lies now. */
     internal fun placeHostedViewsAfresh() {
@@ -1732,11 +1843,12 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 entry.rect.set(span.mark.indent, lineTop + margin, styleContext.width, lineBottom - margin)
             }
             is GlyphSpan -> {
+                // The line grew to fit the view, which sits on the middle
+                // of the text's lower case letters, as a formula's pill.
                 val line = layout.getLineForOffset(start)
                 val x = layout.getPrimaryHorizontal(start) + span.lead
-                val lineHeight = (layout.getLineBottom(line) - layout.getLineTop(line)).toFloat()
-                val height = min(entry.natural.toFloat(), lineHeight)
-                val center = layout.getLineBaseline(line) - styleContext.metrics(span.font).xHeight / 2
+                val height = entry.natural.toFloat()
+                val center = layout.getLineBaseline(line) - span.middle
                 entry.rect.set(x, center - height / 2, x + span.width, center + height / 2)
             }
             else -> return false
@@ -1760,19 +1872,15 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 is LineSpan -> cardBlock(editable, span)?.takeIf { matching(HostedItem.Block(it)) }
                     ?.let { ranges.add(it.range.utf16) }
                 is GlyphSpan -> {
-                    val glyph = span.glyph as? Glyph.Formula ?: continue
-                    val start = editable.getSpanStart(span)
-                    val end = editable.getSpanEnd(span)
-                    if (start < 0) continue
-                    if (matching(HostedItem.Atom(InlineAtom(InlineAtom.Kind.Formula(glyph.source), start, end)))) {
-                        ranges.add(Utf16Range(start, end))
-                    }
+                    val atom = hostedAtomOf(editable, span) ?: continue
+                    if (matching(HostedItem.Atom(atom))) ranges.add(Utf16Range(atom.start, atom.end))
                 }
             }
         }
         if (ranges.isEmpty()) return
         keepScroll = true
-        restyle(ranges, currentSelection, wholeLines = true)
+        // A view above the screen that grows keeps the text in sight still.
+        holdingShown { restyle(ranges, currentSelection, wholeLines = true) }
     }
 
     /**

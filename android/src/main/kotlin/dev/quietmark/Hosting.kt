@@ -15,6 +15,12 @@ import dev.quietmark.ffi.DrawnBlock
 data class InlineAtom(val kind: Kind, val start: Int, val end: Int) {
     sealed class Kind {
         data class Formula(val source: String) : Kind()
+
+        /**
+         * A `:name[label]{attributes}` the app registered in its text form,
+         * counted from the text's start.
+         */
+        data class Directive(val directive: dev.quietmark.ffi.Directive) : Kind()
     }
 }
 
@@ -37,5 +43,8 @@ sealed class HostedItem {
  */
 data class HostedView(val location: Int, val inline: Boolean, val view: View)
 
-/** A view for an inline item and the width the line keeps for it, in pixels. */
-internal class HostedAtom(val view: View, val width: Float)
+/**
+ * A view for an inline item, the width the line keeps for it and the
+ * height it wants, in pixels. A width of 0 is a view not yet sized.
+ */
+internal class HostedAtom(val view: View, val width: Float, val height: Int)

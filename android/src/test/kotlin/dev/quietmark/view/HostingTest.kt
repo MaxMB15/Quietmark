@@ -7,9 +7,12 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Looper
 import android.os.SystemClock
 import android.text.Spanned
+import android.text.style.LineHeightSpan
 import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -26,9 +29,16 @@ import dev.quietmark.QuietmarkEditText
 import dev.quietmark.contains
 import dev.quietmark.core.EditorModel
 import dev.quietmark.ffi.BlockKind
+import dev.quietmark.ffi.DirectiveRule
 import dev.quietmark.ffi.DrawnBlock
+import dev.quietmark.ffi.Form
+import dev.quietmark.ffi.Mark
+import dev.quietmark.ffi.Options
+import dev.quietmark.ffi.TextRange
+import dev.quietmark.ffi.noteOptions
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -111,6 +121,7 @@ class HostingTest {
         val blocks = ArrayList<DrawnBlock>()
         val atoms = ArrayList<InlineAtom>()
         val pressed = ArrayList<DrawnBlock>()
+        var directiveChanges = 0
     }
 
     @Before
@@ -136,8 +147,11 @@ class HostingTest {
         block: (DrawnBlock) -> View? = { null },
         atom: (InlineAtom) -> View? = { null },
         into: Layer = layer,
+        options: Options? = null,
+        allows: (String) -> Boolean = { true },
     ): QuietmarkEditText {
         val view = QuietmarkEditText(activity)
+        if (options != null) view.options = options
         views.add(view)
         view.listener = object : QuietmarkEditText.Listener {
             override fun viewForBlock(view: QuietmarkEditText, block: DrawnBlock): View? {
@@ -155,7 +169,11 @@ class HostingTest {
                 return true
             }
 
-            override fun allowsFileUrl(view: QuietmarkEditText, url: String): Boolean = true
+            override fun allowsFileUrl(view: QuietmarkEditText, url: String): Boolean = allows(url)
+
+            override fun onDirectivesChanged(view: QuietmarkEditText) {
+                asked.directiveChanges += 1
+            }
         }
         into.editor = view
         into.addView(view)
@@ -434,6 +452,429 @@ class HostingTest {
         assertTrue(view.scrollY > scrolled)
     }
 
+    // MARK: Directives
+
+    private val directiveOptions = noteOptions().copy(
+        directives = listOf(
+            DirectiveRule("card", listOf(Form.CONTAINER)),
+            DirectiveRule("video", listOf(Form.LEAF)),
+            DirectiveRule("abbr", listOf(Form.TEXT)),
+        ),
+    )
+
+    private fun directiveName(block: DrawnBlock): String? = (block.kind as? BlockKind.Directive)?.name
+
+    private fun hostedGlyph(view: QuietmarkEditText): GlyphSpan = spans(view, GlyphSpan::class.java).single { it.hosted != null }
+
+    /** Where a line's top is in the layer, as the text scrolled. */
+    private fun lineTop(view: QuietmarkEditText, line: Int): Int =
+        view.totalPaddingTop - view.scrollY + view.layout.getLineTop(line)
+
+    /**
+     * Each form the app registered asks for a view from the core's own
+     * data, and the editor lists the directive under an id.
+     */
+    @Test
+    fun directivesAskForViewsInEachForm() {
+        val pill = Box(activity, 90, 30)
+        val video = Box(activity, 0, 80)
+        val card = Box(activity, 0, 150)
+        val asked = Asked()
+        val text = "Say :abbr[HT]{k=v} here\n\n::video[Intro]{src=a.mp4}\n\n:::card{n=1}\nbody\n:::\n\nend"
+        val view = editor(
+            text, asked, options = directiveOptions, atom = { pill },
+            block = { when (directiveName(it)) { "video" -> video; "card" -> card; else -> null } },
+        )
+        val atom = asked.atoms.single()
+        val directive = (atom.kind as InlineAtom.Kind.Directive).directive
+        assertEquals("abbr", directive.name)
+        assertEquals(Form.TEXT, directive.form)
+        assertEquals(InlineAtom(atom.kind, 4, 18), atom)
+        // Counted from the text's start, as the item is.
+        assertEquals(TextRange(4u, 18u), directive.range)
+        assertEquals("HT", directive.label?.text)
+        assertEquals(90f, hostedGlyph(view).width)
+        assertSame(layer, pill.parent)
+        assertEquals(View.VISIBLE, pill.visibility)
+
+        assertEquals(listOf("video", "card"), asked.blocks.map(::directiveName))
+        assertEquals(80, video.height)
+        assertEquals(150, card.height)
+
+        assertEquals(listOf("abbr", "video", "card"), view.directives.map { it.name })
+        assertEquals(1, asked.directiveChanges)
+        val abbr = view.directive(4, Form.TEXT)!!
+        assertEquals(TextRange(0u, 14u), abbr.directive.range)
+        val videoAt = text.indexOf("::video")
+        assertEquals("video", view.directive(videoAt, Form.LEAF)?.name)
+        assertNull(view.directive(videoAt, Form.CONTAINER))
+        val cardAt = text.indexOf(":::card")
+        assertEquals("body", view.directive(cardAt, Form.CONTAINER)?.content)
+    }
+
+    /**
+     * Before the app sizes its view, an inline directive keeps its
+     * label's width and a block a line's height, so the text moves less
+     * when the view shows.
+     */
+    @Test
+    fun anUnsizedViewKeepsRoomForItsItem() {
+        val pill = Box(activity, 0, 0)
+        val card = Box(activity, 0, 0)
+        val view = editor(
+            "Say :abbr[HT] here\n\n:::card\nbody\n:::\n\nend", options = directiveOptions,
+            atom = { pill }, block = { card },
+        )
+        val plain = Layer(activity)
+        (layer.parent as ViewGroup).addView(plain)
+        val other = editor("Say HT here", into = plain)
+        val text = view.text as Spanned
+        val after = view.layout.getPrimaryHorizontal(text.indexOf(" here"))
+        assertEquals(other.layout.getPrimaryHorizontal(other.text!!.indexOf(" here")), after, 1f)
+        val line = view.layout.getLineBottom(0) - view.layout.getLineTop(0)
+        assertEquals(line + margin(view) * 2, card(view).mark.height)
+
+        pill.wide = 50
+        pill.tall = 20
+        card.tall = 120
+        view.reloadHostedViews { true }
+        settle()
+        assertEquals(50f, hostedGlyph(view).width)
+        assertEquals(120 + margin(view) * 2, card(view).mark.height)
+        assertEquals(50, pill.width)
+        assertEquals(120, card.height)
+    }
+
+    /** An inline view taller than its line grows the line, and shows whole. */
+    @Test
+    fun aTallInlineViewGrowsItsLine() {
+        val pill = Box(activity, 60, 120)
+        val view = editor("Before\n\nSay :abbr[HT] here\n\nAfter", options = directiveOptions, atom = { pill })
+        val layout = view.layout
+        val text = view.text as Spanned
+        fun height(line: Int) = layout.getLineBottom(line) - layout.getLineTop(line)
+        val plain = height(0)
+        assertTrue(plain < 120)
+        val line = layout.getLineForOffset(text.getSpanStart(hostedGlyph(view)))
+        assertTrue("the line is ${height(line)} pixels", height(line) >= 120)
+        assertEquals(plain, height(layout.getLineForOffset(text.indexOf("After"))))
+        assertEquals(120, pill.height)
+        assertTrue(pill.translationY >= lineTop(view, line))
+        assertTrue(pill.translationY + 120 <= lineTop(view, line) + height(line))
+        // It sits on the text's middle, as a formula's pill does.
+        val baseline = view.totalPaddingTop - view.scrollY + layout.getLineBaseline(line)
+        assertEquals(baseline - hostedGlyph(view).middle, pill.translationY + 60, 1f)
+    }
+
+    /**
+     * A view above the first line in sight that grows, as a card or a
+     * line's own view, leaves the text in sight where it was.
+     */
+    @Test
+    fun aViewGrowingAboveTheScreenKeepsTheTextInSightStill() {
+        val card = Box(activity, 0, 120)
+        val pill = Box(activity, 40, 20)
+        val after = (1..60).joinToString("\n\n") { "Line $it" }
+        val view = editor(
+            ":::card\nbody\n:::\n\nSay :abbr[HT] here\n\n$after", options = directiveOptions,
+            block = { card }, atom = { pill },
+        )
+        assertTrue(view.requestFocus())
+        view.setSelection(view.text!!.length)
+        frames(view)
+        val text = view.text as Spanned
+        val below = view.layout.getLineForOffset(text.indexOf("Line 3"))
+        view.scrollTo(0, view.layout.getLineTop(below))
+        frames(view)
+        fun firstOnScreen(): Pair<Int, Int> {
+            val first = view.shownRange!!.start
+            return first to view.layout.getLineTop(view.layout.getLineForOffset(first)) - view.scrollY
+        }
+        val (first, onScreen) = firstOnScreen()
+        assertTrue(first > text.indexOf("Say"))
+        val scrolled = view.scrollY
+
+        card.tall = 300
+        view.reloadHostedViews { true }
+        settle()
+        frames(view)
+        assertEquals(onScreen, view.layout.getLineTop(view.layout.getLineForOffset(first)) - view.scrollY)
+        assertEquals(scrolled + 180, view.scrollY)
+
+        pill.tall = 200
+        view.reloadHostedViews { true }
+        settle()
+        frames(view)
+        assertEquals(onScreen, view.layout.getLineTop(view.layout.getLineForOffset(first)) - view.scrollY)
+        assertTrue(view.scrollY > scrolled + 180)
+    }
+
+    /**
+     * Typing moves the glyphs after the caret along, and lays out again
+     * only the paragraph it typed in: not the whole text, nor each
+     * paragraph a glyph lies in. The text lays out as a fresh layout of it
+     * does.
+     */
+    @Test
+    fun typingLaysOutOnlyTheParagraphItTypedIn() {
+        val after = (1..6).joinToString("\n\n") { "Line $it" }
+        val view = editor(
+            "Start here\n\n$after\n\nSay :abbr[HT] here\n\n:::card\nbody\n:::\n\nend",
+            options = directiveOptions, block = { Box(activity, 0, 80) }, atom = { Box(activity, 40, 20) },
+        )
+        assertTrue(view.requestFocus())
+        view.setSelection("Start here".length)
+        frames(view)
+        val editable = view.text!!
+        val typed = LineProbe()
+        val below = LineProbe()
+        editable.setSpan(typed, 0, "Start here".length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        val say = editable.indexOf("Say")
+        editable.setSpan(below, say, editable.indexOf('\n', say), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        frames(view)
+        typed.lines = 0
+        below.lines = 0
+
+        editable.insert(view.selectionStart, "a")
+        frames(view)
+        assertTrue("the typed paragraph lays out", typed.lines > 0)
+        assertEquals("the paragraph below stays as it was laid out", 0, below.lines)
+
+        // With a placeholder too, which shows only while the text is empty.
+        view.placeholder = "Write here"
+        frames(view)
+        typed.lines = 0
+        below.lines = 0
+        for (letter in "bc") editable.insert(view.selectionStart, letter.toString())
+        frames(view)
+        assertTrue(typed.lines > 0)
+        assertEquals(0, below.lines)
+
+        val text = view.text as Spanned
+        val tops = listOf("Say", "body", "end").map { view.layout.getLineTop(view.layout.getLineForOffset(text.indexOf(it))) }
+        val height = view.layout.height
+        editable.removeSpan(typed)
+        editable.removeSpan(below)
+        view.restyleAll()
+        settle()
+        frames(view)
+        val fresh = view.text as Spanned
+        assertEquals(tops, listOf("Say", "body", "end").map { view.layout.getLineTop(view.layout.getLineForOffset(fresh.indexOf(it))) })
+        assertEquals(height, view.layout.height)
+    }
+
+    /** Counts the lines laid out in the paragraph it covers. */
+    private class LineProbe : LineHeightSpan {
+        var lines = 0
+
+        override fun chooseHeight(text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt) {
+            lines += 1
+        }
+    }
+
+    /** A view partly scrolled out of the text's area is cut to it, and not drawn over the padding. */
+    @Test
+    fun aViewPartlyOutOfTheTextIsCutToIt() {
+        val card = Box(activity, 0, 200)
+        val before = (1..10).joinToString("\n\n") { "Line $it" }
+        val after = (11..60).joinToString("\n\n") { "Line $it" }
+        val view = editor("$before\n\n:::card\nbody\n:::\n\n$after", options = directiveOptions, block = { card })
+        val line = view.layout.getLineForOffset((view.text as Spanned).getSpanStart(card(view)))
+        view.scrollTo(0, view.layout.getLineTop(line) + margin(view) + 40)
+        assertEquals(View.VISIBLE, card.visibility)
+        assertEquals(view.totalPaddingTop - 40f, card.translationY)
+        assertEquals(Rect(0, 40, card.width, 200), card.clipBounds)
+        view.scrollTo(0, view.layout.getLineTop(line) - 100)
+        assertNull(card.clipBounds)
+        // Past the bottom edge too.
+        view.scrollTo(0, view.layout.getLineTop(line) + margin(view) - (HEIGHT - view.totalPaddingBottom - view.totalPaddingTop) + 50)
+        assertEquals(Rect(0, 0, card.width, 50), card.clipBounds)
+    }
+
+    /**
+     * The listener hears when a directive comes, goes or reads
+     * differently, and not when text typed elsewhere only moves it.
+     */
+    @Test
+    fun theListenerHearsWhenADirectiveReadsDifferently() {
+        val asked = Asked()
+        val view = editor(
+            "Say :abbr[HT] here\n\n:::card\nbody\n:::\n\nend", asked, options = directiveOptions,
+            atom = { Box(activity, 40, 20) }, block = { Box(activity, 0, 100) },
+        )
+        assertEquals(1, asked.directiveChanges)
+        val (abbr, card) = view.directives.map { it.id }
+        val editable = view.text!!
+        editable.insert(editable.length, " more")
+        editable.insert(0, "Now ")
+        idle()
+        assertEquals(1, asked.directiveChanges)
+        assertEquals(listOf(abbr, card), view.directives.map { it.id })
+        val label = editable.indexOf("HT")
+        editable.replace(label, label + 2, "HTML")
+        idle()
+        assertEquals(2, asked.directiveChanges)
+        assertEquals("HTML", view.directives[0].directive.label?.text)
+        assertEquals(abbr, view.directives[0].id)
+        // Taking its first character away ends it.
+        val start = editable.indexOf(":abbr")
+        editable.delete(start, start + 1)
+        idle()
+        assertEquals(3, asked.directiveChanges)
+        assertEquals(listOf(card), view.directives.map { it.id })
+        // A whole new text matches by what each reads. Only moving the
+        // card is no news; a new directive is.
+        view.markdown = "Top\n\n:::card\nbody\n:::"
+        settle()
+        assertEquals(3, asked.directiveChanges)
+        assertEquals(listOf(card), view.directives.map { it.id })
+        view.markdown = "Top :abbr[New]\n\n:::card\nbody\n:::"
+        settle()
+        assertEquals(4, asked.directiveChanges)
+        assertEquals(card, view.directives[1].id)
+        assertTrue(view.directives[0].id !in listOf(abbr, card))
+    }
+
+    /**
+     * A mark over a directive's text keeps it from reading as one, as it
+     * does any Markdown there, and the listener hears it go and come back.
+     */
+    @Test
+    fun aMarkOverADirectiveTakesItAway() {
+        val asked = Asked()
+        val view = editor(
+            "Say :abbr[HT] here\n\n:::card\nbody\n:::\n\nend", asked, options = directiveOptions,
+            atom = { Box(activity, 40, 20) }, block = { Box(activity, 0, 100) },
+        )
+        assertEquals(1, asked.directiveChanges)
+        val card = view.directives[1].id
+        val start = view.text!!.indexOf(":abbr")
+        view.marks = listOf(Mark("pill", TextRange(start.toUInt(), (start + ":abbr[HT]".length).toUInt()), "file"))
+        settle()
+        assertEquals(2, asked.directiveChanges)
+        assertEquals(listOf(card), view.directives.map { it.id })
+        view.marks = emptyList()
+        settle()
+        assertEquals(3, asked.directiveChanges)
+        assertEquals(listOf("abbr", "card"), view.directives.map { it.directive.name })
+        assertEquals(card, view.directives[1].id)
+    }
+
+    /**
+     * An edit that reaches into a mark takes all of it, and a directive
+     * after it still reads its own source.
+     */
+    @Test
+    fun anEditIntoAMarkKeepsTheDirectivesAfterItRight() {
+        val view = editor("A pill then :abbr[HT] end", options = directiveOptions, atom = { Box(activity, 40, 20) })
+        val pill = view.text!!.indexOf("pill")
+        view.marks = listOf(Mark("pill", TextRange(pill.toUInt(), (pill + 4).toUInt()), "file"))
+        val id = view.directives.first().id
+        view.text!!.replace(0, pill + 1, "B")
+        settle()
+        assertEquals("B then :abbr[HT] end", view.markdown)
+        assertEquals(listOf(":abbr[HT]"), view.directives.map { it.source })
+        assertEquals(id, view.directives.first().id)
+    }
+
+    /** Undo and redo take a mark and put it back with its text, which spells no directive. */
+    @Test
+    fun redoingAMarkKeepsTheDirectiveItSpellsAway() {
+        val view = editor("Say  here", options = directiveOptions, atom = { Box(activity, 40, 20) })
+        view.setSelection(4)
+        view.insertMark("f", "file", ":abbr[HT]")
+        settle()
+        assertEquals(emptyList<String>(), view.directives.map { it.directive.name })
+        view.onTextContextMenuItem(android.R.id.undo)
+        settle()
+        assertEquals("Say  here", view.markdown)
+        view.onTextContextMenuItem(android.R.id.redo)
+        settle()
+        assertEquals("Say :abbr[HT] here", view.markdown)
+        assertEquals(1, view.marks.size)
+        assertEquals(emptyList<String>(), view.directives.map { it.directive.name })
+    }
+
+    /** Editing a directive's source puts the caret where it says, which shows the source. */
+    @Test
+    fun editingADirectivesSourceShowsIt() {
+        val box = Box(activity, 0, 100)
+        val view = editor("Top\n\n:::card{n=1}\nbody\n:::\n\nend", options = directiveOptions, block = { box })
+        val entry = view.directives.single()
+        assertTrue(view.editDirectiveSource(entry.id))
+        settle()
+        assertEquals(entry.location + entry.directive.caret.toInt(), view.selectionStart)
+        assertTrue(spans(view, LineSpan::class.java).none { it.mark.card != null })
+        assertTrue(!view.editDirectiveSource(-1))
+        view.isEditable = false
+        assertTrue(!view.editDirectiveSource(entry.id))
+    }
+
+    /** A picture refused as a file loads once the listener allows it and the editor tries again. */
+    @Test
+    fun reloadingImagesTriesARefusedPictureAgain() {
+        val picture = files.newFile("allowed.png")
+        picture.outputStream().use { Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        var allowed = false
+        val view = editor("![A picture](${picture.toURI()})\n\nend", allows = { allowed })
+        val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
+        repeat(20) {
+            Thread.sleep(5)
+            idle()
+        }
+        assertNull(card(view).mark.card?.image)
+        allowed = true
+        view.reloadImages()
+        while (card(view).mark.card?.image == null && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            idle()
+        }
+        assertNotNull(card(view).mark.card?.image)
+    }
+
+    /**
+     * A refused picture above the screen that loads once the listener
+     * allows it makes its card taller, and the text in sight stays where
+     * it was.
+     */
+    @Test
+    fun aPictureLoadingAboveTheScreenKeepsTheTextInSightStill() {
+        val picture = files.newFile("above.png")
+        picture.outputStream().use { Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        var allowed = false
+        val after = (1..60).joinToString("\n\n") { "Line $it" }
+        val view = editor("![A picture](${picture.toURI()})\n\n$after", allows = { allowed })
+        assertTrue(view.requestFocus())
+        view.setSelection(view.text!!.length)
+        repeat(20) {
+            Thread.sleep(5)
+            idle()
+        }
+        frames(view)
+        assertNull(card(view).mark.card?.image)
+        val text = view.text as Spanned
+        view.scrollTo(0, view.layout.getLineTop(view.layout.getLineForOffset(text.indexOf("Line 5"))))
+        frames(view)
+        val first = view.shownRange!!.start
+        assertTrue(first > text.indexOf("Line 1"))
+        fun onScreen() = view.layout.getLineTop(view.layout.getLineForOffset(first)) - view.scrollY
+        val was = onScreen()
+        val waiting = card(view).mark.height
+
+        allowed = true
+        view.reloadImages()
+        val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
+        while (card(view).mark.card?.image == null && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            idle()
+        }
+        assertNotNull(card(view).mark.card?.image)
+        settle()
+        frames(view)
+        assertTrue(card(view).mark.height > waiting)
+        assertEquals(was, onScreen())
+    }
+
     /** Runs frames as the screen does, long enough for an animated scroll to end. */
     private fun frames(view: QuietmarkEditText) = repeat(25) {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
@@ -483,29 +924,21 @@ class HostingTest {
     }
 
     /**
-     * A drag that leaves the caret out of sight moves the caret onto a line
-     * in sight, as Android does, but past a card rather than into it: the
-     * card keeps drawing and its view stays.
+     * A drag that leaves the caret out of sight leaves it there, as on
+     * iOS, so the card it's past keeps drawing and its view stays. The
+     * text keeps its scroll as cards lay out again, until the caret moves
+     * or the text changes.
      */
     @Test
-    fun aDragPutsTheCaretPastACard() {
+    fun aDragLeavesTheCaretOutOfSight() {
         val box = Box(activity, 0, 120)
         val before = (1..20).joinToString("\n\n") { "Line $it" }
         val after = (21..60).joinToString("\n\n") { "Line $it" }
         val text = "$before\n\n$$\nx^2\n$$\n\n$after"
         val view = editor(text, block = { if (math(it)) box else null })
         assertTrue(view.requestFocus())
-        val start = text.indexOf("$$")
-        val end = text.lastIndexOf("$$") + 2
-        val top = view.layout.getLineTop(view.layout.getLineForOffset(start))
-        val bottom = top + card(view).mark.height
+        val top = view.layout.getLineTop(view.layout.getLineForOffset(text.indexOf("$$")))
         val space = view.height - view.extendedPaddingTop - view.extendedPaddingBottom
-
-        fun inSight() {
-            val line = view.layout.getLineForOffset(view.selectionStart)
-            assertTrue(view.layout.getLineTop(line) >= view.scrollY)
-            assertTrue(view.layout.getLineBottom(line) <= view.scrollY + space)
-        }
 
         fun cardStays() {
             assertSame(box, card(view).mark.card?.hosted)
@@ -514,79 +947,65 @@ class HostingTest {
         }
 
         // The caret above: the drag ends with the card at the top, where
-        // Android would put the caret at the card's start.
+        // Android would have put the caret in the card.
         view.setSelection(0)
         frames(view)
         view.scrollTo(0, top - 10 - 80)
         frames(view)
         drag(view, -80f)
         assertEquals(top - 10, view.scrollY)
-        assertTrue(view.selectionStart > end)
-        inSight()
+        assertEquals(0, view.selectionStart)
         cardStays()
         frames(view)
         assertEquals(top - 10, view.scrollY)
 
-        // The caret below: the drag ends with the card at the bottom, where
-        // Android would put the caret at the card's end.
-        view.setSelection(text.length)
+        // The card growing lays the text out again, and the text stays.
+        box.tall = 200
+        view.reloadHostedViews { true }
         frames(view)
+        assertEquals(200, box.height)
+        assertEquals(top - 10, view.scrollY)
+        cardStays()
+        // Robolectric's frames don't draw the text, so the test does. That
+        // ends the hold a reload sets, and the caret's own hold goes on.
+        draw(view)
+        frames(view)
+        assertEquals(top - 10, view.scrollY)
+
+        // Deleting at the caret leaves it where it is and brings the text
+        // back to it.
+        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_FORWARD_DEL))
+        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_FORWARD_DEL))
+        frames(view)
+        assertEquals(0, view.selectionStart)
+        assertTrue(view.scrollY <= view.layout.getLineTop(0))
+
+        // The caret below: the drag ends with the card at the bottom.
+        view.setSelection(view.text!!.length)
+        frames(view)
+        val bottom = view.layout.getLineTop(view.layout.getLineForOffset(view.text!!.indexOf("$$"))) + card(view).mark.height
         val scrolled = bottom + 10 - space
         view.scrollTo(0, scrolled + 80)
         frames(view)
         drag(view, 80f)
         assertEquals(scrolled, view.scrollY)
-        assertTrue(view.selectionStart < start)
-        inSight()
+        assertEquals(view.text!!.length, view.selectionStart)
         cardStays()
         frames(view)
         assertEquals(scrolled, view.scrollY)
+
+        // Typing brings the text back to the caret.
+        view.onCreateInputConnection(EditorInfo())!!.commitText("x", 1)
+        frames(view)
+        val line = view.layout.getLineForOffset(view.selectionStart)
+        assertEquals(view.text!!.length, view.selectionStart)
+        assertTrue(view.layout.getLineBottom(line) <= view.scrollY + space)
     }
 
     /**
-     * Of the lines in sight that keep every card, the caret takes the one
-     * nearest where Android would put it, even back toward the edge it
-     * came from.
-     */
-    @Test
-    fun aDragPutsTheCaretOnTheNearestLine() {
-        val box = Box(activity, 0, 120)
-        val before = (1..20).joinToString("\n\n") { "Line $it" }
-        val after = (21..60).joinToString("\n\n") { "Line $it" }
-        val text = "# Title\n\n$before\n\n$$\nx^2\n$$\n\n$after"
-        val view = editor(text, block = { if (math(it)) box else null })
-        assertTrue(view.requestFocus())
-        view.setSelection(0)
-        frames(view)
-        val layout = view.layout
-        val cardLine = layout.getLineForOffset(text.indexOf("$$"))
-        val top = layout.getLineTop(cardLine)
-        val space = view.height - view.extendedPaddingTop - view.extendedPaddingBottom
-        // The caret's line is a heading, taller than a plain line, so
-        // Android looks far enough in to land on the card with the line
-        // above the card still in sight.
-        val tall = layout.getLineTop(1) - layout.getLineTop(0)
-        val slack = minOf(tall / 2, space / 4)
-        val scrolled = top + 5 - slack - tall
-        val lineAbove = cardLine - 1
-        val aboveTall = layout.getLineTop(cardLine) - layout.getLineTop(lineAbove)
-        assertTrue("the line above the card is in sight", layout.getLineTop(lineAbove) >= scrolled + aboveTall / 2)
-
-        view.scrollTo(0, scrolled - 80)
-        frames(view)
-        drag(view, -80f)
-        assertEquals(scrolled, view.scrollY)
-        assertEquals(layout.getLineStart(lineAbove), view.selectionStart)
-        assertSame(box, card(view).mark.card?.hosted)
-        assertSame(layer, box.parent)
-        frames(view)
-        assertEquals(scrolled, view.scrollY)
-    }
-
-    /**
-     * When a card fills the view, no line in sight keeps every card, so
-     * the caret stays out of sight and the text stays where the drag left
-     * it, until a key moves the caret.
+     * A card that fills the view keeps drawing as a drag leaves the caret
+     * above it, and the text stays where the drag left it, until a key
+     * moves the caret.
      */
     @Test
     fun aDragOverATallCardLeavesTheCaret() {
@@ -833,7 +1252,7 @@ class HostingTest {
     /**
      * A fling carries on from where holding the text still put it, and
      * the views go with the text each frame. The caret it carries out of
-     * sight follows into sight once it stops.
+     * sight stays there once it stops, as after a drag.
      */
     @Test
     fun aFlingCarriesTheViewsWithTheHeldText() {
@@ -873,8 +1292,13 @@ class HostingTest {
                 assertTrue("no piece changed the height above the screen", held > 0)
                 assertTrue("no views showed", shown > 0)
                 assertTrue("the fling never took the caret out of sight", left)
+                val caret = view.selectionStart
                 untilStill(view)
-                assertTrue("the caret stayed out of sight", inSight(view, view.selectionStart))
+                val still = view.scrollY
+                repeat(5) { frame(view) }
+                assertEquals("the caret moved", caret, view.selectionStart)
+                assertTrue("the caret came back into sight", !inSight(view, caret))
+                assertEquals("the text scrolled back to the caret", still, view.scrollY)
             }
         }
     }

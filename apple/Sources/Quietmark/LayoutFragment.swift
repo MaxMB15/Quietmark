@@ -167,8 +167,18 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
                 let font = (paragraph.attribute(.font, at: run.location, effectiveRange: nil) as? UIFont)
                     ?? mark.context.mono
                 let height = min(font.lineHeight + 2, bounds.height)
+                // A line grown to fit an app's view keeps its text on its
+                // own baseline, raised as the styler raised it, rather than
+                // in its middle.
+                var middle = bounds.midY
+                if let style = paragraph.attribute(.paragraphStyle, at: run.location, effectiveRange: nil) as? NSParagraphStyle,
+                   style.maximumLineHeight == 0
+                {
+                    let rise = (paragraph.attribute(.baselineOffset, at: run.location, effectiveRange: nil) as? CGFloat) ?? 0
+                    middle = bounds.minY + line.glyphOrigin.y - rise - (font.ascender + font.descender) / 2
+                }
                 let rect = CGRect(
-                    x: point.x + bounds.minX + start - 3, y: point.y + bounds.midY - height / 2,
+                    x: point.x + bounds.minX + start - 3, y: point.y + middle - height / 2,
                     width: end - start + 6, height: height)
                 let theme = mark.context.theme
                 let shape = UIBezierPath(roundedRect: rect, cornerRadius: 4)
@@ -199,22 +209,16 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
             let bounds = line.typographicBounds
             let lineBox = bounds.offsetBy(dx: point.x, dy: point.y)
             for (index, mark) in marks {
-                draw(mark, x: point.x + bounds.minX + (starts[index] ?? 0), line: lineBox, at: point)
+                draw(mark, x: point.x + bounds.minX + (starts[index] ?? 0), line: lineBox,
+                     baseline: point.y + mark.baseline(on: line), at: point)
             }
         }
     }
 
-    /// The baseline the text of a line sits on. The styler centers each
-    /// line's text in its box, so it follows from the box and the font.
-    private static func baseline(_ line: CGRect, _ font: UIFont) -> CGFloat {
-        line.midY + (font.ascender + font.descender) / 2
-    }
-
-    private func draw(_ mark: GlyphMark, x: CGFloat, line: CGRect, at point: CGPoint) {
+    private func draw(_ mark: GlyphMark, x: CGFloat, line: CGRect, baseline: CGFloat, at point: CGPoint) {
         let context = mark.context
         let theme = context.theme
         let font = mark.font
-        let baseline = Self.baseline(line, font)
         switch mark.glyph {
         case .bullet:
             let size = (font.pointSize * 0.3).rounded()

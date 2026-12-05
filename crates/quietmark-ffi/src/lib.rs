@@ -244,6 +244,36 @@ impl Document {
         Some(Units::new(&state.map, slice, block.range.from).look_in(&block.look, range))
     }
 
+    /// The directives the app registered that block `index` holds, in text
+    /// order: a container or leaf drawn whole, and each text directive,
+    /// counted from the block's start. A view that lays its own views over
+    /// them reads these rather than the block's look, which a long block
+    /// makes costly.
+    pub fn block_directives(&self, index: u32) -> Vec<Directive> {
+        let state = self.lock();
+        let Some(block) = state.document.blocks().get(index as usize) else {
+            return Vec::new();
+        };
+        state.directives(block)
+    }
+
+    /// Every directive the app registered that the text holds, in text
+    /// order, counted from the text's start.
+    pub fn directives(&self) -> Vec<Directive> {
+        let state = self.lock();
+        let mut found = Vec::new();
+        for block in state.document.blocks() {
+            let base = unit(state.map.to_utf16(block.range.from));
+            found.extend(
+                state
+                    .directives(block)
+                    .into_iter()
+                    .map(|directive| moved(directive, base)),
+            );
+        }
+        found
+    }
+
     /// The whole text's look, with offsets and lines from the text's start.
     pub fn look(&self) -> Look {
         let state = self.lock();
@@ -368,6 +398,45 @@ impl State {
                 line: unit(block.line),
             })
             .collect()
+    }
+
+    /// The directives `block` draws, counted from its start.
+    fn directives(&self, block: &quietmark::BlockLook) -> Vec<Directive> {
+        let Some(slice) = self.document.text().get(block.range.from..block.range.to) else {
+            return Vec::new();
+        };
+        let units = Units::new(&self.map, slice, block.range.from);
+        block
+            .look
+            .markers
+            .iter()
+            .filter_map(|marker| match &marker.glyph {
+                Some(quietmark::Glyph::Directive(directive)) => Some(units.directive(directive)),
+                Some(quietmark::Glyph::Block(drawn)) => match &drawn.kind {
+                    quietmark::BlockKind::Directive(directive) => Some(units.directive(directive)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// `directive` `by` units further on, its label and body with it.
+fn moved(directive: Directive, by: u32) -> Directive {
+    let shift = |range: TextRange| TextRange {
+        from: range.from + by,
+        to: range.to + by,
+    };
+    Directive {
+        range: shift(directive.range),
+        label: directive.label.map(|label| Labelled {
+            range: shift(label.range),
+            ..label
+        }),
+        body: directive.body.map(shift),
+        caret: directive.caret + by,
+        ..directive
     }
 }
 

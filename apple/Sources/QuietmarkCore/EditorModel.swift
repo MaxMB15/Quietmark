@@ -20,6 +20,9 @@ public final class EditorModel {
     /// The part of a long block's look read last: the block, the part's
     /// range from the block's start, and the look.
     private var part: (index: Int, range: NSRange, look: Look)?
+    /// What the last change did to the blocks, or nil after one that read
+    /// the whole text again, as a new text or new options do.
+    public private(set) var lastChange: BlockChange?
 
     /// A block longer than this reads only the part of its look a caller
     /// needs. A quarter of it more either side comes along, for the calls
@@ -67,7 +70,7 @@ public final class EditorModel {
         let changed = document.insertMark(selection: TextRange(range), id: id, kind: kind, text: text)
         let inserted = NSRange(location: range.location, length: (text as NSString).length)
         marks = document.marks()
-        return absorb(changed, dirty: .around(inserted))
+        return absorb(changed, dirty: .around(inserted), removed: range.length)
     }
 
     /// The selection with each end inside a mark moved to its nearer edge.
@@ -113,6 +116,13 @@ public final class EditorModel {
     /// Where block `index` starts in the text.
     public func base(ofBlock index: Int) -> Int { blocks[index].range.location }
 
+    /// The directives the app registered that block `index` holds, in text
+    /// order, counted from the block's start. Unlike its look, this costs
+    /// little for a long block.
+    public func directives(ofBlock index: Int) -> [Directive] {
+        document.blockDirectives(index: UInt32(index))
+    }
+
     /// The blocks whose range meets `range`, ends included.
     public func blocks(touching range: NSRange) -> Range<Int> {
         // Blocks are in text order and don't overlap, so two searches find
@@ -135,7 +145,7 @@ public final class EditorModel {
         let inserted = NSRange(location: range.location, length: (string as NSString).length)
         // An edit moves marks or takes them, and never adds one.
         if !marks.isEmpty { marks = document.marks() }
-        return absorb(changed, dirty: .around(inserted))
+        return absorb(changed, dirty: .around(inserted), removed: range.length)
     }
 
     /// Replaces the whole text. Everything draws again.
@@ -171,25 +181,30 @@ public final class EditorModel {
 
     /// Follows a change in the model's blocks and looks. Returns the ranges
     /// whose look may differ, as `dirty` says, and the blocks it rereads.
-    private func absorb(_ changed: Changed, dirty kind: Dirty) -> [NSRange] {
+    /// An edit of the text took `units` from where its range starts.
+    private func absorb(_ changed: Changed, dirty kind: Dirty, removed units: Int = 0) -> [NSRange] {
         let before = length
         length = Int(document.utf16Len())
         part = nil
         let at = Int(changed.at), removed = Int(changed.removed), added = Int(changed.added)
-        var followed = true
-        if !follow(at: at, removed: removed, added: added, moved: length - before) {
+        let followed = follow(at: at, removed: removed, added: added, moved: length - before)
+        if !followed {
             blocks = document.blocks()
             looks = Array(repeating: nil, count: blocks.count)
-            followed = false
         }
         for index in changed.reread where Int(index) < looks.count {
             looks[Int(index)] = nil
         }
         let edited: NSRange?
         switch kind {
-        case .all: return [NSRange(location: 0, length: length)]
+        case .all:
+            lastChange = nil
+            return [NSRange(location: 0, length: length)]
         case .blocks:
-            guard followed else { return [NSRange(location: 0, length: length)] }
+            guard followed else {
+                lastChange = nil
+                return [NSRange(location: 0, length: length)]
+            }
             edited = nil
         case .around(let range): edited = range
         }
@@ -198,6 +213,14 @@ public final class EditorModel {
         // their place.
         let start = at > 0 ? blocks[at - 1].range.end : 0
         let stop = at + added < blocks.count ? blocks[at + added].range.location : length
+        // Marks set over the text change how blocks read and no text.
+        let edit = edited ?? NSRange(location: start, length: 0)
+        lastChange = followed ? BlockChange(
+            at: at, added: added, start: start,
+            oldStop: max(stop, start) - (length - before), stop: max(stop, start),
+            edit: NSRange(location: edit.location, length: units), inserted: edit.length,
+            reread: changed.reread.map { Int($0) }.filter { $0 < blocks.count }
+        ) : nil
         var dirty = [NSRange(location: start, length: max(stop - start, 0))]
         if let edited { dirty[0] = dirty[0].covering(edited) }
         dirty += changed.reread.compactMap { index in
@@ -284,6 +307,34 @@ public final class EditorModel {
         case .url(let url): return url
         case .ref(let id): return document.linkUrl(id: id)
         }
+    }
+}
+
+/// What a change did to the blocks. Blocks `at` up to `at + added` are new,
+/// and lie between `start` and `stop` in the text, which held what lies
+/// between `start` and `oldStop` in the text before. Everything after moved
+/// by `stop - oldStop`. The change replaced `edit`, counted in the text
+/// before, with `inserted` units. The blocks in `reread` kept their text
+/// but read differently.
+public struct BlockChange: Equatable {
+    public var at: Int
+    public var added: Int
+    public var start: Int
+    public var oldStop: Int
+    public var stop: Int
+    public var edit: NSRange
+    public var inserted: Int
+    public var reread: [Int]
+
+    /// How far the text after the change moved.
+    public var moved: Int { stop - oldStop }
+
+    /// Where `offset` in the text before the change is after it, or nil
+    /// where the change took that character away.
+    public func map(_ offset: Int) -> Int? {
+        if offset < edit.location { return offset }
+        if offset >= edit.end { return offset + inserted - edit.length }
+        return nil
     }
 }
 

@@ -6,14 +6,11 @@ import ObjectiveC
 import QuartzCore
 import UIKit
 
-// Experimental: the app's React views laid inside the editor's text. The
-// shapes here are private and will change.
-
-/// A React view the app renders for a hosted item. React Native creates
-/// it as the editor's child; the editor moves it into a `SlotHost` in the
-/// text, where it keeps the size React gives it.
-final class QuietmarkSlotView: ExpoView {
-    var slotId = ""
+/// The React view the app renders for one directive. React Native creates
+/// it as the editor's child; the editor moves it into a `DirectiveHost` in
+/// the text, where it keeps the size React gives it.
+final class QuietmarkDirectiveView: ExpoView {
+    var directiveId = 0
     weak var owner: QuietmarkEditorView?
     /// Read and written by the borrowed content origin methods below.
     @objc var publishedContentOriginTag: Int = 0
@@ -33,7 +30,7 @@ final class QuietmarkSlotView: ExpoView {
         let size = bounds.size
         guard size != reportedSize else { return }
         reportedSize = size
-        owner?.slotDidResize(self)
+        owner?.directiveViewDidResize(self)
     }
 
     /// Tells React Native where the view's content is on screen, relative
@@ -48,9 +45,12 @@ final class QuietmarkSlotView: ExpoView {
     }
 }
 
-/// Expo keeps the content origin registry to its SwiftUI views and hides
-/// the C++ registry's symbols, so the spike borrows those views' methods.
-/// They only read `tag` and `publishedContentOriginTag` from the receiver.
+/// Expo 58 keeps its content origin registry to SwiftUI views: the C++
+/// registry is header-only inside a prebuilt framework, so a copy compiled
+/// here wouldn't be the one Expo's shadow nodes read. The view borrows the
+/// SwiftUI views' Objective-C methods, which only read `tag` and
+/// `publishedContentOriginTag` from the receiver. Without them, presses
+/// still work, but `measure` reports the layout's place.
 private enum ContentOrigin {
     typealias Set = @convention(c) (AnyObject, Selector, CGPoint) -> Void
     typealias Clear = @convention(c) (AnyObject, Selector) -> Void
@@ -69,36 +69,53 @@ private enum ContentOrigin {
     }
 }
 
-/// The view the editor lays in its text for one hosted item. It holds the
-/// item's React view at its top left, takes that view's size, and lets
-/// touches it doesn't want through to the text.
-final class SlotHost: UIView {
-    let id: String
+/// The view the editor lays in its text for one directive. It holds the
+/// directive's React view at its top left and takes that view's size.
+/// A directive that shows its source when pressed takes every touch on it;
+/// one whose view takes presses lets through the touches the view doesn't
+/// want.
+final class DirectiveHost: UIView {
+    let id: Int
     weak var owner: QuietmarkEditorView?
-    private(set) var slot: QuietmarkSlotView?
+    private(set) var child: QuietmarkDirectiveView?
+    /// A container or a leaf, drawn as a block across the text.
+    var block = false
+    /// The height a block keeps before React sizes its view, or 0 for a
+    /// line's height.
+    var estimatedHeight: CGFloat = 0
+    var editsSource = true
 
-    init(id: String) {
+    init(id: Int) {
         self.id = id
         super.init(frame: .zero)
         clipsToBounds = false
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(pressed)))
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func mount(_ slot: QuietmarkSlotView) {
-        if let old = self.slot, old !== slot { old.removeFromSuperview() }
-        self.slot = slot
-        addSubview(slot)
+    func mount(_ child: QuietmarkDirectiveView) {
+        if let old = self.child, old !== child { old.removeFromSuperview() }
+        self.child = child
+        addSubview(child)
     }
 
-    func unmount(_ slot: QuietmarkSlotView) {
-        guard self.slot === slot else { return }
-        slot.removeFromSuperview()
-        self.slot = nil
+    func unmount(_ child: QuietmarkDirectiveView) {
+        guard self.child === child else { return }
+        child.removeFromSuperview()
+        self.child = nil
     }
 
-    var contentSize: CGSize { slot?.bounds.size ?? .zero }
+    /// The React view's size, or the room the directive keeps until React
+    /// sizes it: a block's estimated height, and otherwise none, which the
+    /// editor reads as a line's height for a block and the label's width
+    /// for a directive in a sentence.
+    var contentSize: CGSize {
+        let size = child?.bounds.size ?? .zero
+        if block, size.height <= 0 { return CGSize(width: size.width, height: estimatedHeight) }
+        return size
+    }
 
     override func systemLayoutSizeFitting(_ targetSize: CGSize) -> CGSize { contentSize }
 
@@ -123,7 +140,13 @@ final class SlotHost: UIView {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
+        if editsSource { return hit == nil ? nil : self }
         return hit === self ? nil : hit
+    }
+
+    @objc private func pressed(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended, editsSource else { return }
+        owner?.editSource(of: id)
     }
 }
 

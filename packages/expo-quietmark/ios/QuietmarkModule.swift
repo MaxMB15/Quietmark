@@ -11,7 +11,7 @@ public final class QuietmarkModule: Module {
         View(QuietmarkEditorView.self) {
             Events(
                 "onNativeChange", "onNativeSelection", "onNativeBlockPress", "onNativeLinkPress", "onNativeFocus",
-                "onNativeBlur", "onNativeContentSize", "onNativeSlots")
+                "onNativeBlur", "onNativeContentSize", "onNativeDirectives")
 
             // Props only record what they're given. The view applies them
             // together once a batch has arrived, in an order that doesn't
@@ -58,10 +58,9 @@ public final class QuietmarkModule: Module {
             Prop("allowedImageDirectories") { (view: QuietmarkEditorView, paths: [String]?) in
                 view.setAllowedImageDirectories(paths ?? [])
             }
-            // Experimental: which items the app draws with its own React
-            // views, as `{ names, inline }`.
-            Prop("unstable_slots") { (view: QuietmarkEditorView, slots: SlotsRecord?) in
-                view.setSlots(names: slots?.names ?? [], inline: slots?.inline ?? false)
+            // The directives the app draws with its own React views.
+            Prop("directives") { (view: QuietmarkEditorView, specs: [DirectiveSpecRecord]?) in
+                view.setDirectives(specs ?? [])
             }
 
             OnViewDidUpdateProps { (view: QuietmarkEditorView) in
@@ -89,6 +88,9 @@ public final class QuietmarkModule: Module {
             AsyncFunction("setSelection") { (view: QuietmarkEditorView, start: Int, end: Int) in
                 MainActor.assumeIsolated { view.setSelection(start: start, end: end) }
             }.runOnQueue(.main)
+            AsyncFunction("editDirectiveSource") { (view: QuietmarkEditorView, id: Int) in
+                MainActor.assumeIsolated { view.editSource(of: id) }
+            }.runOnQueue(.main)
             // Experimental: frame times while the text scrolls or takes
             // typing, for measuring.
             AsyncFunction("unstable_benchmark") { (view: QuietmarkEditorView, kind: String, seconds: Double, promise: Promise) in
@@ -98,21 +100,25 @@ public final class QuietmarkModule: Module {
             }.runOnQueue(.main)
         }
 
-        // Experimental: an app's React view laid in the editor's text. The
-        // editor renders these as its children and moves each into place.
-        View(QuietmarkSlotView.self) {
-            Prop("slotId") { (view: QuietmarkSlotView, id: String) in
-                view.slotId = id
+        // The app's React view for one directive. The editor renders these
+        // as its children and moves each into its place in the text.
+        View(QuietmarkDirectiveView.self) {
+            Prop("directiveId") { (view: QuietmarkDirectiveView, id: Int) in
+                view.directiveId = id
             }
         }
     }
 }
 
-struct SlotsRecord: Record {
-    /// Directives whose blocks the app draws.
-    @Field var names: [String] = []
-    /// Whether the app draws each `$formula$`.
-    @Field var inline: Bool = false
+/// A directive the app draws: its name, the forms it draws in, what a
+/// press on it does, and the height a block keeps before its view is sized.
+struct DirectiveSpecRecord: Record {
+    @Field var name: String = ""
+    /// `container`, `leaf` or `text`.
+    @Field var forms: [String] = []
+    /// `edit-source` or `widget`.
+    @Field var press: String = "edit-source"
+    @Field var estimatedHeight: Double?
 }
 
 /// A controlled text with the number of changes the app had seen when it

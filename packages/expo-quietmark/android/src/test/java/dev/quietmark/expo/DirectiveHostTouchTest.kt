@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class SlotHostTouchTest {
+class DirectiveHostTouchTest {
     private val context = RuntimeEnvironment.getApplication()
 
     // The editor's view: its text fills it and the hosts lie over the text.
@@ -33,13 +33,13 @@ class SlotHostTouchTest {
     }
 
     /** A host at [y] holding a React view with [tag], as the editor placed it. */
-    private fun host(tag: Int, y: Float, visibility: Int = View.VISIBLE): SlotHost {
-        val host = SlotHost(context, "slot-$tag")
-        val slot = View(context).apply { id = tag }
-        host.addView(slot)
+    private fun host(tag: Int, y: Float, visibility: Int = View.VISIBLE): DirectiveHost {
+        val host = DirectiveHost(context, tag.toLong())
+        val content = View(context).apply { id = tag }
+        host.addView(content)
         editor.addView(host)
         host.layout(0, 0, 400, 100)
-        slot.layout(0, 0, 400, 100)
+        content.layout(0, 0, 400, 100)
         host.translationY = y
         host.visibility = visibility
         return host
@@ -48,7 +48,7 @@ class SlotHostTouchTest {
     private fun target(x: Float, y: Float) = TouchTargetHelper.findTargetTagForTouch(x, y, editor)
 
     @Test
-    fun aTapOnAShownSlotReachesItOverAHiddenOne() {
+    fun aTapOnAShownViewReachesItOverAHiddenOne() {
         host(SHOWN, 300f)
         // Scrolled out of sight from where the shown one is now.
         host(HIDDEN, 300f, View.INVISIBLE)
@@ -65,7 +65,7 @@ class SlotHostTouchTest {
     }
 
     @Test
-    fun aTapBesideTheSlotsReachesTheText() {
+    fun aTapBesideTheViewsReachesTheText() {
         host(SHOWN, 300f)
         assertEquals(EDITOR, target(50f, 500f))
     }

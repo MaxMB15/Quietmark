@@ -4,17 +4,23 @@
 package dev.quietmark.view
 
 import android.app.Activity
+import android.content.Context
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import dev.quietmark.InlineAtom
 import dev.quietmark.MarkStyle
 import dev.quietmark.QuietmarkEditText
 import dev.quietmark.core.EditorModel
 import dev.quietmark.core.Utf16Range
+import dev.quietmark.ffi.DirectiveRule
+import dev.quietmark.ffi.DrawnBlock
+import dev.quietmark.ffi.Form
 import dev.quietmark.ffi.Mark
+import dev.quietmark.ffi.Options
 import dev.quietmark.ffi.TextRange
 import dev.quietmark.ffi.noteOptions
 import org.junit.Assert.assertEquals
@@ -28,6 +34,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.lang.management.ManagementFactory
+import kotlin.math.max
 
 /**
  * Times typing into a note of about 100 KB, on the JVM: the model's part
@@ -146,6 +153,121 @@ class TypingTiming {
             view.model.close()
         }
     }
+
+    /**
+     * A keystroke beside directives an app draws with its own views: the
+     * keyboard's character goes in as an app's bench types it, between
+     * two parts of a note that holds about a hundred of them, timed with
+     * the directives registered and hosted and with none registered, when
+     * they stay source. The editor scrolls itself, as a screen's does.
+     */
+    @Test
+    fun aKeystrokeBesideHostedViews() {
+        val hosted = typeBesideViews(directiveOptions)
+        val source = typeBesideViews(noteOptions())
+        report("view", "beside hosted views", *hosted.first.named("hosted keystroke"), *hosted.second.named("hosted, laid out"), text = viewsNote)
+        report("view", "beside source", *source.first.named("source keystroke"), *source.second.named("source, laid out"), text = viewsNote)
+    }
+
+    /** The time a typed character takes to go in, and to go in and lay out, with [options]. */
+    private fun typeBesideViews(options: Options): Pair<Times, Times> {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val layer = Layer(activity)
+        activity.setContentView(layer)
+        val view = QuietmarkEditText(activity)
+        view.options = options
+        view.listener = object : QuietmarkEditText.Listener {
+            override fun viewForBlock(view: QuietmarkEditText, block: DrawnBlock): View = Box(activity, 0, 74)
+
+            override fun viewForAtom(view: QuietmarkEditText, atom: InlineAtom): View = Box(activity, 48, 22)
+        }
+        layer.editor = view
+        layer.addView(view)
+        view.hostLayer = layer
+        val inserted = Times(VIEW_KEYS)
+        val laidOut = Times(VIEW_KEYS)
+        try {
+            view.markdown = viewsNote
+            settle(layer, HEIGHT)
+            view.requestFocus()
+            val middle = view.length() / 2
+            view.setSelection(middle)
+            view.text!!.replace(middle, middle, "\n\n")
+            view.setSelection(middle + 1)
+            settle(layer, HEIGHT)
+            view.scrollTo(0, max(view.layout.getLineTop(view.layout.getLineForOffset(middle)) - HEIGHT / 2, 0))
+            settle(layer, HEIGHT)
+            for (round in -VIEW_WARMUP until VIEW_KEYS) {
+                val editable = view.text!!
+                val letter = PHRASE[(round + VIEW_WARMUP) % PHRASE.length].toString()
+                val clock = Clock()
+                editable.replace(view.selectionStart, view.selectionEnd, letter)
+                inserted[round] = clock
+                settle(layer, HEIGHT)
+                laidOut[round] = clock
+            }
+        } finally {
+            view.model.close()
+        }
+        return inserted to laidOut
+    }
+
+    /** Lays out the editor only, as a host layer has to. */
+    private class Layer(context: Context) : ViewGroup(context) {
+        var editor: QuietmarkEditText? = null
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            editor?.measure(
+                MeasureSpec.makeMeasureSpec(WIDTH, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(HEIGHT, MeasureSpec.EXACTLY),
+            )
+            setMeasuredDimension(WIDTH, HEIGHT)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            editor?.layout(0, 0, WIDTH, HEIGHT)
+        }
+    }
+
+    /** A view that wants a set size, as an app's view does. */
+    private class Box(context: Context, val wide: Int, val tall: Int) : View(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            fun pick(spec: Int, wanted: Int) =
+                if (MeasureSpec.getMode(spec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(spec) else wanted
+            setMeasuredDimension(pick(widthMeasureSpec, wide), pick(heightMeasureSpec, tall))
+        }
+    }
+
+    /** A note like the example app's, with directives of every form in each part. */
+    private val viewsNote: String = (1..24).joinToString("\n") { index ->
+        """
+            |## Part $index
+            |
+            |A line with :tag[x$index]{tone=violet} in it, and words after it so it wraps onto a second line on a phone.
+            |
+            |:::counter{start=$index}
+            |:::
+            |
+            |Text between the two blocks, with :check[a box] to tick.
+            |
+            |:::note
+            |Tap this note to edit its source.
+            |:::
+            |
+            |::tall{rows=2}
+            |
+        """.trimMargin()
+    }
+
+    private val directiveOptions = noteOptions().copy(
+        directives = listOf(
+            DirectiveRule("counter", listOf(Form.CONTAINER, Form.LEAF)),
+            DirectiveRule("note", listOf(Form.CONTAINER)),
+            DirectiveRule("tall", listOf(Form.LEAF)),
+            DirectiveRule("tag", listOf(Form.TEXT)),
+            DirectiveRule("check", listOf(Form.TEXT)),
+        ),
+    )
 
     /**
      * The model's part of a keystroke in a note of about 10 KB with 50
@@ -514,5 +636,8 @@ class TypingTiming {
         // Fewer through the view, where Robolectric makes each one slow.
         private const val VIEW_WARMUP = 2
         private const val VIEW_KEYS = 12
+
+        /** What the app's bench types. */
+        private const val PHRASE = "the quick brown fox \$x^2\$ jumps "
     }
 }

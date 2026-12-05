@@ -19,7 +19,7 @@ class QuietmarkModule : Module() {
         View(QuietmarkEditorView::class) {
             Events(
                 "onNativeChange", "onNativeSelection", "onNativeBlockPress", "onNativeLinkPress", "onNativeFocus",
-                "onNativeBlur", "onNativeContentSize", "onNativeSlots",
+                "onNativeBlur", "onNativeContentSize", "onNativeDirectives",
             )
 
             // Props only record what they're given. The view applies them
@@ -67,20 +67,21 @@ class QuietmarkModule : Module() {
             Prop("allowedImageDirectories") { view: QuietmarkEditorView, paths: List<String>? ->
                 view.setAllowedImageDirectories(paths.orEmpty())
             }
-            // Experimental: which items the app draws with its own views.
-            Prop("unstable_slots") { view: QuietmarkEditorView, slots: SlotsRecord? ->
-                view.setSlots(slots?.names.orEmpty(), slots?.inline ?: false)
+            // The directives the app draws with its own views.
+            Prop("directives") { view: QuietmarkEditorView, specs: List<DirectiveSpecRecord>? ->
+                view.props.directives = specs.orEmpty()
+                view.props.directivesChanged = true
             }
 
-            // The slots React Native mounts here live in the text, in hosts
-            // the editor places; the view keeps React Native's order of its
-            // children apart from its own.
+            // The directives' views React Native mounts here live in the
+            // text, in hosts the editor places; the view keeps React
+            // Native's order of its children apart from its own.
             GroupView<QuietmarkEditorView> {
-                AddChildView { parent, child: View, index -> parent.addSlotChild(child, index) }
+                AddChildView { parent, child: View, index -> parent.addReactChild(child, index) }
                 GetChildCount { parent -> parent.reactChildCount }
                 GetChildViewAt { parent, index -> parent.reactChild(index) }
-                RemoveChildViewAt { parent, index -> parent.removeSlotChildAt(index) }
-                RemoveChildView { parent, child: View -> parent.removeSlotChild(child) }
+                RemoveChildViewAt { parent, index -> parent.removeReactChildAt(index) }
+                RemoveChildView { parent, child: View -> parent.removeReactChild(child) }
             }
 
             OnViewDidUpdateProps { view: QuietmarkEditorView ->
@@ -105,28 +106,38 @@ class QuietmarkModule : Module() {
             AsyncFunction("setSelection") { view: QuietmarkEditorView, start: Int, end: Int ->
                 view.setSelection(start, end)
             }.runOnQueue(Queues.MAIN)
+            AsyncFunction("editDirectiveSource") { view: QuietmarkEditorView, id: Long ->
+                view.editSource(id)
+            }.runOnQueue(Queues.MAIN)
             AsyncFunction("unstable_benchmark") { view: QuietmarkEditorView, kind: String, seconds: Double, promise: Promise ->
                 view.benchmark(kind, seconds) { report -> promise.resolve(report) }
             }.runOnQueue(Queues.MAIN)
         }
 
-        // Experimental: a React view the app draws for one hosted item.
-        View(QuietmarkSlotView::class) {
-            Prop("slotId") { view: QuietmarkSlotView, id: String ->
-                view.slotId = id
+        // The React view the app draws for one directive.
+        View(QuietmarkDirectiveView::class) {
+            Prop("directiveId") { view: QuietmarkDirectiveView, id: Long ->
+                view.directiveId = id
             }
-            Prop("pointerEvents") { view: QuietmarkSlotView, value: String? ->
+            Prop("pointerEvents") { view: QuietmarkDirectiveView, value: String? ->
                 view.pointerEvents = PointerEvents.parsePointerEvents(value)
             }
         }
     }
 }
 
-/** Experimental: the items the app draws, by directive name, and whether it draws formulas. */
-class SlotsRecord : Record {
-    @Field val names: List<String> = emptyList()
+/** A directive the app draws with its own view. */
+class DirectiveSpecRecord : Record {
+    @Field val name: String = ""
 
-    @Field val inline: Boolean = false
+    /** `container`, `leaf` or `text`. */
+    @Field val forms: List<String> = emptyList()
+
+    /** `edit-source` or `widget`. */
+    @Field val press: String = "edit-source"
+
+    /** In dp; a block keeps a line's height without it. */
+    @Field val estimatedHeight: Double? = null
 }
 
 /**

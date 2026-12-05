@@ -5,6 +5,7 @@ package dev.quietmark.core
 
 import dev.quietmark.ffi.BlockInfo
 import dev.quietmark.ffi.Changed
+import dev.quietmark.ffi.Directive
 import dev.quietmark.ffi.Document
 import dev.quietmark.ffi.DrawnBlock
 import dev.quietmark.ffi.Edit
@@ -46,6 +47,13 @@ class EditorModel(val document: Document) : AutoCloseable {
     constructor(text: String, options: Options, marks: List<Mark>) :
         this(if (marks.isEmpty()) Document(text, options) else Document.withMarks(text, options, marks))
 
+    /**
+     * What the last change did to the blocks, or null after one that read
+     * the whole text again, as a new text or new options do.
+     */
+    var lastChange: BlockChange? = null
+        private set
+
     val options: Options get() = document.options()
 
     /**
@@ -74,7 +82,7 @@ class EditorModel(val document: Document) : AutoCloseable {
     fun insertMark(range: Utf16Range, id: String, kind: String, text: String): List<Utf16Range> {
         val changed = document.insertMark(range.toTextRange(), id, kind, text)
         marks = document.marks()
-        return absorb(changed, Dirty.Around(Utf16Range(range.start, range.start + text.length)))
+        return absorb(changed, Dirty.Around(Utf16Range(range.start, range.start + text.length)), range.length)
     }
 
     /** The selection with each end inside a mark moved to its nearer edge. */
@@ -123,6 +131,13 @@ class EditorModel(val document: Document) : AutoCloseable {
     /** Where block [index] starts in the text. */
     fun base(index: Int): Int = blocks[index].range.from.toInt()
 
+    /**
+     * The directives the app registered that block [index] holds, in text
+     * order, counted from the block's start. Unlike its look, this costs
+     * little for a long block.
+     */
+    fun directives(index: Int): List<Directive> = document.blockDirectives(index.toUInt())
+
     /** The blocks whose range meets [range], ends included. */
     fun blocksTouching(range: Utf16Range): IntRange {
         // Blocks are in text order and don't overlap, so two searches find
@@ -146,7 +161,7 @@ class EditorModel(val document: Document) : AutoCloseable {
         val changed = document.replace(range.toTextRange(), insert)
         // An edit moves marks or takes them, and never adds one.
         if (marks.isNotEmpty()) marks = document.marks()
-        return absorb(changed, Dirty.Around(Utf16Range(range.start, range.start + insert.length)))
+        return absorb(changed, Dirty.Around(Utf16Range(range.start, range.start + insert.length)), range.length)
     }
 
     /** Replaces the whole text. Everything draws again. */
@@ -181,9 +196,10 @@ class EditorModel(val document: Document) : AutoCloseable {
 
     /**
      * Follows a change in the model's blocks and looks. Returns the ranges
-     * whose look may differ, as [kind] says, and the blocks it rereads.
+     * whose look may differ, as [kind] says, and the blocks it rereads. An
+     * edit of the text took [removedUnits] from where its range starts.
      */
-    private fun absorb(changed: Changed, kind: Dirty): List<Utf16Range> {
+    private fun absorb(changed: Changed, kind: Dirty, removedUnits: Int = 0): List<Utf16Range> {
         val before = length
         length = document.utf16Len().toInt()
         part = null
@@ -198,16 +214,27 @@ class EditorModel(val document: Document) : AutoCloseable {
         for (index in changed.reread) {
             if (index.toInt() < looks.size) looks[index.toInt()] = null
         }
-        val edited = when (kind) {
-            is Dirty.All -> return listOf(Utf16Range(0, length))
-            is Dirty.Blocks -> if (followed) null else return listOf(Utf16Range(0, length))
-            is Dirty.Around -> kind.range
+        if (kind is Dirty.All || kind is Dirty.Blocks && !followed) {
+            lastChange = null
+            return listOf(Utf16Range(0, length))
         }
+        val edited = (kind as? Dirty.Around)?.range
         // What lies between the blocks either side of the new ones, which
         // covers what the old blocks held and any blank lines that took
         // their place.
         val start = if (at > 0) blocks[at - 1].range.to.toInt() else 0
         val stop = if (at + added < blocks.size) blocks[at + added].range.from.toInt() else length
+        lastChange = if (followed) {
+            // Marks set over the text change how blocks read and no text.
+            val edit = edited ?: Utf16Range(start, start)
+            BlockChange(
+                at, added, start, maxOf(stop, start) - (length - before), maxOf(stop, start),
+                Utf16Range(edit.start, edit.start + removedUnits), edit.length,
+                changed.reread.map { it.toInt() }.filter { it < blocks.size },
+            )
+        } else {
+            null
+        }
         val dirty = ArrayList<Utf16Range>()
         val between = Utf16Range(start, maxOf(stop, start))
         dirty.add(if (edited == null) between else between.covering(edited))
@@ -314,6 +341,38 @@ class EditorModel(val document: Document) : AutoCloseable {
          */
         @JvmStatic
         var partLookThreshold = 8_192
+    }
+}
+
+/**
+ * What a change did to the blocks. Blocks [at] up to [at] + [added] are new,
+ * and lie between [start] and [stop] in the text, which held what lies
+ * between [start] and [oldStop] in the text before. Everything after moved
+ * by `stop - oldStop`. The change replaced [edit], counted in the text
+ * before, with [inserted] units. The blocks in [reread] kept their text
+ * but read differently.
+ */
+class BlockChange(
+    val at: Int,
+    val added: Int,
+    val start: Int,
+    val oldStop: Int,
+    val stop: Int,
+    val edit: Utf16Range,
+    val inserted: Int,
+    val reread: List<Int>,
+) {
+    /** How far the text after the change moved. */
+    val moved: Int get() = stop - oldStop
+
+    /**
+     * Where [offset] in the text before the change is after it, or null
+     * where the change took that character away.
+     */
+    fun map(offset: Int): Int? = when {
+        offset < edit.start -> offset
+        offset >= edit.end -> offset + inserted - edit.length
+        else -> null
     }
 }
 

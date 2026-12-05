@@ -34,19 +34,46 @@ public protocol QuietmarkTextViewDelegate: AnyObject {
     /// Whether an image card may read a picture from this file. Only
     /// https pictures load otherwise; the default allows none.
     func quietmarkTextView(_ textView: QuietmarkTextView, allowsFileURL url: URL) -> Bool
+    /// A directive the app registered came, went, or reads differently:
+    /// its label, attributes or body changed. `directives` lists them.
+    /// Text typed elsewhere, which only moves them, doesn't call this.
+    ///
+    /// Experimental: its shape may change in a minor version.
+    func quietmarkTextViewDidChangeDirectives(_ textView: QuietmarkTextView)
 }
 
-/// An item drawn whole inside a line, such as a `$formula$`.
+/// An item drawn whole inside a line, such as a `$formula$` or a
+/// `:name[label]` directive the app registered.
 ///
 /// Experimental: its shape may change in a minor version.
 public struct InlineAtom: Hashable {
     public enum Kind: Hashable {
         case formula(source: String)
+        /// Its offsets count from the text's start.
+        case directive(Directive)
     }
 
     public var kind: Kind
     /// Its source in the text, syntax included.
     public var range: NSRange
+}
+
+extension InlineAtom.Kind {
+    /// The item `glyph` draws, a directive's offsets counted from its own
+    /// first character, or nil for a glyph drawn otherwise.
+    init?(local glyph: Glyph) {
+        switch glyph {
+        case .formula(let source): self = .formula(source: source)
+        case .directive(let directive): self = .directive(directive.moved(by: -directive.range.location))
+        default: return nil
+        }
+    }
+
+    /// The kind with a directive's offsets moved by `delta`.
+    func moved(by delta: Int) -> Self {
+        guard case .directive(let directive) = self, delta != 0 else { return self }
+        return .directive(directive.moved(by: delta))
+    }
 }
 
 /// A block or an inline item the delegate may draw with a view.
@@ -71,6 +98,7 @@ public extension QuietmarkTextViewDelegate {
     func quietmarkTextView(_ textView: QuietmarkTextView, viewFor block: DrawnBlock) -> UIView? { nil }
     func quietmarkTextView(_ textView: QuietmarkTextView, viewFor atom: InlineAtom) -> UIView? { nil }
     func quietmarkTextView(_ textView: QuietmarkTextView, allowsFileURL url: URL) -> Bool { false }
+    func quietmarkTextViewDidChangeDirectives(_ textView: QuietmarkTextView) {}
 }
 
 /// A text view that edits Markdown in place. The text is always the
@@ -90,8 +118,11 @@ open class QuietmarkTextView: UITextView {
 
     /// The marks, in text order: runs of text that stand for something of
     /// the app's, such as a mention or a file, and edit and select whole.
-    /// Ranges are UTF-16 offsets into the Markdown. Setting them tells the
-    /// delegate nothing, and a caret inside one goes to its nearer edge.
+    /// Ranges are UTF-16 offsets into the Markdown. A mark's text reads as
+    /// plain, so a directive under one isn't one. Setting them doesn't tell
+    /// the delegate the text changed, only that the directives did if a
+    /// mark covers or uncovers one, and a caret inside one goes to its
+    /// nearer edge.
     public var marks: [Mark] {
         get { pendingText == nil ? model.marks : pendingMarks }
         set { setMarks(newValue) }
@@ -110,7 +141,9 @@ open class QuietmarkTextView: UITextView {
         get { model.options }
         set {
             model.setOptions(newValue)
+            readDirectives()
             restyleAll()
+            reportDirectives()
         }
     }
 
@@ -128,7 +161,17 @@ open class QuietmarkTextView: UITextView {
 
     /// Where relative image addresses resolve from.
     public var baseURL: URL? {
-        didSet { imageLoader.forgetFailures() }
+        didSet { reloadImages() }
+    }
+
+    /// Tries every picture again, one that failed or was refused included,
+    /// as when the files the delegate allows changed.
+    public func reloadImages() {
+        imageLoader.forgetFailures()
+        restyleCards { block in
+            if case .image = block.kind { return true }
+            return false
+        }
     }
 
     /// Texts longer than this, in UTF-16 units, are read off the main
@@ -181,6 +224,12 @@ open class QuietmarkTextView: UITextView {
     /// Where each inline item's view sits in its laid-out line, which
     /// holds while that line's layout does.
     private var atomPlaces: [AtomKey: AtomPlace] = [:]
+    private let directiveIndex = DirectiveIndex()
+    private var drawsDirectives = false
+    private var directivesChanged = false
+    /// An edit left pieces of a mark in the text that the model took, so
+    /// the directives wait to be read again once they're gone.
+    private var directivesStale = false
 
     // What the delegate hears: one change, then at most one selection
     // change, for each edit.
@@ -244,10 +293,23 @@ open class QuietmarkTextView: UITextView {
         var source: String
     }
 
+    /// An inline item's view, by where the item is and what it is. A
+    /// directive's offsets count from its first character, so the key
+    /// still matches once text typed before it moves it.
     private struct AtomKey: Hashable {
         var location: Int
         var length: Int
         var kind: InlineAtom.Kind
+
+        init(_ atom: InlineAtom) {
+            location = atom.range.location
+            length = atom.range.length
+            kind = atom.kind.moved(by: -atom.range.location)
+        }
+
+        var atom: InlineAtom {
+            InlineAtom(kind: kind.moved(by: location), range: NSRange(location: location, length: length))
+        }
     }
 
     public init(markdown: String = "", options: Options = noteOptions(), theme: QuietmarkTheme = QuietmarkTheme()) {
@@ -387,12 +449,15 @@ open class QuietmarkTextView: UITextView {
         remnants.removeAll()
         undoManager?.removeAllActions()
         removeHostedViews()
+        readDirectives()
         restyleAll()
         updatePlaceholder()
+        reportDirectives()
     }
 
-    /// Sets the marks without telling the delegate, and moves a selection
-    /// end inside one to its nearer edge.
+    /// Sets the marks, telling the delegate only of the directives they
+    /// cover or uncover, and moves a selection end inside one to its
+    /// nearer edge.
     private func setMarks(_ marks: [Mark]) {
         if pendingText != nil {
             pendingMarks = marks
@@ -400,6 +465,8 @@ open class QuietmarkTextView: UITextView {
         }
         if marks.isEmpty, model.marks.isEmpty { return }
         restyle(model.setMarks(marks), selection: currentSelection, soon: true)
+        followDirectives(textStorage.mutableString)
+        reportDirectives()
         guard !composing, markedTextRange == nil else { return }
         let snapped = model.snap(selectedRange)
         if snapped != selectedRange {
@@ -440,6 +507,66 @@ open class QuietmarkTextView: UITextView {
         replace(range, withText: text)
     }
 
+    // MARK: Directives
+
+    /// The directives the app registered in `options` that the text
+    /// holds, in text order. Each keeps its id while its first character
+    /// stays, and its offsets count from that character.
+    ///
+    /// Experimental: its shape may change in a minor version.
+    public var directives: [DirectiveIndex.Entry] { directiveIndex.entries }
+
+    /// The directive in `form` whose first character is at `location`, as
+    /// a block or an inline item the delegate draws starts.
+    ///
+    /// Experimental: its shape may change in a minor version.
+    public func directive(at location: Int, form: Form) -> DirectiveIndex.Entry? {
+        directiveIndex.entry(at: location, form: form)
+    }
+
+    /// Puts the caret where the directive `id` says its source is edited
+    /// from, which shows its source, as a tap that lets through does.
+    /// Returns false if no directive has that id or the text can't change.
+    ///
+    /// Experimental: its shape may change in a minor version.
+    @discardableResult
+    public func editDirectiveSource(id: Int) -> Bool {
+        guard isEditable, let entry = directiveIndex.entries.first(where: { $0.id == id }) else { return false }
+        if !isFirstResponder { becomeFirstResponder() }
+        selectedRange = NSRange(location: min(entry.location + Int(entry.directive.caret), textStorage.length), length: 0)
+        return true
+    }
+
+    /// Reads the directives of the whole text again.
+    private func readDirectives() {
+        let options = model.options
+        drawsDirectives = !options.directives.isEmpty || options.blocks.contains {
+            if case .directive = $0 { return true }
+            return false
+        }
+        directivesStale = false
+        let changed = drawsDirectives ? directiveIndex.read(model, text: textStorage.mutableString) : directiveIndex.clear()
+        if changed { directivesChanged = true }
+    }
+
+    /// Follows the model's last change in the directives, whose sources
+    /// come from `text`. While the text still holds pieces of a mark the
+    /// model took, the two disagree, and the directives wait.
+    private func followDirectives(_ text: NSString) {
+        guard drawsDirectives else { return }
+        guard remnants.isEmpty else {
+            directivesStale = true
+            return
+        }
+        if directiveIndex.follow(model, text: text) { directivesChanged = true }
+    }
+
+    private func reportDirectives() {
+        guard directivesChanged else { return }
+        directivesChanged = false
+        editorDelegate?.quietmarkTextViewDidChangeDirectives(self)
+    }
+
     // MARK: Syncing and restyling
 
     /// Mirrors a change to the characters in the model and restyles what
@@ -471,6 +598,7 @@ open class QuietmarkTextView: UITextView {
             }
             dirty = model.replace(old, with: inserted)
         }
+        if !repairing { followDirectives(storage.mutableString) }
         moveHostedViews(after: old, by: delta)
         moveStale(replacing: old, with: edited.length)
         if applying || composing || markedTextRange != nil || repairing || !remnants.isEmpty {
@@ -1126,7 +1254,10 @@ open class QuietmarkTextView: UITextView {
             let size = view.systemLayoutSizeFitting(
                 CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
-            let height = Cards.height(for: block, width: width, context: styleContext, image: nil, hostedHeight: size.height)
+            // A view not yet sized keeps a line's room, so the text below
+            // moves less when it shows.
+            let fitting = size.height > 0 ? size.height : styleContext.lineHeight
+            let height = Cards.height(for: block, width: width, context: styleContext, image: nil, hostedHeight: fitting)
             return CardMark(block: block, height: height, image: nil, hosted: true)
         }
         var image: UIImage?
@@ -1220,7 +1351,7 @@ open class QuietmarkTextView: UITextView {
     /// The size an app's view takes in a line for an inline item, or nil
     /// to draw the item itself.
     private func hostedAtomSize(for atom: InlineAtom, width: CGFloat) -> CGSize? {
-        let key = AtomKey(location: atom.range.location, length: atom.range.length, kind: atom.kind)
+        let key = AtomKey(atom)
         var view = hostedAtoms[key]
         if view == nil, let new = editorDelegate?.quietmarkTextView(self, viewFor: atom) {
             hostedAtoms[key] = new
@@ -1230,7 +1361,9 @@ open class QuietmarkTextView: UITextView {
         guard let view else { return nil }
         let size = view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         atomHeights[ObjectIdentifier(view)] = size.height
-        return CGSize(width: min(max(size.width, 1), max(width, 1)), height: size.height)
+        // A view not yet sized has no width, and the line keeps the item's
+        // own room for it meanwhile.
+        return CGSize(width: min(size.width, max(width, 1)), height: size.height)
     }
 
     /// Measures the app's views again and lays the text out around their
@@ -1248,9 +1381,9 @@ open class QuietmarkTextView: UITextView {
             ranges.append(range)
         }
         for key in hostedAtoms.keys {
-            let range = NSRange(location: key.location, length: key.length)
-            guard range.end <= textStorage.length, matching(.atom(InlineAtom(kind: key.kind, range: range))) else { continue }
-            ranges.append(range)
+            let atom = key.atom
+            guard atom.range.end <= textStorage.length, matching(.atom(atom)) else { continue }
+            ranges.append(atom.range)
         }
         guard !ranges.isEmpty else { return }
         restyle(ranges, selection: currentSelection, wholeLines: true)
@@ -1315,7 +1448,8 @@ open class QuietmarkTextView: UITextView {
 
     /// Restyles the lines whose look follows from the text's width: cards
     /// are as wide as the text and pictures as tall as that makes them,
-    /// and a long formula's pill is cut to the width.
+    /// and a long formula's pill or an app's inline view is cut to the
+    /// width.
     private func restyleWidthBound() {
         var ranges: [NSRange] = []
         let whole = NSRange(location: 0, length: textStorage.length)
@@ -1323,7 +1457,12 @@ open class QuietmarkTextView: UITextView {
             if let card = (value as? LineMark)?.card { ranges.append(Self.range(of: card, lineAt: run.location)) }
         }
         textStorage.enumerateAttribute(.quietmarkGlyph, in: whole) { value, range, _ in
-            if let mark = value as? GlyphMark, case .formula = mark.glyph { ranges.append(range) }
+            guard let mark = value as? GlyphMark else { return }
+            if mark.hosted {
+                ranges.append(range)
+            } else if case .formula = mark.glyph {
+                ranges.append(range)
+            }
         }
         guard !ranges.isEmpty else { return }
         restyle(ranges, selection: currentSelection, wholeLines: true)
@@ -1444,15 +1583,17 @@ open class QuietmarkTextView: UITextView {
         let last = key.location + key.length - 1
         guard key.length > 0, last < length,
               let mark = textStorage.attribute(.quietmarkGlyph, at: last, effectiveRange: nil) as? GlyphMark, mark.hosted,
-              case .formula(let source) = mark.glyph, key.kind == .formula(source: source),
+              InlineAtom.Kind(local: mark.glyph) == key.kind,
               let location = layout.location(layout.documentRange.location, offsetBy: last),
               let fragment = layout.textLayoutFragment(for: location),
               let paragraph = (fragment.textElement as? NSTextParagraph)
         else { return .gone }
         guard fragment.state == .layoutAvailable else { return .waiting }
         let origin = fragment.layoutFragmentFrame.origin
+        // On whole points, at the size the view asked for.
         func place(_ rect: CGRect) -> CGRect {
-            rect.offsetBy(dx: textContainerInset.left + origin.x, dy: textContainerInset.top + origin.y).integral
+            let moved = rect.offsetBy(dx: textContainerInset.left + origin.x, dy: textContainerInset.top + origin.y)
+            return CGRect(x: moved.minX.rounded(), y: moved.minY.rounded(), width: ceil(moved.width), height: ceil(moved.height))
         }
         // Scrolling lays the views out on every frame, and a line keeps
         // its layout until it changes.
@@ -1468,10 +1609,11 @@ open class QuietmarkTextView: UITextView {
         else { return .waiting }
         let x = line.glyphStarts([index])[index] ?? 0
         let bounds = line.typographicBounds
-        let baseline = bounds.midY + (mark.font.ascender + mark.font.descender) / 2
-        let middle = baseline - mark.font.xHeight / 2
-        // A view taller than its line is cut to it for now.
-        let height = min(atomHeights[ObjectIdentifier(view)] ?? bounds.height, bounds.height)
+        let middle = mark.baseline(on: line) - mark.font.xHeight / 2
+        // A line that may grow fits its views whole. One that may not keeps
+        // its height, and a view taller than it is cut to it.
+        let natural = atomHeights[ObjectIdentifier(view)] ?? bounds.height
+        let height = mark.rise == nil ? min(natural, bounds.height) : natural
         let rect = CGRect(x: bounds.minX + x, y: middle - height / 2, width: mark.width, height: height)
         let cached = AtomPlace(line: line, rect: rect)
         return .placed(place(rect), cached)
@@ -1508,10 +1650,12 @@ open class QuietmarkTextView: UITextView {
         lastSelection = selectedRange
     }
 
-    /// Tells the delegate the text changed, then the selection if it moved.
+    /// Tells the delegate the directives changed, if they did, then that
+    /// the text changed, then the selection if it moved.
     private func emitChange() {
         changePending = false
         updatePlaceholder()
+        reportDirectives()
         editorDelegate?.quietmarkTextViewDidChange(self)
         reportSelection()
     }
@@ -1544,6 +1688,7 @@ open class QuietmarkTextView: UITextView {
         }
         if selectedRange != selection { selectedRange = selection.clamped(to: textStorage.length) }
         repairing = false
+        if directivesStale { readDirectives() }
         flush()
         selectionMoved()
     }
@@ -1587,6 +1732,7 @@ open class QuietmarkTextView: UITextView {
         restoring = nil
         if let restored {
             restyle(model.setMarks(restored.marks), selection: currentSelection, soon: true)
+            followDirectives(textStorage.mutableString)
         }
         undoEnd = (restored?.selection, changedWhileUndoing || restored != nil)
         changedWhileUndoing = false

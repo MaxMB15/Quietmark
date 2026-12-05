@@ -8,6 +8,7 @@ import dev.quietmark.core.EditorModel
 import dev.quietmark.core.HidePlan
 import dev.quietmark.core.Utf16Range
 import dev.quietmark.core.absolute
+import dev.quietmark.core.at
 import dev.quietmark.core.utf16
 import dev.quietmark.ffi.Align
 import dev.quietmark.ffi.CodeLine
@@ -65,6 +66,7 @@ internal class Styler(
         val font: Font,
         val width: Float,
         val hosted: View?,
+        val height: Int,
     ) {
         var lead = 0f
         var trail = 0f
@@ -84,6 +86,9 @@ internal class Styler(
     private val markRuns = ArrayList<MarkStyle>()
     private val linkRuns = ArrayList<LinkRun>()
     private val glyphRuns = ArrayList<GlyphRun>()
+
+    /** Where the glyphs drawn by the listener's views start, whose lines may grow to fit them. */
+    private val hostedStarts = java.util.TreeSet<Int>()
     private val runEnds = HashMap<Int, Int>()
     private val lines = HashMap<Int, LineInfo>()
     private val folds = ArrayList<Utf16Range>()
@@ -311,12 +316,20 @@ internal class Styler(
         // The glyph is sized by the font its last character has, as the
         // line around it set it.
         val font = fonts[range.end - 1 - origin] ?: context.body
-        val hosted = (glyph as? Glyph.Formula)?.let {
-            atom(InlineAtom(InlineAtom.Kind.Formula(it.source), range.start, range.end))
+        val hosted = when (glyph) {
+            is Glyph.Formula -> atom(InlineAtom(InlineAtom.Kind.Formula(glyph.source), range.start, range.end))
+            is Glyph.Directive -> atom(InlineAtom(InlineAtom.Kind.Directive(glyph.directive.at(range.start)), range.start, range.end))
+            else -> null
         }
-        val width = hosted?.width ?: context.glyphWidth(glyph, font.size, context.width)
+        // A view not yet sized keeps the room the item would take, a
+        // directive's its label's, so the line doesn't jump when it shows.
+        val width = hosted?.width?.takeIf { it > 0f } ?: when (glyph) {
+            is Glyph.Directive -> if (hosted == null) 0f else context.measure(glyph.directive.label?.text ?: glyph.directive.name, font)
+            else -> context.glyphWidth(glyph, font.size, context.width)
+        }
         val id = glyphRuns.size
-        glyphRuns.add(GlyphRun(range.start, range.end, glyph, font, width, hosted?.view))
+        glyphRuns.add(GlyphRun(range.start, range.end, glyph, font, width, hosted?.view, hosted?.height ?: 0))
+        if (hosted != null) hostedStarts.add(range.start)
         for (i in local(range)) {
             glyphAt[i] = id
             flags[i] = GLYPH
@@ -576,6 +589,7 @@ internal class Styler(
             roundTop = code != null && (code.first || foldedBefore),
             roundBottom = code != null && (code.last || foldedAfter),
             table = info.table,
+            hostsViews = !hostedStarts.subSet(content.start, content.end).isEmpty(),
         )
         sink(LineSpan(mark), paragraph.start, paragraph.end)
     }
@@ -680,7 +694,10 @@ internal class Styler(
                 continue
             }
             val run = glyphRuns[id]
-            sink(GlyphSpan(run.glyph, context, run.font, run.width, run.lead, run.trail, run.hosted), run.start, run.end)
+            sink(
+                GlyphSpan(run.glyph, context, run.font, run.width, run.lead, run.trail, run.hosted, run.height),
+                run.start, run.end,
+            )
             k = run.end - origin
         }
     }

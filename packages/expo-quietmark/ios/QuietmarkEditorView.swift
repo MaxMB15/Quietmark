@@ -18,7 +18,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     let onNativeFocus = EventDispatcher()
     let onNativeBlur = EventDispatcher()
     let onNativeContentSize = EventDispatcher()
-    let onNativeSlots = EventDispatcher()
+    let onNativeDirectives = EventDispatcher()
 
     /// Props from the latest batch that apply together.
     struct PendingProps {
@@ -29,7 +29,8 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         var optionsChanged = false
         var theme: ThemeRecord?
         var themeChanged = false
-        var slotsChanged = false
+        var directives: [DirectiveSpecRecord] = []
+        var directivesChanged = false
     }
 
     var props = PendingProps()
@@ -50,14 +51,12 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     private var allowedImageDirectories: [String] = []
     private var contentSizeObservation: NSKeyValueObservation?
 
-    // Experimental slots: the app's React views laid in the text.
-    /// The directives whose blocks the app draws with a slot.
-    private var slotNames: Set<String> = []
-    /// Whether the app draws each `$formula$` with a slot.
-    private var inlineSlots = false
-    private var identity = SlotIdentity()
-    private var hosts: [String: SlotHost] = [:]
-    private var sentSlotWidth: CGFloat = -1
+    /// The options as the app last gave them, before its directives join.
+    private var optionsRecord: OptionsRecord?
+    /// The directives the app draws, by name.
+    private var specs: [String: DirectiveSpecRecord] = [:]
+    private var hosts: [Int: DirectiveHost] = [:]
+    private var sentWidth: CGFloat = -1
     private var offsetObservation: NSKeyValueObservation?
     let frames = FrameMonitor()
 
@@ -74,8 +73,8 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         contentSizeObservation = editor.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.contentSizeChanged() }
         }
-        // Scrolling moves the slots on screen without moving them in the
-        // text, so React Native hears where they are now.
+        // Scrolling moves the directives' views on screen without moving
+        // them in the text, so React Native hears where they are now.
         offsetObservation = editor.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.publishOrigins() }
         }
@@ -86,7 +85,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         super.layoutSubviews()
         editor.frame = bounds
         fitToText()
-        sendSlotsIfChanged()
+        sendDirectivesIfWider()
     }
 
     override func didMoveToWindow() {
@@ -108,32 +107,29 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     func applyProps() {
         let props = self.props
         self.props = PendingProps()
-        if props.optionsChanged {
-            let options = Self.options(props.options)
+        if props.optionsChanged { optionsRecord = props.options }
+        if props.directivesChanged { setSpecs(props.directives) }
+        if props.optionsChanged || props.directivesChanged {
+            var options = Self.options(optionsRecord)
+            options.directives = Self.rules(specs)
             if options != editor.options { editor.options = options }
         }
         if props.themeChanged {
             editor.theme = Self.theme(props.theme)
         }
-        var installed = false
         if props.valueChanged, let value = props.value {
             startedText = true
             if value.eventCount >= eventCount, value.text != editor.markdown {
                 editor.setMarkdown(value.text)
-                installed = true
                 sendSelectionIfMoved()
             }
         } else if !startedText {
             startedText = true
             if let text = props.defaultValue, !text.isEmpty {
                 editor.setMarkdown(text)
-                installed = true
             }
         }
-        // New text asks for every view anyway.
-        if props.slotsChanged, !installed { editor.reloadAllHostedViews() }
         fitToText()
-        sendSlotsIfChanged()
     }
 
     static func options(_ record: OptionsRecord?) -> Options {
@@ -192,15 +188,20 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         // UITextView's own inset when none is given.
         editor.textContainerInset = inset ?? UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
         fitToText()
+        sendDirectivesIfWider()
     }
 
     func setAllowedImageDirectories(_ paths: [String]) {
-        allowedImageDirectories = paths.compactMap { path in
+        let allowed: [String] = paths.compactMap { path in
             let url = path.hasPrefix("file:") ? URL(string: path) : URL(fileURLWithPath: path)
             guard let url, url.isFileURL else { return nil }
             let resolved = url.standardizedFileURL.resolvingSymlinksInPath().path
             return resolved.hasSuffix("/") ? resolved : resolved + "/"
         }
+        guard allowed != allowedImageDirectories else { return }
+        allowedImageDirectories = allowed
+        // A picture refused before may load now.
+        editor.reloadImages()
     }
 
     // MARK: Methods
@@ -220,7 +221,6 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         sendChange()
         sendSelectionIfMoved()
         fitToText()
-        sendSlotsIfChanged()
     }
 
     /// Inserts at the selection as typing would, so it undoes.
@@ -231,7 +231,6 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         if eventCount == before { sendChange() }
         sendSelectionIfMoved()
         fitToText()
-        sendSlotsIfChanged()
     }
 
     func setSelection(start: Int, end: Int) {
@@ -280,7 +279,6 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         sendChange()
         sendSelectionIfMoved()
         fitToText()
-        sendSlotsIfChanged()
     }
 
     func quietmarkTextViewDidChangeSelection(_ textView: QuietmarkTextView) {
@@ -306,6 +304,15 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     }
 
     func quietmarkTextView(_ textView: QuietmarkTextView, didPressBlock block: DrawnBlock) -> Bool {
+        if case .directive(_, _, let directive) = block.kind,
+           let entry = editor.directive(at: block.range.location, form: directive.form),
+           let spec = spec(for: entry)
+        {
+            // The card around the app's view: a press there does what one
+            // on the view does.
+            if spec.press != "widget" { editSource(of: entry.id) }
+            return false
+        }
         onNativeBlockPress(Self.payload(block))
         return editBlockOnPress
     }
@@ -348,141 +355,191 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         return payload
     }
 
-    // MARK: Slots (experimental)
+    // MARK: Directives
 
     /// Takes effect with the batch's other props.
-    func setSlots(names: [String], inline: Bool) {
-        let names = Set(names)
-        guard names != slotNames || inline != inlineSlots else { return }
-        slotNames = names
-        inlineSlots = inline
-        props.slotsChanged = true
+    func setDirectives(_ specs: [DirectiveSpecRecord]) {
+        props.directives = specs
+        props.directivesChanged = true
     }
 
-    /// The items the text holds now that the app draws with slots.
-    private func findSlots() -> [SlotIdentity.Found] {
-        guard !slotNames.isEmpty || inlineSlots else { return [] }
-        let model = editor.model
-        var found: [SlotIdentity.Found] = []
-        for index in model.blocks.indices {
-            let base = model.base(ofBlock: index)
-            for marker in model.look(ofBlock: index).markers {
-                switch marker.glyph {
-                case .block(let block)?:
-                    guard case .directive(let name, let attributes, _) = block.kind, slotNames.contains(name) else { continue }
-                    found.append(.init(
-                        inline: false, name: name, attributes: attributes, source: block.source,
-                        location: base + block.range.location, length: block.range.length))
-                case .formula(let source)?:
-                    guard inlineSlots else { continue }
-                    found.append(.init(
-                        inline: true, name: "formula", attributes: "", source: source,
-                        location: base + marker.range.location, length: marker.range.length))
-                default:
-                    continue
-                }
-            }
+    private func setSpecs(_ records: [DirectiveSpecRecord]) {
+        var specs: [String: DirectiveSpecRecord] = [:]
+        // A name given twice takes the later one, as a map would.
+        for record in records { specs[record.name] = record }
+        self.specs = specs
+        for host in hosts.values {
+            guard let entry = editor.directives.first(where: { $0.id == host.id }), let spec = spec(for: entry) else { continue }
+            configure(host, entry: entry, spec: spec)
         }
-        return found
     }
 
-    /// Matches the items with the ones before and tells the app when what
-    /// it renders changed.
-    private func sendSlotsIfChanged() {
-        var held: [SlotIdentity.Place: String] = [:]
-        for hosted in editor.hostedViews() {
-            guard let host = hosted.view as? SlotHost else { continue }
-            held[.init(location: hosted.location, inline: hosted.inline)] = host.id
+    static func rules(_ specs: [String: DirectiveSpecRecord]) -> [DirectiveRule] {
+        specs.keys.sorted().map { name in
+            DirectiveRule(name: name, forms: specs[name]!.forms.compactMap(form(named:)))
         }
-        let changed = identity.update(findSlots(), held: held)
-        let width = editor.textContainer.size.width
-        guard changed || width != sentSlotWidth else { return }
-        sentSlotWidth = width
-        let ids = Set(identity.items.map(\.id))
-        for id in hosts.keys where !ids.contains(id) && hosts[id]?.slot == nil {
+    }
+
+    static func form(named name: String) -> Form? {
+        switch name {
+        case "container": return .container
+        case "leaf": return .leaf
+        case "text": return .text
+        default: return nil
+        }
+    }
+
+    static func name(of form: Form) -> String {
+        switch form {
+        case .container: return "container"
+        case .leaf: return "leaf"
+        case .text: return "text"
+        }
+    }
+
+    private func spec(for entry: DirectiveIndex.Entry) -> DirectiveSpecRecord? {
+        guard let spec = specs[entry.name], spec.forms.contains(Self.name(of: entry.form)) else { return nil }
+        return spec
+    }
+
+    func quietmarkTextViewDidChangeDirectives(_ textView: QuietmarkTextView) {
+        sendDirectives()
+    }
+
+    /// A block's view is as wide as the text, so the app hears a new width.
+    private func sendDirectivesIfWider() {
+        guard editor.textContainer.size.width != sentWidth, !editor.directives.isEmpty || sentWidth >= 0 else { return }
+        sendDirectives()
+    }
+
+    /// Tells the app which directives the text holds and what each reads.
+    private func sendDirectives() {
+        let entries = editor.directives
+        sentWidth = editor.textContainer.size.width
+        let ids = Set(entries.map(\.id))
+        for (id, host) in hosts where !ids.contains(id) && host.child == nil {
             hosts[id] = nil
         }
-        onNativeSlots(["width": width, "slots": identity.items.map(\.payload)])
+        onNativeDirectives([
+            "width": sentWidth,
+            "directives": entries.map { ["id": $0.id, "data": Self.data($0)] },
+        ])
     }
 
-    /// The host for the item at `location` that reads as `source`.
-    private func host(at location: Int, inline: Bool, name: String, source: String) -> SlotHost? {
-        var item = identity.item(at: location, inline: inline)
-        if item?.name != name || item?.source != source {
-            // Styling ran ahead of the change's callback.
-            sendSlotsIfChanged()
-            item = identity.item(at: location, inline: inline)
-        }
-        return item.map { host(for: $0.id) }
+    /// A directive as the app reads it, with offsets in UTF-16 units from
+    /// its first character.
+    static func data(_ entry: DirectiveIndex.Entry) -> [String: Any] {
+        let directive = entry.directive
+        func range(_ range: TextRange) -> [String: Int] { ["from": Int(range.from), "to": Int(range.to)] }
+        let attributes = directive.attributes
+        return [
+            "name": directive.name,
+            "form": name(of: directive.form),
+            "range": range(directive.range),
+            "label": directive.label.map { ["text": $0.text, "range": range($0.range)] as [String: Any] } ?? NSNull(),
+            "attributes": [
+                "id": attributes.id ?? NSNull(),
+                "classes": attributes.classes,
+                "pairs": attributes.pairs.map { [$0.key, $0.value] },
+            ] as [String: Any],
+            "rawAttributes": directive.rawAttributes,
+            "body": directive.body.map(range) ?? NSNull(),
+            "caret": Int(directive.caret),
+            "source": entry.source,
+            "content": entry.content ?? NSNull(),
+        ]
     }
 
-    private func host(for id: String) -> SlotHost {
+    /// Puts the caret where the directive's source is edited from, as a
+    /// press on its view or the app's `editSource` asks.
+    func editSource(of id: Int) {
+        guard editor.editDirectiveSource(id: id) else { return }
+        sendSelectionIfMoved()
+    }
+
+    func quietmarkTextView(_ textView: QuietmarkTextView, viewFor block: DrawnBlock) -> UIView? {
+        guard case .directive(_, _, let directive) = block.kind else { return nil }
+        return host(at: block.range.location, form: directive.form)
+    }
+
+    func quietmarkTextView(_ textView: QuietmarkTextView, viewFor atom: InlineAtom) -> UIView? {
+        guard case .directive(let directive) = atom.kind else { return nil }
+        return host(at: atom.range.location, form: directive.form)
+    }
+
+    /// The host for the directive in `form` whose first character is at
+    /// `location`, if the app draws it.
+    private func host(at location: Int, form: Form) -> DirectiveHost? {
+        guard let entry = editor.directive(at: location, form: form), let spec = spec(for: entry) else { return nil }
+        let host = host(for: entry.id)
+        configure(host, entry: entry, spec: spec)
+        return host
+    }
+
+    private func configure(_ host: DirectiveHost, entry: DirectiveIndex.Entry, spec: DirectiveSpecRecord) {
+        host.block = entry.form != .text
+        host.estimatedHeight = CGFloat(max(spec.estimatedHeight ?? 0, 0))
+        host.editsSource = spec.press != "widget"
+    }
+
+    private func host(for id: Int) -> DirectiveHost {
         if let host = hosts[id] { return host }
-        let host = SlotHost(id: id)
+        let host = DirectiveHost(id: id)
         host.owner = self
         hosts[id] = host
         return host
     }
 
-    func quietmarkTextView(_ textView: QuietmarkTextView, viewFor block: DrawnBlock) -> UIView? {
-        guard case .directive(let name, _, _) = block.kind, slotNames.contains(name) else { return nil }
-        return host(at: block.range.location, inline: false, name: name, source: block.source)
-    }
-
-    func quietmarkTextView(_ textView: QuietmarkTextView, viewFor atom: InlineAtom) -> UIView? {
-        guard inlineSlots, case .formula(let source) = atom.kind else { return nil }
-        return host(at: atom.range.location, inline: true, name: "formula", source: source)
-    }
-
     override func mountChildComponentView(_ childComponentView: UIView, index: Int) {
-        guard let slot = childComponentView as? QuietmarkSlotView else {
+        guard let child = childComponentView as? QuietmarkDirectiveView else {
             super.mountChildComponentView(childComponentView, index: index)
             return
         }
-        slot.owner = self
-        let host = host(for: slot.slotId)
-        host.mount(slot)
+        child.owner = self
+        let host = host(for: child.directiveId)
+        host.mount(child)
         publishOrigin(of: host)
-        reload(slotId: slot.slotId)
+        reload(id: child.directiveId)
     }
 
     override func unmountChildComponentView(_ childComponentView: UIView, index: Int) {
-        guard let slot = childComponentView as? QuietmarkSlotView else {
+        guard let child = childComponentView as? QuietmarkDirectiveView else {
             super.unmountChildComponentView(childComponentView, index: index)
             return
         }
-        slot.clearContentOrigin()
-        slot.owner = nil
-        if let host = hosts[slot.slotId] {
-            host.unmount(slot)
-            if !identity.items.contains(where: { $0.id == slot.slotId }) { hosts[slot.slotId] = nil }
+        child.clearContentOrigin()
+        child.owner = nil
+        if let host = hosts[child.directiveId] {
+            host.unmount(child)
+            if !editor.directives.contains(where: { $0.id == child.directiveId }) { hosts[child.directiveId] = nil }
         }
-        slot.removeFromSuperview()
+        child.removeFromSuperview()
     }
 
-    func slotDidResize(_ slot: QuietmarkSlotView) {
-        guard hosts[slot.slotId]?.slot === slot else { return }
-        reload(slotId: slot.slotId)
+    func directiveViewDidResize(_ child: QuietmarkDirectiveView) {
+        guard hosts[child.directiveId]?.child === child else { return }
+        reload(id: child.directiveId)
     }
 
-    /// Lays the text out again around the slot's current size.
-    private func reload(slotId: String) {
-        guard let item = identity.items.first(where: { $0.id == slotId }) else { return }
+    /// Lays the text out again around the directive's view at its current
+    /// size.
+    private func reload(id: Int) {
+        guard let entry = editor.directives.first(where: { $0.id == id }) else { return }
         editor.reloadHostedViews { hosted in
             switch hosted {
-            case .block(let block): return !item.inline && block.range.location == item.location
-            case .atom(let atom): return item.inline && atom.range.location == item.location
+            case .block(let block): return entry.form != .text && block.range.location == entry.location
+            case .atom(let atom): return entry.form == .text && atom.range.location == entry.location
             }
         }
         fitToText()
     }
 
-    /// Tells React Native where the host's slot sits in this view, which
+    /// Tells React Native where the host's view sits in this view, which
     /// is where its React parent lays it out from.
-    func publishOrigin(of host: SlotHost) {
-        guard let slot = host.slot else { return }
+    func publishOrigin(of host: DirectiveHost) {
+        guard let child = host.child else { return }
         guard host.superview === editor else { return }
-        slot.publishContentOrigin(editor.convert(host.frame.origin, to: self))
+        child.publishContentOrigin(editor.convert(host.frame.origin, to: self))
     }
 
     private func publishOrigins() {
@@ -492,7 +549,7 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
     /// Scrolling the text takes the touch from React Native, as a scroll
     /// view does, so a pressable the drag started on doesn't press.
     @objc private func editorPanned(_ pan: UIPanGestureRecognizer) {
-        guard pan.state == .began, hosts.values.contains(where: { $0.slot != nil }) else { return }
+        guard pan.state == .began, hosts.values.contains(where: { $0.child != nil }) else { return }
         var view: UIView? = self
         while let current = view {
             for recognizer in current.gestureRecognizers ?? []
@@ -536,7 +593,7 @@ private final class BenchmarkRunner: NSObject {
         guard let view else { return }
         retain = self
         if kind == "type" {
-            // Type in the middle of the text, where slots sit after it.
+            // Type in the middle of the text, where directives sit after it.
             view.editor.becomeFirstResponder()
             let length = (view.editor.markdown as NSString).length
             view.editor.selectedRange = NSRange(location: length / 2, length: 0)

@@ -46,7 +46,13 @@
   "scripts": {
     "vendor": "node scripts/vendor.mjs",
     "prepack": "node scripts/vendor.mjs --build",
-    "test:ios-identity": "xcrun swiftc -parse-as-library ios/SlotIdentity.swift tests/ios/SlotIdentityTests.swift -o \"${TMPDIR:-/tmp}/slot-identity-tests\" && \"${TMPDIR:-/tmp}/slot-identity-tests\""
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "react": "19.3.0",
+    "react-test-renderer": "19.3.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "expo": "*",

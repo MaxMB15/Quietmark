@@ -48,13 +48,28 @@ final class GlyphMark: NSObject {
     let context: StyleContext
     /// An app's view is laid over the glyph's space, so nothing is drawn.
     let hosted: Bool
+    /// How tall the app's view is, or 0 while it isn't sized.
+    let height: CGFloat
+    /// How far the line's text is raised, on a line that may grow to fit
+    /// an app's view. Such a line's text sits on the line's own baseline,
+    /// raised by this, rather than in the middle of its box.
+    var rise: CGFloat?
 
-    init(glyph: Glyph, width: CGFloat, font: UIFont, context: StyleContext, hosted: Bool = false) {
+    init(glyph: Glyph, width: CGFloat, font: UIFont, context: StyleContext, hosted: Bool = false, height: CGFloat = 0) {
         self.glyph = glyph
         self.width = width
         self.font = font
         self.context = context
         self.hosted = hosted
+        self.height = height
+    }
+
+    /// Where the text this glyph sits in has its baseline, in the layout
+    /// fragment, on `line`.
+    func baseline(on line: NSTextLineFragment) -> CGFloat {
+        let bounds = line.typographicBounds
+        if let rise { return bounds.minY + line.glyphOrigin.y - rise }
+        return bounds.midY + (font.ascender + font.descender) / 2
     }
 }
 

@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Max Boksem
 
-// Experimental: React views laid inside the editor's text. A counter takes
-// its own taps; a note, a tall card and an inline formula let a tap through
-// to the text, which shows their source. A picture loads from a file once
-// "Load picture" writes it. "Long note" swaps in a note long enough that an
-// edit near its top restyles the rest a piece at a time.
+// Directives drawn with React views, in all three forms. A counter and a
+// check take their own presses; a note, a tall card, a tag and an avatar
+// show their source when pressed. `:::aside` isn't registered, so it stays
+// source. "Grow notes" makes every note taller at once, including the ones
+// above the screen, which mustn't move the text in sight. "In a scroll
+// view" puts the editor in a scroll view that holds its place, with the
+// editor's own scrolling off.
 
 import {
+  defineDirective,
+  type DirectiveData,
+  type DirectiveSpec,
   QuietmarkEditor,
   type QuietmarkEditorRef,
   type QuietmarkTheme,
   type Unstable_BenchmarkReport,
   type Unstable_EditorMethods,
-  type Unstable_Slot,
-  type Unstable_Slots,
 } from "expo-quietmark";
 import { File, Paths } from "expo-file-system";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { type ColorValue, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ColorValue, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { HILLS_PNG } from "./picture";
 
 interface Colors {
@@ -32,12 +35,12 @@ interface Colors {
 function section(index: number): string {
   return `## Part ${index}
 
-A line with $x^${index}$ in it, and words after it so it wraps onto a second line on a phone.
+A line with :tag[x${index}]{tone=violet} in it, and words after it so it wraps onto a second line on a phone.
 
 :::counter{start=${index}}
 :::
 
-Text between the two blocks.
+Text between the two blocks, with :check[a box] to tick.
 
 :::note
 Tap this note to edit its source.
@@ -45,17 +48,27 @@ Tap this note to edit its source.
 `;
 }
 
-/**
- * A card taller than the screen. A container with neither a body nor
- * attributes stays text, so the rows go in an attribute.
- */
-const TALL = `## A tall card
+/** Every form once, the unregistered one, and a card taller than the screen. */
+const TOUR = `## Every form
 
-:::tall{rows=10}
+:::note
+A container holds lines between its fences.
 :::
+
+::counter{start=7}
+
+Inline, :avatar[MB] is taller than the line, which grows around it.
+
+:::aside
+Nothing draws an aside, so it stays source.
+:::
+
+## A tall card
+
+::tall{rows=10}
 `;
 
-/** A picture with an address relative to the app's cache, so it loads only once there's a base. */
+/** A picture with an address relative to the app's cache, which loads once the cache is allowed. */
 const PICTURE = `## A picture
 
 ![Two hills under a sun](hills.png)
@@ -64,12 +77,13 @@ The picture loads when you press Load picture.
 `;
 
 /** Long enough to scroll for a while. */
-export const SLOTS_NOTE = Array.from({ length: 24 }, (_, index) => {
-  const part = section(index + 1);
-  if (index === 2) return `${part}\n${TALL}`;
-  if (index === 4) return `${part}\n${PICTURE}`;
-  return part;
-}).join("\n");
+export const DIRECTIVES_NOTE = [
+  TOUR,
+  ...Array.from({ length: 24 }, (_, index) => {
+    const part = section(index + 1);
+    return index === 4 ? `${part}\n${PICTURE}` : part;
+  }),
+].join("\n");
 
 /**
  * Long enough that an edit near the top restyles the rest a piece at a
@@ -81,7 +95,7 @@ export const LONG_NOTE = `Add a third tilde to the line below to turn the rest i
 
 ${Array.from({ length: 72 }, (_, index) => section(index + 1)).join("\n")}`;
 
-/** How many slot views mounted, unmounted and rendered. */
+/** How many directive views mounted, unmounted and rendered. */
 const counts = { mounts: 0, unmounts: 0, renders: 0 };
 
 function useCounted() {
@@ -94,20 +108,36 @@ function useCounted() {
   }, []);
 }
 
-function Counter({ slot, colors }: { slot: Unstable_Slot; colors: Colors }) {
+/** Extra lines every note shows, which "Grow notes" adds to. */
+const growth = {
+  lines: 0,
+  listeners: new Set<() => void>(),
+  grow() {
+    growth.lines += 1;
+    for (const listener of growth.listeners) listener();
+  },
+  subscribe(listener: () => void) {
+    growth.listeners.add(listener);
+    return () => growth.listeners.delete(listener);
+  },
+};
+
+function attribute(d: DirectiveData, key: string): string | undefined {
+  return d.attributes.pairs.find(([name]) => name === key)?.[1];
+}
+
+function Counter({ d, colors }: { d: DirectiveData; colors: Colors }) {
   useCounted();
-  const start = Number(/start=(\d+)/.exec(slot.attributes)?.[1] ?? 0);
-  const [count, setCount] = useState(start);
+  const [count, setCount] = useState(() => Number(attribute(d, "start") ?? 0));
   const [taps, setTaps] = useState<string[]>([]);
   return (
     <View style={[styles.counter, { backgroundColor: colors.secondaryBackground, borderColor: colors.separator }]}>
       <Text style={[styles.counterTitle, { color: colors.secondaryLabel }]}>
-        counter {slot.id} · {slot.attributes || "no attributes"}
+        {d.form} counter · {d.rawAttributes || "no attributes"}
       </Text>
       <View style={styles.row}>
         <Pressable
-          testID={`plus-${slot.id}`}
-          accessibilityLabel={`Add one to counter ${slot.id}`}
+          accessibilityLabel={`Add one to the counter that started at ${attribute(d, "start") ?? 0}`}
           onPress={() => {
             setCount((value) => value + 1);
             setTaps((lines) => [...lines, `tap at ${new Date().toLocaleTimeString()}`].slice(-3));
@@ -118,7 +148,7 @@ function Counter({ slot, colors }: { slot: Unstable_Slot; colors: Colors }) {
         </Pressable>
         <Text style={[styles.count, { color: colors.label }]}>{count}</Text>
         <Pressable
-          accessibilityLabel={`Clear counter ${slot.id}`}
+          accessibilityLabel="Clear the taps"
           onPress={() => setTaps([])}
           style={({ pressed }) => [styles.chip, styles.quiet, pressed && styles.pressed]}
         >
@@ -134,20 +164,26 @@ function Counter({ slot, colors }: { slot: Unstable_Slot; colors: Colors }) {
   );
 }
 
-function Note({ slot }: { slot: Unstable_Slot }) {
+function Note({ d }: { d: DirectiveData }) {
   useCounted();
+  const extra = useSyncExternalStore(growth.subscribe, () => growth.lines);
   return (
     <View style={styles.note}>
       <Text style={styles.noteTitle}>Note</Text>
-      <Text style={styles.noteText}>{slot.source.trim() || "(empty)"}</Text>
+      <Text style={styles.noteText}>{d.content?.trim() || "(empty)"}</Text>
+      {Array.from({ length: extra }, (_, index) => (
+        <Text key={index} style={styles.noteText}>
+          Grown line {index + 1}
+        </Text>
+      ))}
     </View>
   );
 }
 
-function Tall({ slot }: { slot: Unstable_Slot }) {
+function Tall({ d }: { d: DirectiveData }) {
   useCounted();
   const { height } = useWindowDimensions();
-  const rows = Number(/rows=(\d+)/.exec(slot.attributes)?.[1] ?? 10);
+  const rows = Number(attribute(d, "rows") ?? 10);
   return (
     <View style={[styles.tall, { height: Math.round(height * 1.5) }]}>
       {Array.from({ length: rows }, (_, index) => (
@@ -159,11 +195,37 @@ function Tall({ slot }: { slot: Unstable_Slot }) {
   );
 }
 
-function Formula({ slot }: { slot: Unstable_Slot }) {
+function Tag({ d }: { d: DirectiveData }) {
   useCounted();
   return (
     <View style={styles.pill}>
-      <Text style={styles.pillText}>{slot.source}</Text>
+      <Text style={styles.pillText}>{d.label?.text ?? d.name}</Text>
+    </View>
+  );
+}
+
+function Check({ d }: { d: DirectiveData }) {
+  useCounted();
+  const [on, setOn] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: on }}
+      onPress={() => setOn((value) => !value)}
+      style={[styles.pill, on && styles.pillOn]}
+    >
+      <Text style={[styles.pillText, on && styles.pillTextOn]}>
+        {on ? "☑" : "☐"} {d.label?.text ?? ""}
+      </Text>
+    </Pressable>
+  );
+}
+
+function Avatar({ d }: { d: DirectiveData }) {
+  useCounted();
+  return (
+    <View style={styles.avatar}>
+      <Text style={styles.avatarText}>{d.label?.text ?? "?"}</Text>
     </View>
   );
 }
@@ -178,7 +240,7 @@ function summary(report: Unstable_BenchmarkReport): string {
   );
 }
 
-export function SlotsDemo({
+export function DirectivesDemo({
   colors,
   theme,
   record,
@@ -189,7 +251,8 @@ export function SlotsDemo({
 }) {
   const editor = useRef<QuietmarkEditorRef & Unstable_EditorMethods>(null);
   const [hosting, setHosting] = useState(true);
-  const [pictures, setPictures] = useState<string | undefined>(undefined);
+  const [nested, setNested] = useState(false);
+  const [pictures, setPictures] = useState(false);
   const [, refresh] = useState(0);
 
   useEffect(() => {
@@ -197,18 +260,21 @@ export function SlotsDemo({
     return () => clearInterval(timer);
   }, []);
 
-  const slots = useMemo<Unstable_Slots>(
-    () => ({
-      names: ["counter", "note", "tall"],
-      inline: true,
-      render: (slot) => {
-        if (slot.kind === "inline") return <Formula slot={slot} />;
-        if (slot.name === "counter") return <Counter slot={slot} colors={colors} />;
-        if (slot.name === "tall") return <Tall slot={slot} />;
-        return <Note slot={slot} />;
-      },
-      interactive: (slot) => slot.name === "counter",
-    }),
+  const directives = useMemo<DirectiveSpec[]>(
+    () => [
+      defineDirective({
+        name: "counter",
+        forms: ["container", "leaf"],
+        press: "widget",
+        estimatedHeight: 74,
+        render: (d) => <Counter d={d} colors={colors} />,
+      }),
+      defineDirective({ name: "note", forms: ["container"], estimatedHeight: 52, render: (d) => <Note d={d} /> }),
+      defineDirective({ name: "tall", forms: ["leaf"], render: (d) => <Tall d={d} /> }),
+      defineDirective({ name: "tag", forms: ["text"], render: (d) => <Tag d={d} /> }),
+      defineDirective({ name: "check", forms: ["text"], press: "widget", render: (d) => <Check d={d} /> }),
+      defineDirective({ name: "avatar", forms: ["text"], render: (d) => <Avatar d={d} /> }),
+    ],
     [colors],
   );
 
@@ -224,45 +290,55 @@ export function SlotsDemo({
     }
   };
 
-  // The editor reads a picture only from a folder the app allows, and the
-  // picture's relative address resolves once there's a base.
+  // The picture's address resolves against the cache from the start, and
+  // it loads once the cache is a folder images may load from.
   const loadPicture = async () => {
     try {
       const file = new File(Paths.cache, "hills.png");
       file.create({ overwrite: true });
       await file.write(HILLS_PNG, { encoding: "base64" });
-      setPictures(Paths.cache.uri);
-      record("picture written");
+      setPictures(true);
+      record("picture written, cache allowed");
     } catch (error) {
       record(`picture failed: ${String(error)}`);
     }
   };
 
+  const quietmark = (
+    <QuietmarkEditor
+      ref={editor}
+      style={nested ? undefined : styles.fill}
+      scrollEnabled={!nested}
+      defaultValue={DIRECTIVES_NOTE}
+      options="note"
+      theme={theme}
+      contentInset={{ top: 8, left: 16, bottom: 24, right: 16 }}
+      imageBaseUrl={Paths.cache.uri}
+      allowedImageDirectories={pictures ? [Paths.cache.uri] : []}
+      directives={hosting ? directives : undefined}
+      onBlockPress={(block) => record(`block: ${block.kind === "directive" ? `:::${block.name}` : block.kind}`)}
+    />
+  );
+
   return (
     <>
-      <QuietmarkEditor
-        ref={editor}
-        style={styles.fill}
-        defaultValue={SLOTS_NOTE}
-        options={{
-          preset: "note",
-          blocks: [{ directive: "counter" }, { directive: "note" }, { directive: "tall" }],
-        }}
-        theme={theme}
-        contentInset={{ top: 8, left: 16, bottom: 24, right: 16 }}
-        imageBaseUrl={pictures}
-        allowedImageDirectories={[Paths.cache.uri]}
-        unstable_slots={hosting ? slots : undefined}
-        onBlockPress={(block) => record(`block: ${block.kind === "directive" ? `:::${block.name}` : block.kind}`)}
-      />
+      {nested ? (
+        <ScrollView style={styles.fill} maintainVisibleContentPosition={{ minIndexForVisible: 0 }}>
+          {quietmark}
+        </ScrollView>
+      ) : (
+        quietmark
+      )}
       <View style={[styles.toolbar, { borderColor: colors.separator }]}>
         <Text style={[styles.counts, { color: colors.secondaryLabel }]}>
-          mounts {counts.mounts} · unmounts {counts.unmounts} · renders {counts.renders}
+          mounts {counts.mounts} · unmounts {counts.unmounts} · renders {counts.renders} · grown {growth.lines}
         </Text>
         <Chip colors={colors} title={hosting ? "Hosting on" : "Hosting off"} onPress={() => setHosting((on) => !on)} />
+        <Chip colors={colors} title="Grow notes" onPress={growth.grow} />
+        <Chip colors={colors} title={nested ? "Own scrolling" : "In a scroll view"} onPress={() => setNested((on) => !on)} />
         <Chip colors={colors} title="Bench scroll" onPress={() => bench("scroll")} />
         <Chip colors={colors} title="Bench type" onPress={() => bench("type")} />
-        <Chip colors={colors} title="Reset" onPress={() => editor.current?.setText(SLOTS_NOTE)} />
+        <Chip colors={colors} title="Reset" onPress={() => editor.current?.setText(DIRECTIVES_NOTE)} />
         <Chip colors={colors} title="Load picture" onPress={loadPicture} />
         <Chip colors={colors} title="Long note" onPress={() => editor.current?.setText(LONG_NOTE)} />
       </View>
@@ -310,5 +386,16 @@ const styles = StyleSheet.create({
   tall: { backgroundColor: "#dff1ff", borderRadius: 10, padding: 12, justifyContent: "space-between" },
   tallText: { fontSize: 15, color: "#0b3d66", fontWeight: "600" },
   pill: { backgroundColor: "#e9e4ff", borderRadius: 9, paddingHorizontal: 6, height: 18, justifyContent: "center" },
+  pillOn: { backgroundColor: "#5b3fd9" },
   pillText: { fontSize: 12, color: "#3b2a99", fontWeight: "600" },
+  pillTextOn: { color: "#ffffff" },
+  avatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#1d8a52",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarText: { color: "#ffffff", fontSize: 14, fontWeight: "700" },
 });

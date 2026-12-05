@@ -8,26 +8,25 @@ import android.content.Context
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import com.facebook.react.uimanager.PointerEvents
 import com.facebook.react.uimanager.ReactPointerEventsView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import java.lang.ref.WeakReference
-
-// Experimental: the app's React views laid inside the editor's text. The
-// shapes here are private and will change.
+import kotlin.math.abs
 
 /**
- * A React view the app renders for a hosted item. React Native creates it
- * as the editor's child; the editor moves it into a [SlotHost] in the
- * text, where it keeps the size React gives it.
+ * The React view the app renders for one directive. React Native creates
+ * it as the editor's child; the editor moves it into a [DirectiveHost] in
+ * the text, where it keeps the size React gives it.
  */
-class QuietmarkSlotView(context: Context, appContext: AppContext) :
+class QuietmarkDirectiveView(context: Context, appContext: AppContext) :
     ExpoView(context, appContext),
     ReactPointerEventsView {
 
-    var slotId = ""
+    var directiveId = 0L
     private var ownerRef: WeakReference<QuietmarkEditorView>? = null
     var owner: QuietmarkEditorView?
         get() = ownerRef?.get()
@@ -35,7 +34,7 @@ class QuietmarkSlotView(context: Context, appContext: AppContext) :
             ownerRef = value?.let { WeakReference(it) }
         }
 
-    /** As the app set it: `none` lets taps through to the text. */
+    /** `auto` for a widget, whose controls take presses, and `none` otherwise. */
     override var pointerEvents: PointerEvents = PointerEvents.AUTO
 
     // React Native sets this view's size and its children's places, as it
@@ -48,7 +47,7 @@ class QuietmarkSlotView(context: Context, appContext: AppContext) :
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        owner?.slotDidResize(this)
+        owner?.directiveViewDidResize(this)
     }
 
     /**
@@ -66,23 +65,40 @@ class QuietmarkSlotView(context: Context, appContext: AppContext) :
 }
 
 /**
- * The view the editor lays in its text for one hosted item. It holds the
- * item's React view at its top left and takes that view's size. Touches go
- * through to the text unless the app made the view interactive.
+ * The view the editor lays in its text for one directive. It holds the
+ * directive's React view at its top left and takes that view's size. A
+ * widget's view takes the touches on it. Otherwise a tap puts the caret
+ * in the directive's source.
  */
 @SuppressLint("ViewConstructor")
-class SlotHost(context: Context, val id: String) :
+class DirectiveHost(context: Context, val id: Long) :
     ViewGroup(context),
     ReactPointerEventsView {
-    var slot: QuietmarkSlotView? = null
+    var child: QuietmarkDirectiveView? = null
         private set
+    private var ownerRef: WeakReference<QuietmarkEditorView>? = null
+    var owner: QuietmarkEditorView?
+        get() = ownerRef?.get()
+        set(value) {
+            ownerRef = value?.let { WeakReference(it) }
+        }
 
-    /** Where React Native last heard the slot is, in dp. */
+    /** A container or a leaf, drawn as a block across the text. */
+    var block = false
+
+    /** The height in pixels a block keeps before React sizes its view, or 0 for a line's height. */
+    var estimatedHeight = 0
+    var editsSource = true
+
+    /** Where React Native last heard the view is, in dp. */
     var publishedX = Double.NaN
     var publishedY = Double.NaN
 
-    val interactive: Boolean
-        get() = slot?.pointerEvents.let { it != null && it != PointerEvents.NONE }
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var downTime = 0L
+    private var tapping = false
 
     init {
         clipChildren = false
@@ -94,40 +110,62 @@ class SlotHost(context: Context, val id: String) :
     override val pointerEvents: PointerEvents
         get() = if (visibility == VISIBLE) PointerEvents.BOX_NONE else PointerEvents.NONE
 
-    fun mount(slot: QuietmarkSlotView) {
-        val old = this.slot
-        if (old != null && old !== slot) removeView(old)
-        this.slot = slot
-        if (slot.parent !== this) {
-            (slot.parent as? ViewGroup)?.removeView(slot)
-            addView(slot)
+    fun mount(child: QuietmarkDirectiveView) {
+        val old = this.child
+        if (old != null && old !== child) removeView(old)
+        this.child = child
+        if (child.parent !== this) {
+            (child.parent as? ViewGroup)?.removeView(child)
+            addView(child)
         }
     }
 
-    fun unmount(slot: QuietmarkSlotView) {
-        if (this.slot !== slot) return
-        removeView(slot)
-        this.slot = null
+    fun unmount(child: QuietmarkDirectiveView) {
+        if (this.child !== child) return
+        removeView(child)
+        this.child = null
     }
 
     // The editor measures the host at the text's width for a block, and
-    // freely for an inline item; the slot's height, and width when free,
-    // are what React gave it.
+    // freely for one in a sentence. Until React sizes the view, a block
+    // keeps its estimated height, and a size of 0 leaves the editor a
+    // line's height for a block and the label's width in a sentence.
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val slot = slot
+        val child = child
         fun size(spec: Int, own: Int) =
             if (MeasureSpec.getMode(spec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(spec) else own
-        setMeasuredDimension(size(widthMeasureSpec, slot?.width ?: 0), size(heightMeasureSpec, slot?.height ?: 0))
+        val height = child?.height?.takeIf { it > 0 } ?: if (block) estimatedHeight else 0
+        setMeasuredDimension(size(widthMeasureSpec, child?.width ?: 0), size(heightMeasureSpec, height))
     }
 
-    // React Native lays the slot out.
+    // React Native lays the view out.
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {}
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!interactive) return false
-        super.dispatchTouchEvent(event)
-        // The text under it doesn't take the touch, whether or not a
-        // native view in the slot did.
+        if (child == null) return false
+        if (!editsSource) {
+            super.dispatchTouchEvent(event)
+            // The text under it doesn't take the touch, whether or not a
+            // native view in the widget did.
+            return true
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                downTime = event.eventTime
+                tapping = true
+            }
+            MotionEvent.ACTION_MOVE ->
+                if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) tapping = false
+            MotionEvent.ACTION_UP -> {
+                if (tapping && event.eventTime - downTime < ViewConfiguration.getLongPressTimeout()) {
+                    owner?.editSource(id)
+                }
+                tapping = false
+            }
+            MotionEvent.ACTION_CANCEL -> tapping = false
+        }
         return true
     }
 }

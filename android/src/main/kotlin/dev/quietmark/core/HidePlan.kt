@@ -111,3 +111,6 @@ fun Directive.moved(delta: Int): Directive = if (delta == 0) this else copy(
     body = body?.absolute(delta)?.toTextRange(),
     caret = (caret.toInt() + delta).toUInt(),
 )
+
+/** The directive moved so that it starts at [location]. */
+fun Directive.at(location: Int): Directive = moved(location - range.from.toInt())
