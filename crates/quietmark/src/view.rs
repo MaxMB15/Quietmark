@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Max Boksem
 
-use crate::{BlockKind, Glyph, Look, Range};
+use crate::{BlockKind, Form, Glyph, Look, Range};
 
 /// The caret, and each end of a selection, in a view.
 pub const CARET: char = '‸';
@@ -100,13 +100,17 @@ fn glyph_text(glyph: &Glyph) -> String {
         Glyph::LineBreak => "↵".into(),
         Glyph::Footnote { number, .. } => format!("⟦^{number}⟧"),
         Glyph::Formula { .. } => "⟦formula⟧".into(),
+        Glyph::Directive(directive) => format!("⟦:{}⟧", directive.name),
         Glyph::Block(block) => match &block.kind {
             BlockKind::Math => "⟦math⟧".into(),
             BlockKind::Image { .. } => "⟦image⟧".into(),
             BlockKind::Callout { kind } => format!("⟦{kind}⟧"),
             BlockKind::Html => "⟦html⟧".into(),
             BlockKind::Fence { info } => format!("⟦{info}⟧"),
-            BlockKind::Directive { name, .. } => format!("⟦:::{name}⟧"),
+            BlockKind::Directive(directive) => match directive.form {
+                Form::Leaf => format!("⟦::{}⟧", directive.name),
+                _ => format!("⟦:::{}⟧", directive.name),
+            },
         },
     }
 }

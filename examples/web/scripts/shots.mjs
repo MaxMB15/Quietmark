@@ -3,7 +3,10 @@
 
 // Takes screenshots of the example page in a headless browser: markers
 // revealed one token at a time, a task's box, a table as a grid, blocks the
-// page draws, and the dark look. Run it after `pnpm build` at the top:
+// page draws, its directives and pills, and the dark look. The editor's
+// pane grows to the whole note for these, so every line has a place on the
+// page to clip. Run it after
+// `pnpm build` at the top:
 //
 //   pnpm shots [folder]
 //
@@ -37,6 +40,9 @@ try {
   await page.waitForFunction(() => "demo" in window);
   await page.evaluate(() => {
     document.documentElement.dataset.theme = "light";
+    const style = document.createElement("style");
+    style.textContent = ".panes { height: auto !important } .editor-pane, #markdown { overflow: visible !important }";
+    document.head.append(style);
   });
 
   /** A shot of the lines from `first` to `last`, with room around them. */
@@ -64,15 +70,15 @@ try {
   await lines("reveal-none", "Every character");
   await caret("**Markdown itself**", 4);
   await lines("reveal-strong", "Every character");
-  await caret("[a link]", 3);
-  await lines("reveal-link", "Every character");
+  await caret("[A link]", 3);
+  await lines("reveal-link", "[A link]");
 
   // Tasks: boxes while the caret is away, and the source back with the
   // caret inside the box.
   await away();
-  await lines("task-boxes", "- [x] Read", "- Enter continues");
-  await caret("- [ ] Draw", 3);
-  await lines("task-caret", "- [x] Read", "- Enter continues");
+  await lines("task-boxes", "- [x] Click a box", "- Enter on an empty item");
+  await caret("- [ ] Press Enter", 3);
+  await lines("task-caret", "- [x] Click a box", "- Enter on an empty item");
 
   // The table: a grid, then the caret's row with its pipes and the
   // delimiter row back.
@@ -81,14 +87,22 @@ try {
   await caret("per token");
   await lines("table-caret", "| Feature", "| Pictures");
 
-  // Blocks drawn whole: a callout, the page's own flow drawing, math and a
-  // picture; then the caret in the math, which shows its source.
+  // Blocks drawn whole: a callout, the page's own flow drawing and a
+  // picture; then the caret in the flow, which shows its source.
   await away();
   await lines("blocks-callout", "> [!TIP]", "A callout draws");
   await lines("blocks-flow", "```js", "```flow");
-  await lines("blocks-math", "A formula like", "![The quiet mark]");
-  await caret("\\int_0^1");
-  await lines("blocks-math-caret", "A formula like", "![The quiet mark]");
+  await lines("blocks-picture", "A picture on a line", "![The quiet mark]");
+  await caret("write -> read");
+  await lines("blocks-flow-caret", "A fence named", "ship\n```");
+
+  // Directives the page draws, one in each form, and pills over names;
+  // then the caret in the panel, which shows its source.
+  await away();
+  await lines("directives", "The page registers three", "A text directive sits");
+  await lines("pills", "Pills are marks");
+  await caret("A container directive wraps");
+  await lines("directives-caret", "The page registers three", "A text directive sits");
 
   // The whole page, light and dark.
   await away();
@@ -103,7 +117,7 @@ try {
   await page.screenshot({ path: dark, fullPage: true });
   taken.push(dark);
   await caret("**Markdown itself**", 4);
-  await lines("dark-reveal", "# A quiet note", "- Enter continues");
+  await lines("dark-reveal", "# A quiet note", "- Enter on an empty item");
 
   if (problems.length > 0) throw new Error(`the page reported problems:\n${problems.join("\n")}`);
 } finally {

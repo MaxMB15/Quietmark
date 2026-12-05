@@ -21,6 +21,22 @@ extension NSAttributedString.Key {
     static let quietmarkInline = NSAttributedString.Key("quietmark.inline")
     /// A link's text.
     static let quietmarkLink = NSAttributedString.Key("quietmark.link")
+    /// A mark's text, drawn on its kind's background.
+    static let quietmarkMark = NSAttributedString.Key("quietmark.mark")
+}
+
+/// The background one mark draws on. Each mark has its own, so marks side
+/// by side draw apart.
+final class MarkLook: NSObject {
+    let background: UIColor
+    let cornerRadius: CGFloat
+    let context: StyleContext
+
+    init(background: UIColor, cornerRadius: CGFloat, context: StyleContext) {
+        self.background = background
+        self.cornerRadius = cornerRadius
+        self.context = context
+    }
 }
 
 final class GlyphMark: NSObject {
@@ -30,12 +46,30 @@ final class GlyphMark: NSObject {
     /// The font of the text around it, which sizes the glyph.
     let font: UIFont
     let context: StyleContext
+    /// An app's view is laid over the glyph's space, so nothing is drawn.
+    let hosted: Bool
+    /// How tall the app's view is, or 0 while it isn't sized.
+    let height: CGFloat
+    /// How far the line's text is raised, on a line that may grow to fit
+    /// an app's view. Such a line's text sits on the line's own baseline,
+    /// raised by this, rather than in the middle of its box.
+    var rise: CGFloat?
 
-    init(glyph: Glyph, width: CGFloat, font: UIFont, context: StyleContext) {
+    init(glyph: Glyph, width: CGFloat, font: UIFont, context: StyleContext, hosted: Bool = false, height: CGFloat = 0) {
         self.glyph = glyph
         self.width = width
         self.font = font
         self.context = context
+        self.hosted = hosted
+        self.height = height
+    }
+
+    /// Where the text this glyph sits in has its baseline, in the layout
+    /// fragment, on `line`.
+    func baseline(on line: NSTextLineFragment) -> CGFloat {
+        let bounds = line.typographicBounds
+        if let rise { return bounds.minY + line.glyphOrigin.y - rise }
+        return bounds.midY + (font.ascender + font.descender) / 2
     }
 }
 

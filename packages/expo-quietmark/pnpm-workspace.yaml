@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Max Boksem
+
+# The module's tests install on their own, apart from the repository's
+# workspace, which leaves the module out so it never pulls in React Native.
+# The tests need React and a test renderer, and stand in for Expo's native
+# views. The example app is a workspace of its own.
+packages:
+  - .
+
+# Expo and React Native are the app's, and the tests stand in for them.
+autoInstallPeers: false
+strictPeerDependencies: false

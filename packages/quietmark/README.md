@@ -11,7 +11,8 @@ do in lists, tasks and quotes. It draws nothing itself.
 For an editor on a web page, use
 [`quietmark-prosemirror`](https://www.npmjs.com/package/quietmark-prosemirror),
 which draws this package's look in ProseMirror or TipTap. Use this package
-on its own to build a view of your own, or to test one.
+on its own to build a view of your own, or to test one. The demo at
+<https://maxmb15.github.io/Quietmark/> runs on it.
 
 ## Installing
 
@@ -196,7 +197,7 @@ doc.free();
 
 | Member | What it does |
 | --- | --- |
-| `new Document(text, options?)` | Reads `text`. The options default to the note preset. |
+| `new Document(text, options?, marks?)` | Reads `text`. The options default to the note preset. `marks`, if given, are taken as `setMarks` takes them, but the text reads once. |
 | `text` | The text. |
 | `options` | The options, every field filled in. |
 | `blockCount` | How many blocks there are. |
@@ -219,9 +220,10 @@ A `Changed` names blocks by index. The blocks from `at` up to
 `at + removed` before the change are gone, and the ones from `at` up to
 `at + added` after it stand in their place. `reread` lists blocks that kept
 their text but read differently, because a link definition or a footnote's
-number moved. The blocks after the change read as they did, but a kept
-copy's `range` and `line` are from before it, so they move by what the
-change added or removed.
+number moved, or, from `setMarks`, a mark on them came or went, even one
+that reads as the text did. The blocks after the change read as they did,
+but a kept copy's `range` and `line` are from before it, so they move by
+what the change added or removed.
 
 A document holds memory inside the module. `free()` releases it at once.
 Without it, the garbage collector releases it some time after the document

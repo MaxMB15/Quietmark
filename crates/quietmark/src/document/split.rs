@@ -11,7 +11,7 @@
 use crate::look::{
     contains_ignoring_case, depth_of, directive_closer, directive_opener, opening_tag, raw_end,
 };
-use crate::{BlockRule, Options};
+use crate::{Form, Options};
 
 /// A run of lines from one line that starts a block up to the next, without
 /// the blank lines after it.
@@ -43,10 +43,7 @@ impl<'a> Split<'a> {
             text,
             math: options.math,
             html: options.html,
-            directives: options
-                .blocks
-                .iter()
-                .any(|rule| matches!(rule, BlockRule::Directive { .. })),
+            directives: options.draws_any(Form::Container),
             at: at.min(text.len()),
             line,
         }
@@ -274,6 +271,25 @@ fn closes_fence(line: &str, mark: u8, count: usize) -> bool {
             .all(|&byte| byte == b' ' || byte == b'\t')
 }
 
+/// Where the line after a fence that nothing in `text` closes starts, in
+/// `text`, a block from a line where one starts: the fence that takes in
+/// the rest of a note.
+pub(super) fn unclosed_fence(text: &str, math: bool) -> Option<usize> {
+    let mut open = None;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        at += line.len();
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        match open {
+            Some((mark, count, _)) if closes_fence(line, mark, count) => open = None,
+            Some(_) => {}
+            None => open = opens_fence(line, math).map(|(mark, count)| (mark, count, at)),
+        }
+    }
+    open.map(|(_, _, after)| after)
+}
+
 /// The block-level HTML tags whose blocks a reply draws, which hold
 /// Markdown between them over blank lines.
 const BLOCK_TAGS: &[&str] = &[
@@ -371,6 +387,18 @@ mod tests {
         );
         assert_eq!(pieces("<!--\n\n-->\n\nc", &options), ["<!--\n\n-->", "c"]);
         assert_eq!(pieces("$$\na\n\nb", &Options::message()), ["$$\na\n\nb"]);
+    }
+
+    #[test]
+    fn a_fence_nothing_closes_is_found() {
+        assert_eq!(unclosed_fence("~~~\na\n\nb", false), Some(4));
+        assert_eq!(unclosed_fence("a\n```rust\nb", false), Some(10));
+        assert_eq!(unclosed_fence("```\na\n```\n~~~\r\nb", false), Some(15));
+        assert_eq!(unclosed_fence("````\n```\n", false), Some(5));
+        assert_eq!(unclosed_fence("```\na\n```\n\nb", false), None);
+        assert_eq!(unclosed_fence("$$\na", true), Some(3));
+        assert_eq!(unclosed_fence("$$\na", false), None);
+        assert_eq!(unclosed_fence("    ```\na", false), None);
     }
 
     #[test]

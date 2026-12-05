@@ -1,0 +1,46 @@
+# Quietmark
+
+> Quietmark is live-preview Markdown editing that never rewrites your text. One Rust core decides how Markdown looks while it is edited, and editors for the web (ProseMirror and TipTap), iOS, Android and React Native draw what it says. MIT licensed. This file describes version %QUIETMARK_VERSION%.
+
+The text in a Quietmark editor is always the Markdown itself, byte for byte. While the caret is away from a token, its markers hide and it draws as it will read: `**bold**` as bold, `- [ ] milk` as a box to tick, a table as a grid. When the caret reaches a token, only that token shows its syntax. An edit changes only the characters typed: filling in a table cell never pads the rest of the table. Enter, Tab and Backspace continue, nest and end lists, tasks and quotes.
+
+It reads CommonMark with GFM tables, tasks, strikethrough and footnotes, plus callouts (`> [!NOTE]`), math, HTML, and remark-directive syntax (`:name[label]{attributes}`, `::name`, `:::name`) for directives the app registers. Pills, such as a mention of a person, are kept beside the text as ranges, not written into it.
+
+Pick a package:
+
+- A web page: `quietmark-prosemirror`, a ProseMirror plugin and a TipTap extension. Install it with `npm install quietmark-prosemirror%QUIETMARK_NPM_TAG% prosemirror-model prosemirror-state prosemirror-transform prosemirror-view`.
+- React Native: `expo-quietmark`, a native editor in an Expo app with a development build (Expo Go can't load it). Install it with `npx expo install expo-quietmark%QUIETMARK_NPM_TAG%`.
+- A view of your own, or tests: `quietmark`, the core compiled to WebAssembly, with TypeScript types.
+- UIKit or Android without React Native: the Swift package and Gradle library in the repository, built from a checkout.
+
+A ProseMirror editor, loading the core with Vite's `?url` import:
+
+```ts
+import { init } from "quietmark";
+import wasmUrl from "quietmark/quietmark_bg.wasm?url";
+import { docOf, quietmark, schema } from "quietmark-prosemirror";
+import "quietmark-prosemirror/style.css";
+import { EditorState } from "prosemirror-state";
+import { EditorView } from "prosemirror-view";
+
+await init(wasmUrl);
+
+const view = new EditorView(document.querySelector("#editor"), {
+  state: EditorState.create({ schema, doc: docOf("- [ ] milk\n"), plugins: [quietmark()] }),
+});
+```
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/README.md): what Quietmark does, its packages, quick starts for ProseMirror, TipTap and Expo, and how it's built
+- [quietmark-prosemirror](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/packages/quietmark-prosemirror/README.md): the ProseMirror plugin and TipTap extension: undo, options, links, drawing blocks and directives, pills, read-only editors and styling
+- [expo-quietmark](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/packages/expo-quietmark/README.md): the React Native editor: props, events, ref methods and platform differences
+- [quietmark](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/packages/quietmark/README.md): the WebAssembly core's API
+- [Quietmark for iOS](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/apple/README.md): `QuietmarkTextView`, a UIKit view in a Swift package
+- [Quietmark for Android](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/android/README.md): `QuietmarkEditText`, an `EditText` in a Gradle library
+
+## Optional
+
+- [Corpus](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/corpus/README.md): the behaviour as plain Markdown test cases, which every platform runs
+- [Demo](https://maxmb15.github.io/Quietmark/): the editor in a browser, beside the Markdown it stores
+- [Source](https://github.com/MaxMB15/Quietmark): the repository on GitHub

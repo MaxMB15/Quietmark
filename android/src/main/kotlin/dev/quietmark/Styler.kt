@@ -3,10 +3,12 @@
 
 package dev.quietmark
 
+import android.view.View
 import dev.quietmark.core.EditorModel
 import dev.quietmark.core.HidePlan
 import dev.quietmark.core.Utf16Range
 import dev.quietmark.core.absolute
+import dev.quietmark.core.at
 import dev.quietmark.core.utf16
 import dev.quietmark.ffi.Align
 import dev.quietmark.ffi.CodeLine
@@ -44,6 +46,10 @@ internal class Styler(
     private val card: (DrawnBlock) -> CardMark = { CardMark(it, 0, null) },
     /** The line of the paragraph holding a character outside [range], as styled before. */
     private val lineAt: (Int) -> LineMark? = { null },
+    /** The listener's view for an inline item, if it draws one. */
+    private val atom: (InlineAtom) -> HostedAtom? = { null },
+    /** How each kind of mark draws. A kind with none draws as plain text. */
+    private val markStyles: Map<String, MarkStyle> = emptyMap(),
 ) {
     private class LineInfo {
         var heading: Int? = null
@@ -53,7 +59,15 @@ internal class Styler(
         var table: TableRowMark? = null
     }
 
-    private class GlyphRun(val start: Int, val end: Int, val glyph: Glyph, val font: Font, val width: Float) {
+    private class GlyphRun(
+        val start: Int,
+        val end: Int,
+        val glyph: Glyph,
+        val font: Font,
+        val width: Float,
+        val hosted: View?,
+        val height: Int,
+    ) {
         var lead = 0f
         var trail = 0f
     }
@@ -68,8 +82,13 @@ internal class Styler(
     private val shifts = IntArray(size)
     private val linkIds = IntArray(size) { -1 }
     private val glyphAt = IntArray(size) { -1 }
+    private val markAt = IntArray(size) { -1 }
+    private val markRuns = ArrayList<MarkStyle>()
     private val linkRuns = ArrayList<LinkRun>()
     private val glyphRuns = ArrayList<GlyphRun>()
+
+    /** Where the glyphs drawn by the listener's views start, whose lines may grow to fit them. */
+    private val hostedStarts = java.util.TreeSet<Int>()
     private val runEnds = HashMap<Int, Int>()
     private val lines = HashMap<Int, LineInfo>()
     private val folds = ArrayList<Utf16Range>()
@@ -92,8 +111,8 @@ internal class Styler(
         styled = true
         if (size == 0) return
         val plans = model.blocksTouching(range).map { index ->
-            val look = model.look(index)
             val base = model.base(index)
+            val look = model.look(index, withTables(model.look(index, range), base))
             Triple(look, base, HidePlan.of(look, base, selection, model.blocks[index].line.toInt()))
         }
         for ((look, base) in plans) lineStyles(look, base)
@@ -101,6 +120,7 @@ internal class Styler(
         for ((look, base) in plans) links(look, base)
         for ((_, _, plan) in plans) hide(plan)
         if (measuring) return
+        marks()
         for ((look, base) in plans) tables(look, base)
         assignKerns()
     }
@@ -225,6 +245,35 @@ internal class Styler(
         }
     }
 
+    // MARK: Marks
+
+    /**
+     * Each styled mark's color, and the fill the view draws behind it,
+     * after syntax so a mark's color wins over what the text would have.
+     */
+    private fun marks() {
+        if (markStyles.isEmpty()) return
+        val marks = model.marks
+        // The first mark that ends after the range starts.
+        var low = 0
+        var high = marks.size
+        while (low < high) {
+            val middle = (low + high) / 2
+            if (marks[middle].range.to.toInt() <= range.start) low = middle + 1 else high = middle
+        }
+        for (index in low until marks.size) {
+            val mark = marks[index]
+            if (mark.range.from.toInt() >= range.end) break
+            val style = markStyles[mark.kind] ?: continue
+            val local = local(mark.range.utf16)
+            if (local.isEmpty()) continue
+            style.foreground?.let { color -> for (i in local) colors[i] = color }
+            if (style.background == null) continue
+            markRuns += style
+            for (i in local) markAt[i] = markRuns.size - 1
+        }
+    }
+
     // MARK: Syntax
 
     private fun hide(plan: HidePlan) {
@@ -267,9 +316,20 @@ internal class Styler(
         // The glyph is sized by the font its last character has, as the
         // line around it set it.
         val font = fonts[range.end - 1 - origin] ?: context.body
-        val width = context.glyphWidth(glyph, font.size, context.width)
+        val hosted = when (glyph) {
+            is Glyph.Formula -> atom(InlineAtom(InlineAtom.Kind.Formula(glyph.source), range.start, range.end))
+            is Glyph.Directive -> atom(InlineAtom(InlineAtom.Kind.Directive(glyph.directive.at(range.start)), range.start, range.end))
+            else -> null
+        }
+        // A view not yet sized keeps the room the item would take, a
+        // directive's its label's, so the line doesn't jump when it shows.
+        val width = hosted?.width?.takeIf { it > 0f } ?: when (glyph) {
+            is Glyph.Directive -> if (hosted == null) 0f else context.measure(glyph.directive.label?.text ?: glyph.directive.name, font)
+            else -> context.glyphWidth(glyph, font.size, context.width)
+        }
         val id = glyphRuns.size
-        glyphRuns.add(GlyphRun(range.start, range.end, glyph, font, width))
+        glyphRuns.add(GlyphRun(range.start, range.end, glyph, font, width, hosted?.view, hosted?.height ?: 0))
+        if (hosted != null) hostedStarts.add(range.start)
         for (i in local(range)) {
             glyphAt[i] = id
             flags[i] = GLYPH
@@ -310,6 +370,20 @@ internal class Styler(
 
     // MARK: Tables
 
+    /**
+     * [range] grown to the whole of each table in [look] it meets: a table's
+     * columns line up from the borders of all its rows.
+     */
+    private fun withTables(look: Look, base: Int): Utf16Range {
+        var grown = range
+        for (table in look.tables) {
+            val whole = table.range.absolute(base)
+            if (whole.clip(range).isEmpty && whole.start !in range) continue
+            grown = grown.covering(whole)
+        }
+        return grown
+    }
+
     private fun tables(look: Look, base: Int) {
         for (table in look.tables) {
             val whole = table.range.absolute(base)
@@ -336,7 +410,8 @@ internal class Styler(
             range to segments(range, borders)
         }
         val lineRange = Paragraphs.covering(text, table.range.absolute(base))
-        val measure = Styler(context, model, text, lineRange, null, measuring = true)
+        // A hosted item takes the same width while measuring.
+        val measure = Styler(context, model, text, lineRange, null, measuring = true, atom = atom)
         val widths = rows.map { (_, segments) -> segments.map { measure.width(it.range.start, it.range.end) } }
         val columns = widths.maxOfOrNull { it.size } ?: 0
         val column = FloatArray(columns)
@@ -514,6 +589,7 @@ internal class Styler(
             roundTop = code != null && (code.first || foldedBefore),
             roundBottom = code != null && (code.last || foldedAfter),
             table = info.table,
+            hostsViews = !hostedStarts.subSet(content.start, content.end).isEmpty(),
         )
         sink(LineSpan(mark), paragraph.start, paragraph.end)
     }
@@ -591,6 +667,11 @@ internal class Styler(
         runs(from, to, { s -> linkIds[s] }) { id, a, b ->
             if (id >= 0) sink(LinkSpan(linkRuns[id].target, linkRuns[id].tappable), a, b)
         }
+        if (markRuns.isNotEmpty()) {
+            runs(from, to, { s -> markAt[s] }) { id, a, b ->
+                if (id >= 0) sink(MarkSpan(markRuns[id]), a, b)
+            }
+        }
         runs(from, to, { s ->
             val bits = flags[s]
             when {
@@ -613,7 +694,10 @@ internal class Styler(
                 continue
             }
             val run = glyphRuns[id]
-            sink(GlyphSpan(run.glyph, context, run.font, run.width, run.lead, run.trail), run.start, run.end)
+            sink(
+                GlyphSpan(run.glyph, context, run.font, run.width, run.lead, run.trail, run.hosted, run.height),
+                run.start, run.end,
+            )
             k = run.end - origin
         }
     }

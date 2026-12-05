@@ -111,7 +111,7 @@ internal object Glyphs {
                 canvas.restore()
             }
 
-            is Glyph.Block -> Unit
+            is Glyph.Block, is Glyph.Directive -> Unit
         }
     }
 }

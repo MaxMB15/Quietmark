@@ -1,10 +1,10 @@
 {
   "name": "quietmark",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Live-preview Markdown editing that never rewrites your text: the core, compiled to WebAssembly",
   "license": "MIT",
   "author": "Max Boksem",
-  "homepage": "https://github.com/MaxMB15/Quietmark/tree/main/packages/quietmark#readme",
+  "homepage": "https://maxmb15.github.io/Quietmark/",
   "bugs": {
     "url": "https://github.com/MaxMB15/Quietmark/issues"
   },
@@ -15,9 +15,17 @@
   },
   "keywords": [
     "markdown",
+    "markdown-editor",
     "editor",
+    "text-editor",
     "live-preview",
-    "wasm"
+    "wysiwyg",
+    "commonmark",
+    "gfm",
+    "wasm",
+    "webassembly",
+    "rust",
+    "directives"
   ],
   "type": "module",
   "sideEffects": false,
@@ -48,6 +56,13 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "mdast-util-directive": "^3.2.1",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark": "^4.0.3",
+    "micromark-extension-directive": "^4.0.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "micromark-util-types": "^2.0.3",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

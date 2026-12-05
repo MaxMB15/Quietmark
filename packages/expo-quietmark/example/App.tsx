@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Max Boksem
 
-import { type PressedBlock, QuietmarkEditor, type QuietmarkEditorRef, type QuietmarkTheme } from "expo-quietmark";
+import {
+  type Mark,
+  type MarkStyle,
+  type PressedBlock,
+  QuietmarkEditor,
+  type QuietmarkEditorRef,
+  type QuietmarkTheme,
+} from "expo-quietmark";
 import { StatusBar } from "expo-status-bar";
 import { useMemo, useRef, useState } from "react";
 import {
@@ -19,6 +26,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { SAMPLE_NOTE } from "./sample";
+import { DirectivesDemo } from "./DirectivesDemo";
 
 // Colors left out keep their defaults, which follow light and dark mode.
 // iOS has colors that change with the mode by themselves. On Android the
@@ -39,6 +47,18 @@ function noteTheme(dark: boolean): QuietmarkTheme {
 }
 
 const MESSAGE_THEME: QuietmarkTheme = { baseFontSize: 16 };
+
+// The message box keeps mentions and files whole, drawn as chips.
+function messageMarkStyles(dark: boolean): Record<string, MarkStyle> {
+  return {
+    mention: { background: dark ? "#3b3266" : "#e6e0ff", foreground: dark ? "#c9bfff" : "#4a2fc4", radius: 4 },
+    file: { background: dark ? "#1f3b2c" : "#dcf3e6", foreground: dark ? "#7fe0a8" : "#16703f", radius: 4 },
+  };
+}
+
+function describeMarks(marks: Mark[]): string {
+  return marks.map((mark) => `${mark.kind} ${mark.range.from}–${mark.range.to}`).join(", ") || "no marks";
+}
 
 interface Colors {
   background: ColorValue;
@@ -89,16 +109,33 @@ function Screen() {
   const dark = useColorScheme() === "dark";
   const colors = Platform.OS === "ios" ? IOS_COLORS : dark ? ANDROID_DARK : ANDROID_LIGHT;
   const theme = useMemo(() => noteTheme(dark), [dark]);
+  const markStyles = useMemo(() => messageMarkStyles(dark), [dark]);
   const note = useRef<QuietmarkEditorRef>(null);
+  const composer = useRef<QuietmarkEditorRef>(null);
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [log, setLog] = useState<string[]>([]);
   const [message, setMessage] = useState("");
-  const record = (line: string) => setLog((lines) => [line, ...lines].slice(0, 3));
+  const [messageMarks, setMessageMarks] = useState<Mark[]>([]);
+  const [directivesDemo, setDirectivesDemo] = useState(false);
+  // Numbered, so the order events came in shows.
+  const logged = useRef(0);
+  const inserted = useRef(0);
+  const record = (line: string) => {
+    logged.current += 1;
+    const numbered = `${logged.current} ${line}`;
+    setLog((lines) => [numbered, ...lines].slice(0, 3));
+  };
 
   const send = () => {
     if (!message.trim()) return;
-    record(`sent: ${JSON.stringify(message)}`);
+    record(`sent: ${JSON.stringify(message)}, ${describeMarks(messageMarks)}`);
     setMessage("");
+    setMessageMarks([]);
+  };
+
+  const insertMark = (kind: string, text: string) => {
+    inserted.current += 1;
+    composer.current?.insertMark({ id: `${kind}-${inserted.current}`, kind, text });
   };
 
   return (
@@ -109,36 +146,47 @@ function Screen() {
           <Text style={[styles.status, { color: colors.secondaryLabel }]}>
             {selection.start === selection.end ? `caret ${selection.start}` : `${selection.start}–${selection.end}`}
           </Text>
-        </View>
-
-        <QuietmarkEditor
-          ref={note}
-          style={styles.fill}
-          defaultValue={SAMPLE_NOTE}
-          options={{ preset: "note", blocks: [{ fence: "mermaid" }, { directive: "cloze" }] }}
-          theme={theme}
-          placeholder="Write something"
-          contentInset={{ top: 8, left: 16, bottom: 24, right: 16 }}
-          onChangeText={(text) => record(`change: ${text.length} characters`)}
-          onSelectionChange={setSelection}
-          onBlockPress={(block) => record(`block: ${describe(block)}`)}
-          onLinkPress={({ url }) => record(`link: ${url}`)}
-          onFocus={() => record("focus")}
-          onBlur={() => record("blur")}
-        />
-
-        <View style={[styles.toolbar, { borderColor: colors.separator }]}>
-          <Button colors={colors} title="Focus" onPress={() => note.current?.focus()} />
-          <Button colors={colors} title="Blur" onPress={() => note.current?.blur()} />
-          <Button colors={colors} title="Top" onPress={() => note.current?.setSelection(0)} />
-          <Button colors={colors} title="Bold" onPress={() => note.current?.insertText("**bold**")} />
           <Button
             colors={colors}
-            title="Length"
-            onPress={async () => record(`text: ${(await note.current?.getText())?.length ?? 0} characters`)}
+            title={directivesDemo ? "Note" : "Directives"}
+            onPress={() => setDirectivesDemo((on) => !on)}
           />
-          <Button colors={colors} title="Reset" onPress={() => note.current?.setText(SAMPLE_NOTE)} />
         </View>
+
+        {directivesDemo ? (
+          <DirectivesDemo colors={colors} theme={theme} record={record} />
+        ) : (
+          <>
+            <QuietmarkEditor
+              ref={note}
+              style={styles.fill}
+              defaultValue={SAMPLE_NOTE}
+              options={{ preset: "note", blocks: [{ fence: "mermaid" }, { directive: "cloze" }] }}
+              theme={theme}
+              placeholder="Write something"
+              contentInset={{ top: 8, left: 16, bottom: 24, right: 16 }}
+              onChangeText={(text) => record(`change: ${text.length} characters`)}
+              onSelectionChange={setSelection}
+              onBlockPress={(block) => record(`block: ${describe(block)}`)}
+              onLinkPress={({ url }) => record(`link: ${url}`)}
+              onFocus={() => record("focus")}
+              onBlur={() => record("blur")}
+            />
+
+            <View style={[styles.toolbar, { borderColor: colors.separator }]}>
+              <Button colors={colors} title="Focus" onPress={() => note.current?.focus()} />
+              <Button colors={colors} title="Blur" onPress={() => note.current?.blur()} />
+              <Button colors={colors} title="Top" onPress={() => note.current?.setSelection(0)} />
+              <Button colors={colors} title="Bold" onPress={() => note.current?.insertText("**bold**")} />
+              <Button
+                colors={colors}
+                title="Length"
+                onPress={async () => record(`text: ${(await note.current?.getText())?.length ?? 0} characters`)}
+              />
+              <Button colors={colors} title="Reset" onPress={() => note.current?.setText(SAMPLE_NOTE)} />
+            </View>
+          </>
+        )}
 
         <View style={styles.log}>
           {log.map((line, index) => (
@@ -150,15 +198,26 @@ function Screen() {
 
         <View style={[styles.composer, { borderColor: colors.separator }]}>
           <QuietmarkEditor
+            ref={composer}
             style={[styles.message, { backgroundColor: colors.secondaryBackground }]}
             value={message}
-            onChangeText={setMessage}
+            marks={messageMarks}
+            markStyles={markStyles}
+            onChange={(change) => {
+              record(`message change: ${describeMarks(change.marks)}`);
+              setMessage(change.text);
+              setMessageMarks(change.marks);
+            }}
+            onChangeText={(text) => record(`message text: ${JSON.stringify(text)}`)}
+            onSelectionChange={({ start, end }) => record(`message selection: ${start}–${end}`)}
             options="message"
             theme={MESSAGE_THEME}
             scrollEnabled={false}
             placeholder="Message"
             contentInset={{ top: 8, left: 12, bottom: 8, right: 12 }}
           />
+          <Button colors={colors} title="@ada" onPress={() => insertMark("mention", "@ada")} />
+          <Button colors={colors} title="main.rs" onPress={() => insertMark("file", "main.rs")} />
           <Button colors={colors} title="Send" onPress={send} />
         </View>
       </KeyboardAvoidingView>

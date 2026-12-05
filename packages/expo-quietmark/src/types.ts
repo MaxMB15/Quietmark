@@ -5,6 +5,9 @@
 
 import type { ColorValue, ViewProps } from "react-native";
 
+import type { Range } from "./data";
+import type { DirectiveSpec } from "./directives";
+
 /** A run of the text, from `start` up to but not including `end`. */
 export interface Selection {
   start: number;
@@ -63,6 +66,35 @@ export type PressedBlock = PressedBlockBase &
     | { kind: "directive"; name: string; attributes: string }
   );
 
+/**
+ * A run of the text the editor keeps whole, such as a mention or a file
+ * the app put there. The caret steps over it in one move, an edit that
+ * reaches into it takes all of it, and it moves with the text around it.
+ * Its text reads as plain, so Markdown inside it doesn't draw. The app
+ * says what it is with `kind`, and how it looks with `markStyles`.
+ */
+export interface Mark {
+  id: string;
+  kind: string;
+  range: Range;
+}
+
+/** How a kind of mark draws. Neither color changes the text's size. */
+export interface MarkStyle {
+  /** A fill behind the mark's text. */
+  background?: ColorValue;
+  /** The mark's text. */
+  foreground?: ColorValue;
+  /** The fill's corner radius. 0 by default. */
+  radius?: number;
+}
+
+/** What `onChange` reports: the text and its marks after an edit. */
+export interface TextChange {
+  text: string;
+  marks: Mark[];
+}
+
 export interface ContentSize {
   width: number;
   height: number;
@@ -116,9 +148,22 @@ export interface QuietmarkEditorProps
   defaultValue?: string;
   /**
    * The text, for an editor the app controls. Set it from `onChangeText`;
-   * a value that differs from what the editor shows replaces it.
+   * a value that differs from what the editor shows replaces it. That
+   * calls only `onSelectionChange`, and only if the caret moved.
    */
   value?: string;
+  /**
+   * The marks, for an editor whose marks the app controls. Set them from
+   * `onChange`. Marks that differ from what the editor holds replace its
+   * own, and setting them calls nothing, though a caret inside a new mark
+   * moves to its nearer edge. A mark that is empty, off the text or
+   * overlaps an earlier one is left out.
+   */
+  marks?: Mark[];
+  /** The starting marks, with `defaultValue`, for an editor that keeps its own. */
+  defaultMarks?: Mark[];
+  /** How marks draw, by kind. A kind left out draws as the text around it. */
+  markStyles?: Record<string, MarkStyle>;
   /** `note` by default. */
   options?: QuietmarkOptions;
   /** True by default. */
@@ -130,7 +175,10 @@ export interface QuietmarkEditorProps
    * as a message box does.
    */
   scrollEnabled?: boolean;
-  /** Space around the text, inside the scrolling area. */
+  /**
+   * Space around the text, inside the scrolling area. Text starts at its
+   * edge, so a title with the same padding lines up with it.
+   */
   contentInset?: ContentInset;
   theme?: QuietmarkTheme;
   /**
@@ -145,7 +193,18 @@ export interface QuietmarkEditorProps
    * addresses. Only https images load otherwise.
    */
   allowedImageDirectories?: string[];
+  /**
+   * Directives the app draws with its own views, made with
+   * `defineDirective`. A name or form not listed stays source.
+   */
+  directives?: readonly DirectiveSpec[];
 
+  /**
+   * An edit changed the text: the user's, or `setText`, `insertText` or
+   * `insertMark`. It comes before `onChangeText` and before the
+   * selection the edit moved.
+   */
+  onChange?: (change: TextChange) => void;
   onChangeText?: (text: string) => void;
   onSelectionChange?: (selection: Selection) => void;
   /** A block drawn whole was pressed. */
@@ -172,4 +231,17 @@ export interface QuietmarkEditorRef {
   insertText(text: string): Promise<void>;
   /** Selects from `start` to `end`, or puts the caret at `start`. */
   setSelection(start: number, end?: number): Promise<void>;
+  /**
+   * Puts `text` in place of the selection as one mark, and the caret
+   * after it, as one undo step. A mark the selection reaches into goes
+   * whole. `onChange` reports it, then `onSelectionChange`. Empty text
+   * does nothing.
+   */
+  insertMark(mark: { id: string; kind: string; text: string }): Promise<void>;
+  /**
+   * Replaces the marks, keeping the text and undo. Calls nothing. An app
+   * that sets the `marks` prop changes the prop instead, so the editor
+   * and the app hold the same marks.
+   */
+  setMarks(marks: Mark[]): Promise<void>;
 }

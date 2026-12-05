@@ -5,13 +5,13 @@ members = ["crates/*"]
 exclude = ["vendor/markdown"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/MaxMB15/Quietmark"
 rust-version = "1.90"
 
-# markdown 1.0.0 with three fixes, in lists, tables and labels. See
-# vendor/README.md.
+# markdown 1.0.0 with three fixes, in lists, tables and labels, and
+# directives. See vendor/README.md.
 [patch.crates-io]
 markdown = { path = "vendor/markdown" }

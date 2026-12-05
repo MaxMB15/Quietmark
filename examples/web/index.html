@@ -4,32 +4,328 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <!-- The page asks for nothing outside its own site. Notes stay in the
+         browser, and a picture a note points to elsewhere doesn't load. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'self'"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Quietmark editor</title>
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="Quietmark is live-preview Markdown editing that never rewrites your text. Try the editor and watch the stored Markdown beside it."
+    />
+    <meta
+      name="keywords"
+      content="Markdown editor, live preview, WYSIWYG Markdown, ProseMirror, TipTap, React Native, Expo, iOS, Android, WebAssembly, Rust, CommonMark, GFM, directives"
+    />
+    <title>Quietmark: live-preview Markdown that keeps your text</title>
+    <link rel="canonical" href="https://maxmb15.github.io/Quietmark/" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <!-- What a link to the page shows where it's shared. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Quietmark" />
+    <meta property="og:title" content="Quietmark: live-preview Markdown that keeps your text" />
+    <meta
+      property="og:description"
+      content="Live-preview Markdown editing for ProseMirror, TipTap, React Native, iOS and Android, on one Rust core. Try the editor in your browser."
+    />
+    <meta property="og:url" content="https://maxmb15.github.io/Quietmark/" />
+    <meta property="og:image" content="https://maxmb15.github.io/Quietmark/social.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The Quietmark editor beside the Markdown it stores." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- What search engines read about the library. A data block, so the
+         page's script policy doesn't apply to it. -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "Quietmark",
+        "description": "Live-preview Markdown editing that never rewrites your text. One Rust core decides how Markdown looks while you edit it, and editors for ProseMirror, TipTap, React Native, iOS and Android draw what it says.",
+        "url": "https://maxmb15.github.io/Quietmark/",
+        "codeRepository": "https://github.com/MaxMB15/Quietmark",
+        "programmingLanguage": ["Rust", "TypeScript", "Swift", "Kotlin"],
+        "runtimePlatform": ["Web browser", "iOS", "Android", "React Native"],
+        "license": "https://opensource.org/licenses/MIT",
+        "version": "%QUIETMARK_VERSION%",
+        "keywords": "Markdown editor, live preview, WYSIWYG Markdown, ProseMirror, TipTap, React Native, Expo, iOS, Android, WebAssembly, Rust, CommonMark, GFM, directives"
+      }
+    </script>
   </head>
   <body>
-    <header class="bar">
-      <h1>Quietmark</h1>
-      <p class="hint">Live preview that never rewrites the Markdown.</p>
-      <div class="controls">
-        <button type="button" id="theme" aria-pressed="false">Dark</button>
-        <button type="button" id="readonly" aria-pressed="false">Read-only</button>
-        <button type="button" id="source" aria-pressed="true">Source</button>
+    <a class="skip" href="#try">Skip to the editor</a>
+
+    <header class="intro">
+      <div class="intro-text">
+        <h1><span class="hash" aria-hidden="true"># </span>Quietmark</h1>
+        <p class="lede">
+          Live-preview Markdown editing that never rewrites your text. Markers hide while the caret is
+          away and come back when it reaches them; the bytes stay exactly as you typed them.
+        </p>
+      </div>
+      <div class="intro-facts">
+        <div class="install">
+          <code id="install-command">npm install quietmark-prosemirror%QUIETMARK_NPM_TAG%</code>
+          <button type="button" id="copy-install" class="quiet-button">Copy</button>
+          <span id="copy-status" class="copy-status" role="status"></span>
+        </div>
+        <ul class="links">
+          <li><a href="https://github.com/MaxMB15/Quietmark">Source on GitHub</a></li>
+          <li>
+            On npm:
+            <a href="https://www.npmjs.com/package/quietmark-prosemirror">quietmark-prosemirror</a>,
+            <a href="https://www.npmjs.com/package/expo-quietmark">expo-quietmark</a>,
+            <a href="https://www.npmjs.com/package/quietmark">quietmark</a>
+          </li>
+          <li>This page runs version <span class="version">%QUIETMARK_VERSION%</span></li>
+        </ul>
       </div>
     </header>
-    <main class="panes">
-      <section class="pane" aria-label="Editor">
-        <div id="editor"></div>
-      </section>
-      <section class="pane source" id="source-pane" aria-label="The Markdown">
-        <div class="source-head">
-          <span>The Markdown, as stored</span>
-          <span id="bytes"></span>
+
+    <main>
+      <section class="bench" id="try" aria-label="Try the editor" tabindex="-1">
+        <div class="toolbar notebar">
+          <div class="tool-group" role="group" aria-label="Note">
+            <button type="button" class="segment" data-note="tour" aria-pressed="true">Sample tour</button>
+            <button type="button" class="segment" data-note="mine" aria-pressed="false">My note</button>
+            <button type="button" class="segment" data-note="big" aria-pressed="false">100 KB note</button>
+          </div>
+          <div class="tool-group">
+            <button type="button" id="open-file">Open a file</button>
+            <input type="file" id="file" accept=".md,.markdown,.mdown,.mkd,.txt,text/markdown,text/plain" hidden />
+            <button type="button" id="download">Download .md</button>
+            <button type="button" id="copy-markdown">Copy Markdown</button>
+            <button type="button" id="reset">Reset the tour</button>
+            <button type="button" id="clear" hidden>Clear my note</button>
+          </div>
+          <p class="kept" id="kept">Your note stays in this browser. Nothing is sent anywhere.</p>
         </div>
-        <pre id="markdown"></pre>
+        <div class="toolbar">
+          <div class="tool-group" role="group" aria-label="Theme">
+            <button type="button" class="segment" data-theme-choice="system" aria-pressed="true">System</button>
+            <button type="button" class="segment" data-theme-choice="light" aria-pressed="false">Light</button>
+            <button type="button" class="segment" data-theme-choice="dark" aria-pressed="false">Dark</button>
+          </div>
+          <div class="tool-group">
+            <button type="button" id="readonly" class="toggle" aria-pressed="false">Read-only</button>
+            <button type="button" id="source" class="toggle" aria-pressed="true" aria-controls="source-pane">Show Markdown</button>
+            <button type="button" id="pill">Add pill</button>
+          </div>
+          <p class="timing" id="timing">Type in the note to time a keystroke.</p>
+        </div>
+        <div class="panes" data-drop="Drop a Markdown file to open it as My note">
+          <div class="pane editor-pane" id="editor"></div>
+          <section class="pane source" id="source-pane" aria-labelledby="source-title">
+            <div class="source-head">
+              <h2 id="source-title">Stored Markdown</h2>
+              <span id="bytes" class="bytes"></span>
+            </div>
+            <pre id="markdown" tabindex="0" aria-labelledby="source-title"></pre>
+            <div class="pills-head">
+              <h3 id="pills-title">Pills, kept beside the text</h3>
+            </div>
+            <pre id="marks" aria-labelledby="pills-title"></pre>
+          </section>
+        </div>
+      </section>
+      <p class="keys-hint" id="keys-hint">
+        In the editor, Tab indents a list item. To leave it from the keyboard, press Esc, then Tab.
+      </p>
+      <p class="status" id="status" role="status"></p>
+
+      <dialog class="ask" id="ask" aria-labelledby="ask-text">
+        <form method="dialog">
+          <p id="ask-text"></p>
+          <div class="ask-buttons">
+            <button value="keep" id="ask-keep" autofocus>Keep my note</button>
+            <button value="go" id="ask-go" class="ask-go">Replace it</button>
+          </div>
+        </form>
+      </dialog>
+
+      <section class="why" aria-labelledby="why-title">
+        <h2 id="why-title"><span class="hash" aria-hidden="true">## </span>Why Quietmark</h2>
+        <p class="why-lede">
+          A Markdown editor usually makes you pick. Either you read your note formatted and let the editor rewrite the
+          file, or you keep the file as you wrote it and read past its markers. Quietmark does both.
+        </p>
+        <ul class="reasons">
+          <li>
+            <h3>Your text, byte for byte</h3>
+            <p>
+              Editors that turn Markdown into rich text write fresh Markdown when they hand it back, so lines you never
+              touched can change. Bullets, emphasis markers, escapes and a table's padding come back in the editor's
+              style. Quietmark edits the Markdown itself and changes only the characters you type, so a diff shows your
+              change and nothing else. Type in the tour and watch the Stored Markdown pane.
+            </p>
+          </li>
+          <li>
+            <h3>Markers only where you're working</h3>
+            <p>
+              A source editor shows every <code>**</code> and every link's address. A split preview makes you read two
+              copies. Here the note reads formatted, and a marker comes back when the caret reaches it, so you can still
+              edit it. You make lists, tasks and tables by typing.
+            </p>
+          </li>
+          <li>
+            <h3>Native on iOS and Android</h3>
+            <p>
+              On a phone the editor is the platform's own text view, a <code>UITextView</code> or an
+              <code>EditText</code>, not a web page in a frame. Selection, autocorrect and every keyboard work as in any
+              other text field. React Native apps get it from <code>expo-quietmark</code>. Swift and Kotlin apps use
+              the views directly.
+            </p>
+          </li>
+          <li>
+            <h3>One core, the same everywhere</h3>
+            <p>
+              A Rust core decides how every character looks and what Enter, Tab and Backspace do. Each platform draws
+              what the core says. Over 200 cases, written as plain Markdown, run in the core's tests and in the web, iOS
+              and Android editors' tests.
+            </p>
+          </li>
+          <li>
+            <h3>Your components, in the text</h3>
+            <p>
+              Register a directive, and a <code>:::name</code> block or a <code>:name[label]</code> in a sentence draws
+              as your own component, on the web and in React Native. The file keeps plain directive syntax. Pills for
+              mentions and files sit on top of the text. The caret steps over a pill, and one Backspace deletes it
+              whole. Try Add pill above.
+            </p>
+          </li>
+          <li>
+            <h3>Quick on long notes</h3>
+            <p>
+              A keystroke makes the core read again only the blocks it touched. Open the 100 KB note above and type.
+              The toolbar shows how long each keystroke took.
+            </p>
+          </li>
+        </ul>
+
+        <h3 class="compare-title" id="compare-title">How it compares</h3>
+        <div class="compare-wrap" role="region" aria-labelledby="compare-title" tabindex="0">
+          <table class="compare">
+            <thead>
+              <tr>
+                <td></td>
+                <th scope="col" class="ours">Quietmark</th>
+                <th scope="col">Rich-text editors that import Markdown</th>
+                <th scope="col">Source editors and split previews</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">What you edit</th>
+                <td class="ours">The Markdown</td>
+                <td>A rich-text copy, turned back into Markdown</td>
+                <td>The Markdown</td>
+              </tr>
+              <tr>
+                <th scope="row">Text you didn't touch</th>
+                <td class="ours">Stays as it was</td>
+                <td>Can come back changed</td>
+                <td>Stays as it was</td>
+              </tr>
+              <tr>
+                <th scope="row">What you read while you write</th>
+                <td class="ours">Formatting, with markers at the caret</td>
+                <td>Formatting</td>
+                <td>Markers, or a second copy beside them</td>
+              </tr>
+              <tr>
+                <th scope="row">One editor on the web, iOS and Android</th>
+                <td class="ours">Yes, with native views on phones</td>
+                <td>Rarely</td>
+                <td>Rarely</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="why-note">
+          Other live-preview editors hide markers too. Most of them live inside one app or run only on the web.
+          Quietmark is a library, and the same editor runs in your own web, iOS, Android and React Native apps.
+        </p>
+      </section>
+
+      <section class="guide" aria-labelledby="web-title">
+        <h2 id="web-title"><span class="hash" aria-hidden="true">## </span>On the web</h2>
+        <p>
+          <code>quietmark-prosemirror</code> is a plugin for ProseMirror, with an extension for TipTap. Install it with
+          ProseMirror, load the core, and start an editor over your Markdown:
+        </p>
+        <pre class="code" data-lang="sh" tabindex="0"><code>npm install quietmark-prosemirror%QUIETMARK_NPM_TAG% \
+  prosemirror-model prosemirror-state prosemirror-transform prosemirror-view</code></pre>
+        <pre class="code" data-lang="ts" tabindex="0"><code>import { init } from "quietmark";
+import wasmUrl from "quietmark/quietmark_bg.wasm?url";
+import { docOf, quietmark, schema } from "quietmark-prosemirror";
+import "quietmark-prosemirror/style.css";
+import { EditorState } from "prosemirror-state";
+import { EditorView } from "prosemirror-view";
+
+await init(wasmUrl);
+
+const view = new EditorView(document.querySelector("#editor"), {
+  state: EditorState.create({
+    schema,
+    doc: docOf("- [ ] milk\n"),
+    plugins: [quietmark()],
+  }),
+});</code></pre>
+        <p>
+          The <code>?url</code> import is Vite’s. With another bundler, pass <code>init</code> the module’s URL
+          the way that bundler gives one.
+        </p>
+      </section>
+
+      <section class="guide" aria-labelledby="native-title">
+        <h2 id="native-title"><span class="hash" aria-hidden="true">## </span>On iOS and Android</h2>
+        <p>
+          <code>expo-quietmark</code> is a native editor for React Native, on the same Rust core. It needs an Expo
+          app with a development build, since Expo Go can’t load native code:
+        </p>
+        <pre class="code" data-lang="sh" tabindex="0"><code>npx expo install expo-quietmark%QUIETMARK_NPM_TAG%
+npx expo run:ios        # or: npx expo run:android</code></pre>
+        <pre class="code" data-lang="tsx" tabindex="0"><code>import { QuietmarkEditor } from "expo-quietmark";
+
+type Props = { initial: string; onChange: (text: string) => void };
+
+export function Note({ initial, onChange }: Props) {
+  return (
+    &lt;QuietmarkEditor
+      style={{ flex: 1 }}
+      defaultValue={initial}
+      onChangeText={onChange}
+    /&gt;
+  );
+}</code></pre>
+        <p>
+          Without React Native, the same editor is a UIKit view in a Swift package and an <code>EditText</code> in
+          an Android library. Both build from a checkout: see
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">Quietmark for iOS</a> and
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/android/README.md">Quietmark for Android</a>.
+        </p>
+      </section>
+
+      <section class="guide" aria-labelledby="more-title">
+        <h2 id="more-title"><span class="hash" aria-hidden="true">## </span>The rest</h2>
+        <p>
+          Undo, options, links, drawing your own blocks and directives, read-only editors and styling are in the
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/README.md">README</a> and each package’s own.
+        </p>
       </section>
     </main>
-    <p class="status" id="status" role="status"></p>
+
+    <footer class="foot">
+      <p>
+        MIT licensed. This page is
+        <a href="https://github.com/MaxMB15/Quietmark/tree/v%QUIETMARK_VERSION%/examples/web">examples/web</a> in the repository.
+        For coding agents, <a href="llms.txt">llms.txt</a> sums up the library in plain text.
+      </p>
+    </footer>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

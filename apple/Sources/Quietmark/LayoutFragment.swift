@@ -71,6 +71,7 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
             return
         }
         if let line { drawBackground(line, at: point) }
+        drawMarks(paragraph, at: point)
         drawInline(paragraph, at: point)
         super.draw(at: point, in: context)
         drawGlyphs(paragraph, at: point)
@@ -123,6 +124,33 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
         }
     }
 
+    // MARK: Marks
+
+    /// Each mark's background, a rounded rectangle a little wider than its
+    /// text on each line it lies on.
+    private func drawMarks(_ paragraph: NSAttributedString, at point: CGPoint) {
+        for line in textLineFragments {
+            let range = line.characterRange
+            guard range.length > 0 else { continue }
+            paragraph.enumerateAttribute(.quietmarkMark, in: range) { value, run, _ in
+                guard let look = value as? MarkLook else { return }
+                let start = line.locationForCharacter(at: run.location).x
+                let end = run.end < range.end
+                    ? line.locationForCharacter(at: run.end).x : line.typographicBounds.width
+                guard end > start else { return }
+                let bounds = line.typographicBounds
+                let font = (paragraph.attribute(.font, at: run.location, effectiveRange: nil) as? UIFont)
+                    ?? look.context.body
+                let height = min(font.lineHeight + 2, bounds.height)
+                let rect = CGRect(
+                    x: point.x + bounds.minX + start - 2, y: point.y + bounds.midY - height / 2,
+                    width: end - start + 4, height: height)
+                look.context.resolve(look.background).setFill()
+                UIBezierPath(roundedRect: rect, cornerRadius: look.cornerRadius).fill()
+            }
+        }
+    }
+
     // MARK: Inline code and keys
 
     private func drawInline(_ paragraph: NSAttributedString, at point: CGPoint) {
@@ -139,8 +167,18 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
                 let font = (paragraph.attribute(.font, at: run.location, effectiveRange: nil) as? UIFont)
                     ?? mark.context.mono
                 let height = min(font.lineHeight + 2, bounds.height)
+                // A line grown to fit an app's view keeps its text on its
+                // own baseline, raised as the styler raised it, rather than
+                // in its middle.
+                var middle = bounds.midY
+                if let style = paragraph.attribute(.paragraphStyle, at: run.location, effectiveRange: nil) as? NSParagraphStyle,
+                   style.maximumLineHeight == 0
+                {
+                    let rise = (paragraph.attribute(.baselineOffset, at: run.location, effectiveRange: nil) as? CGFloat) ?? 0
+                    middle = bounds.minY + line.glyphOrigin.y - rise - (font.ascender + font.descender) / 2
+                }
                 let rect = CGRect(
-                    x: point.x + bounds.minX + start - 3, y: point.y + bounds.midY - height / 2,
+                    x: point.x + bounds.minX + start - 3, y: point.y + middle - height / 2,
                     width: end - start + 6, height: height)
                 let theme = mark.context.theme
                 let shape = UIBezierPath(roundedRect: rect, cornerRadius: 4)
@@ -164,29 +202,23 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
             guard range.length > 0 else { continue }
             var marks: [(index: Int, mark: GlyphMark)] = []
             paragraph.enumerateAttribute(.quietmarkGlyph, in: range) { value, run, _ in
-                if let mark = value as? GlyphMark { marks.append((run.location, mark)) }
+                if let mark = value as? GlyphMark, !mark.hosted { marks.append((run.location, mark)) }
             }
             guard !marks.isEmpty else { continue }
             let starts = line.glyphStarts(marks.map(\.index))
             let bounds = line.typographicBounds
             let lineBox = bounds.offsetBy(dx: point.x, dy: point.y)
             for (index, mark) in marks {
-                draw(mark, x: point.x + bounds.minX + (starts[index] ?? 0), line: lineBox, at: point)
+                draw(mark, x: point.x + bounds.minX + (starts[index] ?? 0), line: lineBox,
+                     baseline: point.y + mark.baseline(on: line), at: point)
             }
         }
     }
 
-    /// The baseline the text of a line sits on. The styler centers each
-    /// line's text in its box, so it follows from the box and the font.
-    private static func baseline(_ line: CGRect, _ font: UIFont) -> CGFloat {
-        line.midY + (font.ascender + font.descender) / 2
-    }
-
-    private func draw(_ mark: GlyphMark, x: CGFloat, line: CGRect, at point: CGPoint) {
+    private func draw(_ mark: GlyphMark, x: CGFloat, line: CGRect, baseline: CGFloat, at point: CGPoint) {
         let context = mark.context
         let theme = context.theme
         let font = mark.font
-        let baseline = Self.baseline(line, font)
         switch mark.glyph {
         case .bullet:
             let size = (font.pointSize * 0.3).rounded()
@@ -260,7 +292,7 @@ final class QuietmarkLayoutFragment: NSTextLayoutFragment {
                 ])
             UIGraphicsGetCurrentContext()?.restoreGState()
 
-        case .block:
+        case .block, .directive:
             break
         }
     }

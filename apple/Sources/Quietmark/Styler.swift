@@ -32,6 +32,11 @@ final class Styler {
     /// no tables, cards or line decorations.
     let measuring: Bool
     let card: (DrawnBlock) -> CardMark
+    /// The size of an app's view drawn over an inline item, or nil to
+    /// draw the item itself.
+    let atom: (InlineAtom) -> CGSize?
+    /// How each kind of mark draws.
+    let markStyles: [String: QuietmarkMarkStyle]
 
     private struct LineInfo {
         var heading: Int?
@@ -47,11 +52,16 @@ final class Styler {
     private var runEnds: [Int: Int] = [:]
     private var folds: [NSRange] = []
     private var cards: [DrawnBlock] = []
+    /// Where the glyphs an app's views draw keep their space, whose lines
+    /// may grow to fit them.
+    private var hostedGlyphs: [Int] = []
 
     init(
         context: StyleContext, model: EditorModel, text: NSString, target: NSMutableAttributedString,
         offset: Int = 0, width: CGFloat, measuring: Bool = false,
-        card: @escaping (DrawnBlock) -> CardMark
+        card: @escaping (DrawnBlock) -> CardMark,
+        atom: @escaping (InlineAtom) -> CGSize? = { _ in nil },
+        markStyles: [String: QuietmarkMarkStyle] = [:]
     ) {
         self.context = context
         self.model = model
@@ -61,6 +71,8 @@ final class Styler {
         self.width = width
         self.measuring = measuring
         self.card = card
+        self.atom = atom
+        self.markStyles = markStyles
     }
 
     private var theme: QuietmarkTheme { context.theme }
@@ -74,10 +86,11 @@ final class Styler {
     /// selection; `nil` is a view that isn't being edited.
     func style(_ range: NSRange, selection: NSRange?) {
         guard range.length > 0 || text.length == 0 else { return }
+        let range = measuring ? range : wholeTables(range)
         target.setAttributes(baseAttributes(), range: t(range))
         var plans: [(look: Look, base: Int, plan: HidePlan)] = []
         for index in model.blocks(touching: range) {
-            let look = model.look(ofBlock: index)
+            let look = model.look(ofBlock: index, in: range)
             let base = model.base(ofBlock: index)
             let line = Int(model.blocks[index].line)
             plans.append((look, base, HidePlan(look: look, base: base, line: line, selection: selection)))
@@ -87,8 +100,25 @@ final class Styler {
         for (look, base, _) in plans { links(look, base: base, in: range, selection: selection) }
         for (_, _, plan) in plans { hide(plan, in: range) }
         guard !measuring else { return }
+        marks(in: range)
         for (look, base, _) in plans { tables(look, base: base, in: range, selection: selection) }
         paragraphs(range)
+    }
+
+    /// The range grown to the whole lines of each table it meets. A table
+    /// lays out all its rows at once, adding space to what each row has, so
+    /// a row styled again must start over with the rest.
+    private func wholeTables(_ range: NSRange) -> NSRange {
+        var grown = range
+        for index in model.blocks(touching: range) {
+            let base = model.base(ofBlock: index)
+            for table in model.look(ofBlock: index, in: range).tables {
+                let whole = table.range.absolute(base)
+                guard NSIntersectionRange(whole, range).length > 0 || range.contains(whole.location) else { continue }
+                grown = grown.covering(text.lineRange(for: whole))
+            }
+        }
+        return grown
     }
 
     func baseAttributes() -> [NSAttributedString.Key: Any] {
@@ -111,7 +141,12 @@ final class Styler {
     private func lineStyles(_ look: Look, base: Int, in range: NSRange) {
         for line in look.lines {
             let content = line.range.absolute(base)
-            guard content.location >= range.location, content.location <= range.end else { continue }
+            // The line after the range is outside it, and keeps its fonts:
+            // only an empty text's range holds the line that starts at its
+            // end.
+            guard content.location >= range.location,
+                  content.location < range.end || range.length == 0
+            else { continue }
             var info = lines[content.location] ?? LineInfo()
             if let level = line.heading {
                 info.heading = Int(level)
@@ -243,7 +278,7 @@ final class Styler {
                 if clipped.length > 1 {
                     hideCharacters(NSRange(location: clipped.location, length: clipped.length - 1))
                 }
-                keepGlyphSpace(glyph, at: last)
+                keepGlyphSpace(glyph, at: last, run: run.range)
             }
         }
         folds += plan.folds.filter { NSIntersectionRange($0, range).length > 0 || range.contains($0.location) }
@@ -254,27 +289,60 @@ final class Styler {
         let r = t(range)
         target.addAttributes([.font: context.hidden, .foregroundColor: UIColor.clear], range: r)
         for key in [NSAttributedString.Key.kern, .quietmarkGlyph, .strikethroughStyle, .underlineStyle,
-                    .backgroundColor, .quietmarkInline, .baselineOffset]
+                    .backgroundColor, .quietmarkInline, .baselineOffset, .quietmarkMark]
         {
             target.removeAttribute(key, range: r)
         }
     }
 
-    private func keepGlyphSpace(_ glyph: Glyph, at index: Int) {
+    private func keepGlyphSpace(_ glyph: Glyph, at index: Int, run: NSRange) {
         let at = index - offset
         let font = (target.attribute(.font, at: at, effectiveRange: nil) as? UIFont) ?? context.body
-        let character = text.substring(with: NSRange(location: index, length: 1))
-        let advance = (character as NSString).size(withAttributes: [.font: font]).width
-        let width = glyphWidth(glyph, font: font)
+        let advance = Self.advance(of: text.character(at: index), in: font)
+        // An app's view drawn over the item takes its own width. One not
+        // yet sized keeps the room the item would take, a directive its
+        // label's, so the line doesn't jump when the view shows.
+        let hosted = inlineAtom(glyph, run: run).flatMap(atom)
+        let width: CGFloat
+        if let hosted, hosted.width > 0 {
+            width = ceil(hosted.width)
+        } else if case .directive(let directive) = glyph {
+            let label = directive.label?.text ?? directive.name
+            width = hosted == nil ? 0 : ceil((label as NSString).size(withAttributes: [.font: font]).width)
+        } else {
+            width = glyphWidth(glyph, font: font)
+        }
+        if hosted != nil { hostedGlyphs.append(index) }
+        let mark = GlyphMark(
+            glyph: glyph, width: width, font: font, context: context, hosted: hosted != nil, height: hosted?.height ?? 0)
         target.addAttributes(
-            [
-                .foregroundColor: UIColor.clear,
-                .kern: width - advance,
-                .quietmarkGlyph: GlyphMark(glyph: glyph, width: width, font: font, context: context),
-            ], range: NSRange(location: at, length: 1))
+            [.foregroundColor: UIColor.clear, .kern: width - advance, .quietmarkGlyph: mark],
+            range: NSRange(location: at, length: 1))
         for key in [NSAttributedString.Key.strikethroughStyle, .underlineStyle, .backgroundColor, .quietmarkInline] {
             target.removeAttribute(key, range: NSRange(location: at, length: 1))
         }
+    }
+
+    private func inlineAtom(_ glyph: Glyph, run: NSRange) -> InlineAtom? {
+        InlineAtom.Kind(local: glyph).map { InlineAtom(kind: $0.moved(by: run.location), range: run) }
+    }
+
+    private struct AdvanceKey: Hashable {
+        var unit: unichar
+        var font: UIFont
+    }
+
+    /// How wide a character is in a font. Syntax drawn as a glyph is a few
+    /// characters in a few fonts, measured over and over.
+    private static var advances: [AdvanceKey: CGFloat] = [:]
+
+    private static func advance(of unit: unichar, in font: UIFont) -> CGFloat {
+        let key = AdvanceKey(unit: unit, font: font)
+        if let advance = advances[key] { return advance }
+        let advance = (String(utf16CodeUnits: [unit], count: 1) as NSString).size(withAttributes: [.font: font]).width
+        if advances.count >= 512 { advances.removeAll() }
+        advances[key] = advance
+        return advance
     }
 
     func glyphWidth(_ glyph: Glyph, font: UIFont) -> CGFloat {
@@ -284,7 +352,7 @@ final class Styler {
         switch glyph {
         case .bullet: return (font.pointSize * 0.6).rounded()
         case .taskBox: return (font.pointSize * 1.1).rounded()
-        case .rule, .block: return 0
+        case .rule, .block, .directive: return 0
         case .cellBorder: return Self.gutter(context)
         case .lineBreak: return measure("↵", context.small) + 2
         case .footnote(_, let number): return measure(String(number), context.small) + 3
@@ -333,7 +401,7 @@ final class Styler {
         let rest = NSMutableAttributedString(string: text.substring(with: lineRange))
         Styler(
             context: context, model: model, text: text, target: rest, offset: lineRange.location,
-            width: width, measuring: true, card: card
+            width: width, measuring: true, card: card, atom: atom
         ).style(lineRange, selection: nil)
         func measure(_ range: NSRange) -> CGFloat {
             guard range.length > 0 else { return 0 }
@@ -484,9 +552,46 @@ final class Styler {
         target.addAttributes(
             [.font: context.hidden, .foregroundColor: UIColor.clear, .paragraphStyle: style], range: r)
         for key in [NSAttributedString.Key.kern, .quietmarkGlyph, .quietmarkLine, .strikethroughStyle,
-                    .underlineStyle, .backgroundColor, .quietmarkInline, .baselineOffset, .quietmarkLink]
+                    .underlineStyle, .backgroundColor, .quietmarkInline, .baselineOffset, .quietmarkLink,
+                    .quietmarkMark]
         {
             target.removeAttribute(key, range: r)
+        }
+    }
+
+    // MARK: Marks
+
+    /// Colors the text of each mark in `range` whose kind has a style, and
+    /// leaves its background for the layout fragment to draw. A mark's
+    /// bytes are plain text to the looks, so this is all it gets.
+    private func marks(in range: NSRange) {
+        guard !markStyles.isEmpty else { return }
+        let marks = model.marks
+        // The first mark that ends after the range starts.
+        var low = 0
+        var high = marks.count
+        while low < high {
+            let middle = (low + high) / 2
+            if Int(marks[middle].range.to) <= range.location { low = middle + 1 } else { high = middle }
+        }
+        for mark in marks[low...] {
+            let whole = mark.range.nsRange
+            guard whole.location < range.end else { break }
+            guard let style = markStyles[mark.kind] else { continue }
+            let clipped = NSIntersectionRange(whole, range)
+            guard clipped.length > 0 else { continue }
+            let r = t(clipped)
+            if let foreground = style.foreground {
+                // Hidden characters, if any, stay clear.
+                target.enumerateAttribute(.font, in: r) { value, run, _ in
+                    guard ((value as? UIFont)?.pointSize ?? 1) >= 1 else { return }
+                    target.addAttribute(.foregroundColor, value: foreground, range: run)
+                }
+            }
+            if let background = style.background {
+                let look = MarkLook(background: background, cornerRadius: style.cornerRadius, context: context)
+                target.addAttribute(.quietmarkMark, value: look, range: r)
+            }
         }
     }
 
@@ -503,8 +608,11 @@ final class Styler {
     }
 
     private func folded(at index: Int) -> Bool {
+        // A folded line's height is all but none; one with none at all
+        // grows to fit an app's view.
         let style = target.attribute(.paragraphStyle, at: index - offset, effectiveRange: nil) as? NSParagraphStyle
-        return (style?.maximumLineHeight ?? 1) < 1 || target.attribute(.quietmarkLine, at: index - offset, effectiveRange: nil)
+        let most = style?.maximumLineHeight ?? 1
+        return (most > 0 && most < 1) || target.attribute(.quietmarkLine, at: index - offset, effectiveRange: nil)
             .map { ($0 as? LineMark)?.card != nil } ?? false
     }
 
@@ -518,9 +626,13 @@ final class Styler {
             font = context.body
         }
         let lineHeight = context.lineHeight(for: font)
+        let rise = context.rise(of: font, in: lineHeight)
+        let tall = tallGlyphs(in: paragraph, taller: lineHeight - rise)
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = lineHeight
-        style.maximumLineHeight = lineHeight
+        // A line that holds an app's view taller than itself grows to fit
+        // it; the paragraph's other lines keep their height.
+        style.maximumLineHeight = tall.isEmpty ? lineHeight : 0
         if let level = info.heading, level <= 2 {
             style.paragraphSpacingBefore = (lineHeight * 0.3).rounded()
         }
@@ -540,13 +652,13 @@ final class Styler {
         // it holds, so an empty line, or the one after the text's last
         // line break, would otherwise be taller than a line with text, and
         // typing its first letter would move every line below it.
-        let rise = context.rise(of: font, in: lineHeight)
         if rise > 0 {
             target.enumerateAttribute(.baselineOffset, in: t(paragraph)) { value, sub, _ in
                 let current = (value as? CGFloat) ?? 0
                 target.addAttribute(.baselineOffset, value: current + rise, range: sub)
             }
         }
+        if !tall.isEmpty { grow(paragraph, around: tall, rise: rise) }
 
         let line = LineMark(context: context)
         line.quote = info.quote
@@ -560,6 +672,41 @@ final class Styler {
         line.table = info.table
         if line.drawsSomething {
             target.addAttribute(.quietmarkLine, value: line, range: t(paragraph))
+        }
+    }
+
+    /// The glyphs in `paragraph` drawn by an app's views taller than
+    /// `height`, by where their space is kept.
+    private func tallGlyphs(in paragraph: NSRange, taller height: CGFloat) -> [(index: Int, mark: GlyphMark)] {
+        hostedGlyphs.compactMap { index in
+            guard paragraph.contains(index),
+                  let mark = target.attribute(.quietmarkGlyph, at: index - offset, effectiveRange: nil) as? GlyphMark,
+                  mark.height > height
+            else { return nil }
+            return (index, mark)
+        }
+    }
+
+    /// Grows the lines that hold `tall` views to fit them. The text system
+    /// makes a line as tall as its characters reach, raised or lowered
+    /// ones included: the character that keeps a view's space is raised
+    /// to reach as far above the text's middle as the view does, and the
+    /// hidden one before it lowered to reach as far below. The view sits on
+    /// that middle, as a formula's pill does.
+    private func grow(_ paragraph: NSRange, around tall: [(index: Int, mark: GlyphMark)], rise: CGFloat) {
+        target.enumerateAttribute(.quietmarkGlyph, in: t(paragraph)) { value, _, _ in
+            (value as? GlyphMark)?.rise = rise
+        }
+        for (index, mark) in tall {
+            // The text system rounds a line's reach down to whole points,
+            // so each reaches a whole point past the view's edge.
+            let middle = rise + mark.font.xHeight / 2
+            let above = ceil(middle + mark.height / 2)
+            let below = ceil(mark.height / 2 - middle)
+            target.addAttribute(.baselineOffset, value: max(above - mark.font.ascender, rise), range: t(NSRange(location: index, length: 1)))
+            if index > paragraph.location, below > 0 {
+                target.addAttribute(.baselineOffset, value: -below, range: t(NSRange(location: index - 1, length: 1)))
+            }
         }
     }
 

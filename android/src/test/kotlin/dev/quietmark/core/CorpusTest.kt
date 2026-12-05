@@ -3,16 +3,16 @@
 
 package dev.quietmark.core
 
-import dev.quietmark.ffi.BlockRule
 import dev.quietmark.ffi.Document
 import dev.quietmark.ffi.Edit
-import dev.quietmark.ffi.Glyph
 import dev.quietmark.ffi.Key
-import dev.quietmark.ffi.Marker
+import dev.quietmark.ffi.Mark
 import dev.quietmark.ffi.Options
-import dev.quietmark.ffi.messageOptions
+import dev.quietmark.ffi.TextRange
 import dev.quietmark.ffi.noteOptions
-import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,150 +26,143 @@ import org.junit.Test
  *
  * The bindings have no whole-text functions, so where the Rust test checks
  * a document against them, this one checks it against a document read
- * fresh from the same text.
+ * fresh from the same text and marks. A case whose prose has a `Pending:`
+ * line naming `android` is skipped, as is one with an `Only: views` line,
+ * which needs what only a view keeps; the view's tests run those.
  */
 class CorpusTest {
-    private class Failure(val line: Int, message: String) : Exception(message)
-
-    private class Case(val name: String, val steps: MutableList<Step> = ArrayList())
-
-    private class Step(val kind: String, val body: String, val line: Int)
-
     /** The text, its selection, and a model whose document follows both. */
     private class State(var text: String, var selection: Utf16Range, val model: EditorModel) {
         val document: Document get() = model.document
+
+        /** A document read fresh from the text and the marks. */
+        fun fresh(options: Options): Document = Document.withMarks(text, options, model.marks)
     }
 
     @Test
     fun corpus() {
-        val root = File(System.getProperty("quietmark.corpus") ?: "../corpus")
-        val files = root.walkTopDown()
-            .filter { it.isFile && it.extension == "md" && it.name != "README.md" }
-            .sortedBy { it.path }
-            .toList()
-        assertTrue("no corpus files under ${root.absolutePath}", files.isNotEmpty())
-        val only = System.getenv("QUIETMARK_CASE")
-        var cases = 0
-        val failures = ArrayList<String>()
-        for (file in files) {
-            val shown = file.relativeTo(root).path
-            val parsed = try {
-                parse(file.readText())
-            } catch (failure: Failure) {
-                failures.add("corpus/$shown:${failure.line}: ${failure.message}")
-                continue
-            }
-            for (case in parsed) {
-                if (only != null && !case.name.contains(only)) continue
-                cases++
-                try {
-                    run(case)
-                } catch (failure: Failure) {
-                    failures.add("corpus/$shown:${failure.line} \"${case.name}\"\n${failure.message}")
-                }
-            }
-        }
-        assertTrue("no corpus cases ran", cases > 0)
+        assertTrue("no corpus files under ${Corpus.root.absolutePath}", Corpus.files().isNotEmpty())
+        val (count, failures) = Corpus.runCases({ it.pending || it.viewsOnly }) { run(it) }
+        assertTrue("no corpus cases ran", count > 0)
         assertTrue(
-            "${failures.size} of $cases corpus cases failed\n\n${failures.joinToString("\n\n")}",
+            "${failures.size} of $count corpus cases failed\n\n${failures.joinToString("\n\n")}",
             failures.isEmpty(),
         )
     }
 
-    /**
-     * Each `## name` starts a case, and the fences after it that name one of
-     * [KINDS] are its steps. Any other fence, and all prose, is left alone.
-     */
-    private fun parse(source: String): List<Case> {
-        val cases = ArrayList<Case>()
-        val lines = source.split('\n')
-        var index = 0
-        while (index < lines.size) {
-            val line = lines[index]
-            val opened = index
-            index++
-            if (line.startsWith("## ")) {
-                cases.add(Case(line.removePrefix("## ").trim()))
-                continue
-            }
-            val ticks = line.length - line.trimStart('`').length
-            if (ticks < 3) continue
-            val kind = line.substring(ticks).trim()
-            val body = ArrayList<String>()
-            var closed = false
-            while (index < lines.size) {
-                val inner = lines[index]
-                index++
-                val innerTicks = inner.length - inner.trimStart('`').length
-                if (innerTicks >= ticks && inner.substring(innerTicks).isBlank()) {
-                    closed = true
-                    break
-                }
-                body.add(inner)
-            }
-            if (!closed) throw Failure(opened + 1, "a fence never closes")
-            if (kind !in KINDS) continue
-            val case = cases.lastOrNull() ?: throw Failure(opened + 1, "a `$kind` fence before any `## ` case")
-            case.steps.add(Step(kind, body.joinToString("\n"), opened + 1))
-        }
-        return cases
+    @Test
+    fun aCaseOnlyViewsRunIsMarkedAndAnotherOnlyIsAMistake() {
+        val cases = Corpus.parse("## a\n\nOnly: views\n\n```text\nx\n```\n\n## b\n\n```text\ny\n```\n")
+        assertEquals(listOf("a" to true, "b" to false), cases.map { it.name to it.viewsOnly })
+        val failure = assertThrows(CorpusFailure::class.java) { Corpus.parse("## a\n\nOnly: web\n") }
+        assertEquals(3, failure.line)
     }
 
-    private fun run(case: Case) {
+    @Test
+    fun marksReadAndShowInCharacters() {
+        val text = "👋 @main.rs"
+        val marks = Corpus.readMarks(text, "file 2..10 file\n")
+        assertEquals(listOf(Mark("file", TextRange(3u, 11u), "file")), marks)
+        assertEquals("file 2..10 file", Corpus.showMarks(text, marks))
+        assertThrows(IllegalStateException::class.java) { Corpus.readMarks(text, "file 2-10 file") }
+    }
+
+    @Test
+    fun aMarkKeyReadsItsIdKindAndText() {
+        assertEquals(CorpusNewMark("f", "file", " @a "), Corpus.readMarkKey("mark f file \" @a \""))
+        assertNull(Corpus.readMarkKey("type mark"))
+        assertThrows(IllegalStateException::class.java) { Corpus.readMarkKey("mark f file") }
+    }
+
+    private fun run(case: CorpusCase) {
         var options = noteOptions()
         var state: State? = null
         var checks = 0
+        // Whether a step since the text has done anything, after which a
+        // `marks` fence says what the marks are rather than setting them.
+        var stepped = false
         val first = case.steps.firstOrNull()?.line ?: 0
         try {
             for (step in case.steps) {
-                fun fail(message: String): Nothing = throw Failure(step.line, message)
                 try {
                     when (step.kind) {
                         "options" -> {
-                            options = readOptions(step.body)
+                            options = Corpus.readOptions(step.body)
                             state?.model?.setOptions(options)
                         }
                         "text" -> {
-                            val (text, selection) = carets(step.body)
+                            val (text, selection) = Corpus.carets(step.body)
                             state?.model?.close()
                             state = State(text, selection, EditorModel(text, options))
+                            stepped = false
                         }
                         else -> {
-                            val now = state ?: fail("a `${step.kind}` fence before the case's `text`")
-                            when (step.kind) {
-                                "view" -> {
-                                    checks++
-                                    Document(now.text, options).use { whole ->
-                                        val got = textView(now.text, whole.look().markers, now.selection)
-                                        if (got != step.body) fail(differs("view", step.body, got))
-                                        sameLook(now, whole, "as edited")
-                                        for ((reached, how) in reached(now.text, options)) {
-                                            reached.use { sameLook(it, whole, now.selection, how) }
-                                        }
-                                    }
-                                }
-                                "keys" -> {
-                                    for (line in step.body.lines().filter { it.isNotBlank() }) {
-                                        press(now, line)
-                                        Document(now.text, options).use { sameLook(now, it, line) }
-                                    }
-                                }
-                                "expect" -> {
-                                    checks++
-                                    val got = withCarets(now.text, now.selection)
-                                    if (got != step.body) fail(differs("text", step.body, got))
-                                }
-                            }
+                            val now = state ?: error("a `${step.kind}` fence before the case's `text`")
+                            if (runStep(step, now, options, stepped)) checks++
+                            stepped = true
                         }
                     }
                 } catch (message: IllegalStateException) {
-                    fail(message.message ?: "failed")
+                    throw CorpusFailure(step.line, message.message ?: "failed")
                 }
             }
         } finally {
             state?.model?.close()
         }
-        if (checks == 0) throw Failure(first, "a case with no `view` or `expect`")
+        if (checks == 0) throw CorpusFailure(first, "a case with no `view` or `expect`")
+    }
+
+    /** One step after the case's text. Returns whether it checked something. */
+    private fun runStep(step: CorpusStep, now: State, options: Options, stepped: Boolean): Boolean {
+        when (step.kind) {
+            "marks" -> {
+                if (stepped) {
+                    val got = Corpus.showMarks(now.text, now.model.marks)
+                    check(got == step.body) { Corpus.differs("marks", step.body, got) }
+                    return true
+                }
+                // As a view's `marks` does: the marks go in, and a caret
+                // inside one goes to its nearer edge.
+                now.model.setMarks(Corpus.readMarks(now.text, step.body))
+                now.selection = now.model.snap(now.selection)
+                now.fresh(options).use { sameLook(now, it, "with its marks set") }
+                return false
+            }
+            "view" -> {
+                now.fresh(options).use { whole ->
+                    val got = textView(now.text, whole.look().markers, now.selection)
+                    check(got == step.body) { Corpus.differs("view", step.body, got) }
+                    sameLook(now, whole, "as edited")
+                    for ((reached, how) in reached(now.text, options)) {
+                        reached.use {
+                            // Marks set on a document reached without them
+                            // draw the same.
+                            it.setMarks(now.model.marks)
+                            sameLook(it, whole, now.selection, "$how, its marks set after")
+                        }
+                    }
+                }
+                return true
+            }
+            "keys" -> {
+                for (line in step.body.lines().filter { it.isNotBlank() }) {
+                    press(now, line)
+                    now.fresh(options).use { sameLook(now, it, line) }
+                }
+                return false
+            }
+            "expect" -> {
+                val got = Corpus.withCarets(now.text, now.selection)
+                check(got == step.body) { Corpus.differs("text", step.body, got) }
+                return true
+            }
+            "directives" -> {
+                val got = Corpus.showDirectives(now.text, now.document.look())
+                check(got == step.body) { Corpus.differs("directives", step.body, got) }
+                return true
+            }
+            else -> error("a fence it doesn't know: ${step.kind}")
+        }
     }
 
     /**
@@ -183,17 +176,16 @@ class CorpusTest {
         val model = state.model
         val markers = model.blocks.indices.flatMap { index ->
             val base = model.base(index)
-            model.look(index).markers.map { it.absolute(base) }
+            val line = model.blocks[index].line.toInt()
+            model.look(index).markers.map { it.absolute(base, line) }
         }
         val expected = whole.look().markers
-        if (markers != expected) {
-            check(false) {
-                differs(
-                    "view of the model's blocks $how",
-                    textView(state.text, expected, state.selection),
-                    textView(state.text, markers, state.selection),
-                ) + "  the markers differ:\n    whole: $expected\n    blocks: $markers"
-            }
+        check(markers == expected) {
+            Corpus.differs(
+                "view of the model's blocks $how",
+                textView(state.text, expected, state.selection),
+                textView(state.text, markers, state.selection),
+            ) + "  the markers differ:\n    whole: $expected\n    blocks: $markers"
         }
     }
 
@@ -204,11 +196,11 @@ class CorpusTest {
         val text = document.text()
         val wanted = textView(text, expected.markers, selection)
         val shown = textView(text, got.markers, selection)
-        var message = differs("view of a document $how", wanted, shown)
+        var message = Corpus.differs("view of a document $how", wanted, shown)
         if (wanted == shown) {
             message += "  the views match, the looks don't:\n    whole: $expected\n    document: $got"
         }
-        check(false) { message }
+        error(message)
     }
 
     /**
@@ -237,7 +229,8 @@ class CorpusTest {
     /**
      * One line of a `keys` fence, pressed as a view presses it: the core's
      * edit when it has one, applied change by change to the text and the
-     * model, or what a plain text view does with the key.
+     * model, or what a plain text view does with the key. An edit that
+     * reaches into a mark takes all of it.
      */
     private fun press(state: State, line: String) {
         val trimmed = line.trimEnd()
@@ -255,11 +248,24 @@ class CorpusTest {
             inStep(state)
             return
         }
+        Corpus.readMarkKey(trimmed)?.let { mark ->
+            // As a view's `insertMark` does: the text goes over the
+            // selection, widened over the marks it reaches into.
+            val range = state.model.widen(state.selection)
+            state.text = state.text.replaceRange(range.start, range.end, mark.text)
+            state.model.insertMark(range, mark.id, mark.kind, mark.text)
+            state.selection = Utf16Range.caret(range.start + mark.text.length)
+            inStep(state)
+            return
+        }
         val pressed = when (trimmed) {
             "Enter" -> Key.ENTER
             "Tab" -> Key.TAB
             "Shift-Tab" -> Key.SHIFT_TAB
             "Backspace" -> Key.BACKSPACE
+            "Delete" -> Key.DELETE
+            "Left" -> Key.LEFT
+            "Right" -> Key.RIGHT
             "Toggle" -> {
                 state.document.toggleTask(state.selection.start.toUInt())?.let { apply(state, it) }
                 inStep(state)
@@ -286,6 +292,26 @@ class CorpusTest {
                     replace(state, Utf16Range(before, selection.start), "")
                 }
             }
+            Key.DELETE -> when {
+                !selection.isEmpty -> replace(state, selection, "")
+                selection.end == state.text.length -> return
+                else -> {
+                    val after = Character.offsetByCodePoints(state.text, selection.end, 1)
+                    replace(state, Utf16Range(selection.start, after), "")
+                }
+            }
+            Key.LEFT, Key.RIGHT -> {
+                val left = pressed == Key.LEFT
+                state.selection = Utf16Range.caret(
+                    when {
+                        !selection.isEmpty -> if (left) selection.start else selection.end
+                        left && selection.start == 0 -> 0
+                        left -> Character.offsetByCodePoints(state.text, selection.start, -1)
+                        selection.end == state.text.length -> selection.end
+                        else -> Character.offsetByCodePoints(state.text, selection.end, 1)
+                    },
+                )
+            }
         }
         inStep(state)
     }
@@ -293,13 +319,18 @@ class CorpusTest {
     /** Checks that the document's text kept up with the case's. */
     private fun inStep(state: State) {
         val held = state.document.text()
-        check(held == state.text) { differs("document text", state.text, held) }
+        check(held == state.text) { Corpus.differs("document text", state.text, held) }
     }
 
+    /**
+     * Replaces [range], widened over each mark it reaches into, as a view
+     * does before it touches its own text, and puts the caret after.
+     */
     private fun replace(state: State, range: Utf16Range, insert: String) {
-        state.text = state.text.replaceRange(range.start, range.end, insert)
-        state.model.replace(range, insert)
-        state.selection = Utf16Range.caret(range.start + insert.length)
+        val wide = state.model.widen(range)
+        state.text = state.text.replaceRange(wide.start, wide.end, insert)
+        state.model.replace(wide, insert)
+        state.selection = Utf16Range.caret(wide.start + insert.length)
     }
 
     /** Applies an edit, as a view does, after checking it's one a view could apply. */
@@ -310,7 +341,7 @@ class CorpusTest {
             check(range.start >= at && range.end >= range.start && range.end <= state.text.length) {
                 "an edit with changes out of order or bounds: $edit"
             }
-            check(!splitsPair(state.text, range.start) && !splitsPair(state.text, range.end)) {
+            check(!Corpus.splitsPair(state.text, range.start) && !Corpus.splitsPair(state.text, range.end)) {
                 "an edit that splits a character: $edit"
             }
             at = range.end
@@ -324,93 +355,9 @@ class CorpusTest {
         val selection = edit.selectedRange
         check(
             selection.start <= selection.end && selection.end <= after.length &&
-                !splitsPair(after, selection.start) && !splitsPair(after, selection.end),
+                !Corpus.splitsPair(after, selection.start) && !Corpus.splitsPair(after, selection.end),
         ) { "an edit whose selection is off its text: $edit" }
         state.text = after
         state.selection = selection
-    }
-
-    private fun splitsPair(text: String, at: Int): Boolean =
-        at > 0 && at < text.length && text[at].isLowSurrogate() && text[at - 1].isHighSurrogate()
-
-    private fun readOptions(body: String): Options {
-        var options = noteOptions()
-        for (line in body.lines().map { it.trim() }.filter { it.isNotEmpty() }) {
-            val word = line.substringBefore(' ')
-            val rest = if (line.contains(' ')) line.substringAfter(' ').trim() else ""
-            val on = when (rest) {
-                "on" -> true
-                "off" -> false
-                else -> null
-            }
-            options = when {
-                word == "note" -> noteOptions()
-                word == "message" -> messageOptions()
-                word == "no-blocks" -> options.copy(blocks = emptyList())
-                word == "fence" && rest.isNotEmpty() -> options.copy(blocks = options.blocks + BlockRule.Fence(rest))
-                word == "directive" && rest.isNotEmpty() ->
-                    options.copy(blocks = options.blocks + BlockRule.Directive(rest))
-                word == "fold_lines" && on != null -> options.copy(foldLines = on)
-                word == "bullets" && on != null -> options.copy(bullets = on)
-                word == "tasks" && on != null -> options.copy(tasks = on)
-                word == "math" && on != null -> options.copy(math = on)
-                word == "images" && on != null -> options.copy(images = on)
-                word == "html" && on != null -> options.copy(html = on)
-                word == "max_block" && rest.toULongOrNull() != null -> options.copy(maxBlock = rest.toULong())
-                else -> error("an option it doesn't know: $line")
-            }
-        }
-        return options
-    }
-
-    private companion object {
-        val KINDS = setOf("options", "text", "view", "keys", "expect")
-
-        /** Text with one `‸` for the caret, or two around a selection. */
-        fun carets(marked: String): Pair<String, Utf16Range> {
-            val at = marked.withIndex().filter { it.value == CARET }.mapIndexed { index, it -> it.index - index }
-            val text = marked.replace(CARET.toString(), "")
-            return when (at.size) {
-                1 -> text to Utf16Range.caret(at[0])
-                2 -> text to Utf16Range(at[0], at[1])
-                0 -> error("the text needs a ‸ for the caret")
-                else -> error("more than two ‸ in the text")
-            }
-        }
-
-        fun withCarets(text: String, selection: Utf16Range): String = buildString {
-            append(text, 0, selection.start)
-            append(CARET)
-            if (!selection.isEmpty) {
-                append(text, selection.start, selection.end)
-                append(CARET)
-            }
-            append(text, selection.end, text.length)
-        }
-
-        fun differs(what: String, expected: String, got: String): String = buildString {
-            appendLine("  expected $what:")
-            for (line in expected.split('\n')) appendLine("    $line")
-            appendLine("  got:")
-            for (line in got.split('\n')) appendLine("    $line")
-        }
-
-        fun Marker.absolute(base: Int): Marker {
-            val glyph = glyph
-            return copy(
-                range = range.absolute(base).toTextRange(),
-                reveal = reveal?.absolute(base)?.toTextRange(),
-                glyph = if (glyph is Glyph.Block) {
-                    Glyph.Block(
-                        glyph.block.copy(
-                            range = glyph.block.range.absolute(base).toTextRange(),
-                            caret = glyph.block.caret + base.toUInt(),
-                        ),
-                    )
-                } else {
-                    glyph
-                },
-            )
-        }
     }
 }

@@ -23,6 +23,7 @@ rustup +1.100.0 target add wasm32-unknown-unknown \
   aarch64-apple-ios aarch64-apple-ios-sim \
   aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo install wasm-opt --version 0.133.0 --locked
 cargo install cargo-ndk --locked
 ```
 
@@ -107,6 +108,11 @@ for 2FA on each approval through a link to open in a browser. If an
 approval fails or its link expires, `scripts/release.sh --approve 0.2.0`
 tries again.
 
+A pre-release such as `scripts/release.sh 0.2.0-next.0` goes the same way,
+except that the tag sits on `dev` and `main` stays at the last release. npm
+gets it under the `next` tag, so `npm install quietmark` still gives the
+latest release and `quietmark@next` gives the pre-release.
+
 By hand, the steps are:
 
 1. Write the new version into every file, and commit:
@@ -154,5 +160,5 @@ The Rust crates aren't on crates.io, and each sets `publish = false`, so
 `cargo publish` refuses them. The workspace swaps in a patched markdown
 1.0.0 from `vendor/` through `[patch.crates-io]`, and Cargo applies that
 patch only inside this workspace. A published `quietmark` crate would
-build against the unpatched markdown and lose the three fixes that
-`vendor/README.md` describes.
+build against the unpatched markdown, which lacks the directives and the
+three fixes that `vendor/README.md` describes, and wouldn't compile.

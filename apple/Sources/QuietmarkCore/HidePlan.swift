@@ -83,8 +83,26 @@ public extension DrawnBlock {
     func moved(by delta: Int) -> DrawnBlock {
         guard delta != 0 else { return self }
         var block = self
+        if case .directive(let name, let attributes, let directive) = block.kind {
+            block.kind = .directive(name: name, attributes: attributes, directive: directive.moved(by: delta))
+        }
         block.range = TextRange(block.range.absolute(delta))
         block.caret = UInt32(Int(block.caret) + delta)
         return block
+    }
+}
+
+public extension Directive {
+    /// The directive `delta` units further on, its label and body with it.
+    func moved(by delta: Int) -> Directive {
+        guard delta != 0 else { return self }
+        var directive = self
+        directive.range = TextRange(range.absolute(delta))
+        if let label {
+            directive.label = Labelled(text: label.text, range: TextRange(label.range.absolute(delta)))
+        }
+        directive.body = body.map { TextRange($0.absolute(delta)) }
+        directive.caret = UInt32(Int(caret) + delta)
+        return directive
     }
 }

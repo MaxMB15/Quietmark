@@ -2,6 +2,8 @@
 
 Quietmark is live-preview Markdown editing that never rewrites your text.
 
+Try it in your browser: <https://maxmb15.github.io/Quietmark/>
+
 You edit the Markdown itself. While the caret is away, `**bold**` reads as
 bold, `- [ ] milk` as a box beside "milk", and a table as a grid. Move the
 caret onto a token and only that token shows its syntax again, so you can
@@ -38,6 +40,11 @@ While the selection is off them:
 - Mermaid fences, and any fences or `:::` containers the app registers,
   draw whole. A view shows their source until the app draws them its own
   way.
+- Directives read as remark-directive reads them, and a name the app
+  registers draws in the forms it registers: `:name[label]{attributes}` in
+  a sentence, `::name` on a line of its own, and `:::name` around lines.
+  For now a leaf or container directive draws only at the top, not in a
+  list item or a quote, where remark-directive reads one too.
 
 Keys:
 
@@ -168,7 +175,8 @@ The rules live in one Rust core, so every platform behaves the same:
   for React Native.
 - `corpus/` holds the behaviour as plain Markdown cases: a text with a
   caret, keys to press, and what the text and the view should be after.
-  The Rust tests, both web packages and the Android tests run every case.
+  The Rust tests, both web packages and the iOS and Android tests run
+  every case.
   See [corpus/README.md](corpus/README.md).
 - `vendor/markdown` is the Markdown parser with three fixes. See
   [vendor/README.md](vendor/README.md).
@@ -184,7 +192,7 @@ cargo fmt --all --check
 ```
 
 Set `QUIETMARK_CASE` to part of a case's name to run only the corpus cases
-that match it. The Android tests read it too.
+that match it. The iOS and Android tests read it too.
 
 ### Web
 
@@ -195,6 +203,7 @@ pins:
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo install wasm-opt --version 0.133.0 --locked  # optional; shrinks the module
 ```
 
 Then, from the repository root:
@@ -207,11 +216,22 @@ pnpm typecheck
 ```
 
 `pnpm build:wasm` builds only the WebAssembly core. The example page in
-`examples/web` runs on what `pnpm build` made:
+`examples/web` runs on what `pnpm build` made. It is also the demo that
+GitHub Pages serves:
 
 ```sh
 pnpm --filter quietmark-example-web dev
 ```
+
+`pnpm --filter quietmark-example-web pages` builds the page as Pages
+serves it, under `/Quietmark/`, and checks it in Chromium and WebKit:
+the tour, a note of your own kept across a reload, opening, downloading
+and copying a note, a browser that keeps nothing, and that the page asks
+no other site for anything. It needs Playwright's Chromium and WebKit.
+
+`pnpm --filter quietmark-example-web bench` opens a 100 KB note with 200
+directives in a headless browser, times typing in it, and prints a table
+in milliseconds. It needs Playwright's Chromium.
 
 ### iOS
 
@@ -257,8 +277,8 @@ pnpm typecheck
 
 New behaviour starts as a corpus case. Write the case in `corpus/`, watch
 it fail in `cargo test`, then change the core until it passes. The web
-packages and the Android tests then run the same case against what they
-draw. The [corpus README](corpus/README.md) says how a case is written.
+packages and the iOS and Android tests then run the same case against
+what they draw. The [corpus README](corpus/README.md) says how a case is written.
 
 ## Releasing
 

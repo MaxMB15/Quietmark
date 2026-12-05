@@ -425,7 +425,9 @@ fn guards_dollars_without_moving_offsets() {
     assert_eq!(guarded, "%5 and %6, $x$ and \\$");
     assert_eq!(dollars::restore(&guarded, stand_in), text);
     // A text that holds the first choice gets the next.
-    assert_eq!(dollars::stand_in(&["50% of $5"]), Some(b'{'));
+    assert_eq!(dollars::stand_in(&["50% of $5"]), Some(b','));
+    // A brace means something to a directive, and \x01 masks a mark.
+    assert_eq!(dollars::stand_in(&["50%, {$5}"]), Some(0x02));
     assert_eq!(dollars::stand_in(&["no dollars"]), None);
 }
 
@@ -523,6 +525,10 @@ fn every_options() -> Vec<Options> {
     let mut directives = Options::note();
     directives.blocks.push(BlockRule::directive("note"));
     directives.blocks.push(BlockRule::directive("tip"));
+    directives.directives.push(crate::DirectiveRule::new(
+        "abbr",
+        &[crate::Form::Text, crate::Form::Leaf],
+    ));
     vec![Options::note(), Options::message(), none, directives]
 }
 
@@ -768,4 +774,141 @@ fn never_panics_on_scrambled_syntax() {
         let each = &options[round % options.len()];
         check(&text, &look(&text, each));
     }
+}
+
+/// The directives a look draws, in text order.
+fn directives(look: &Look) -> Vec<crate::Directive> {
+    look.markers
+        .iter()
+        .filter_map(|marker| match &marker.glyph {
+            Some(Glyph::Directive(directive)) => Some(directive.clone()),
+            Some(Glyph::Block(block)) => match &block.kind {
+                BlockKind::Directive(directive) => Some(directive.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+fn drawing(forms: &[crate::Form]) -> Options {
+    let mut options = Options::note();
+    options
+        .directives
+        .push(crate::DirectiveRule::new("abbr", forms));
+    options
+}
+
+#[test]
+fn reads_a_text_directive_whole() {
+    use crate::{Attributes, Directive, Form, Labelled};
+    let text = "See :abbr[*HT*ML]{#a .b title=\"x &amp; y\"} now";
+    let found = directives(&look(text, &drawing(&[Form::Text])));
+    let end = at(text, " now");
+    assert_eq!(
+        found,
+        [Directive {
+            name: "abbr".into(),
+            form: Form::Text,
+            range: Range::new(4, end),
+            label: Some(Labelled {
+                text: "*HT*ML".into(),
+                range: Range::new(10, 16),
+            }),
+            attributes: Attributes {
+                id: Some("a".into()),
+                classes: vec!["b".into()],
+                pairs: vec![("title".into(), "x & y".into())],
+            },
+            raw_attributes: "{#a .b title=\"x &amp; y\"}".into(),
+            body: None,
+            caret: end,
+        }]
+    );
+    // Its marker hides it whole, and the selection on it shows it.
+    let marker = &look(text, &drawing(&[Form::Text])).markers[0];
+    assert_eq!(marker.range, Range::new(4, end));
+    assert_eq!(marker.reveal, Some(Range::new(4, end)));
+}
+
+#[test]
+fn reads_a_leaf_directive_whole() {
+    use crate::Form;
+    let text = "para\n\n::abbr[Label]{key=v}  \n\nafter";
+    let found = directives(&look(text, &drawing(&[Form::Leaf])));
+    let [directive] = &found[..] else {
+        panic!("one leaf directive in {found:?}");
+    };
+    let start = at(text, "::abbr");
+    assert_eq!(directive.form, Form::Leaf);
+    // Its range takes in the white space after it, as micromark's does.
+    assert_eq!(directive.range, Range::new(start, at(text, "\n\nafter")));
+    assert_eq!(
+        directive.label.as_ref().map(|label| label.range),
+        Some(Range::new(start + 7, start + 12))
+    );
+    assert_eq!(directive.attributes.get("key"), Some("v"));
+    assert_eq!(directive.raw_attributes, "{key=v}");
+    // Its caret goes to the end of its line.
+    assert_eq!(directive.caret, at(text, "\n\nafter"));
+}
+
+#[test]
+fn reads_a_container_directive_whole() {
+    use crate::Form;
+    let text = ":::abbr[Label]{.x class=\"y z\"}\nbody\n:::\n\nafter";
+    let found = directives(&look(text, &drawing(&[Form::Container])));
+    let [directive] = &found[..] else {
+        panic!("one container directive in {found:?}");
+    };
+    assert_eq!(directive.range, Range::new(0, at(text, "\n\nafter")));
+    assert_eq!(
+        directive.label.as_ref().map(|label| label.text.as_str()),
+        Some("Label")
+    );
+    assert_eq!(
+        directive.label.as_ref().map(|label| label.range),
+        Some(Range::new(8, 13))
+    );
+    assert_eq!(directive.attributes.classes, ["x", "y", "z"]);
+    assert_eq!(
+        directive.body,
+        Some(Range::new(at(text, "body"), at(text, "\n:::")))
+    );
+    assert_eq!(directive.caret, at(text, "body"));
+}
+
+#[test]
+fn a_directive_keeps_the_dollars_in_it() {
+    use crate::Form;
+    let text = "Costs :abbr[$5 or $6]{price=\"$5\"} now $x$";
+    let found = directives(&look(text, &drawing(&[Form::Text])));
+    let [directive] = &found[..] else {
+        panic!("one text directive in {found:?}");
+    };
+    assert_eq!(
+        directive.label.as_ref().map(|label| label.text.as_str()),
+        Some("$5 or $6")
+    );
+    assert_eq!(directive.attributes.get("price"), Some("$5"));
+}
+
+#[test]
+fn reads_directives_only_in_a_registered_form() {
+    use crate::Form;
+    let text = ":::abbr\nx\n:::\n\n::abbr\n\nSee :abbr now";
+    let forms = |options: &Options| -> Vec<Form> {
+        directives(&look(text, options))
+            .iter()
+            .map(|directive| directive.form)
+            .collect()
+    };
+    assert_eq!(forms(&Options::note()), []);
+    assert_eq!(forms(&drawing(&[Form::Text])), [Form::Text]);
+    assert_eq!(forms(&drawing(&[Form::Leaf])), [Form::Leaf]);
+    assert_eq!(forms(&drawing(&[Form::Container])), [Form::Container]);
+    assert_eq!(
+        forms(&drawing(&[Form::Container, Form::Leaf, Form::Text])),
+        [Form::Container, Form::Leaf, Form::Text]
+    );
 }

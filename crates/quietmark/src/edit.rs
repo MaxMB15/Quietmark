@@ -23,6 +23,11 @@ pub enum Key {
     Tab,
     ShiftTab,
     Backspace,
+    /// Deletes forward. Only a [`crate::Mark`] gives it a meaning.
+    Delete,
+    /// The arrows, which step over a [`crate::Mark`] in one press.
+    Left,
+    Right,
 }
 
 /// One replacement, by its range in the text before the edit.
@@ -63,7 +68,8 @@ pub fn key(text: &str, selection: Range, key: Key) -> Option<Edit> {
         && text.is_char_boundary(selection.from)
         && text.is_char_boundary(selection.to);
     // Backspace with a selection deletes it, as it does in any text box.
-    if !valid || (key == Key::Backspace && !selection.is_empty()) {
+    let marks_only = matches!(key, Key::Delete | Key::Left | Key::Right);
+    if !valid || marks_only || (key == Key::Backspace && !selection.is_empty()) {
         return None;
     }
     let doc = Doc::new(text)?;
@@ -72,6 +78,7 @@ pub fn key(text: &str, selection: Range, key: Key) -> Option<Edit> {
         Key::Tab => indent::indent(&doc, selection, false),
         Key::ShiftTab => indent::indent(&doc, selection, true),
         Key::Backspace => backspace::backspace(&doc, selection.from),
+        Key::Delete | Key::Left | Key::Right => None,
     }
 }
 

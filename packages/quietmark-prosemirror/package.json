@@ -1,10 +1,10 @@
 {
   "name": "quietmark-prosemirror",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Live-preview Markdown editing in ProseMirror and TipTap that never rewrites your text",
   "license": "MIT",
   "author": "Max Boksem",
-  "homepage": "https://github.com/MaxMB15/Quietmark/tree/main/packages/quietmark-prosemirror#readme",
+  "homepage": "https://maxmb15.github.io/Quietmark/",
   "bugs": {
     "url": "https://github.com/MaxMB15/Quietmark/issues"
   },
@@ -15,10 +15,21 @@
   },
   "keywords": [
     "markdown",
+    "markdown-editor",
     "editor",
+    "text-editor",
     "live-preview",
+    "wysiwyg",
+    "commonmark",
+    "gfm",
     "prosemirror",
-    "tiptap"
+    "prosemirror-plugin",
+    "tiptap",
+    "tiptap-extension",
+    "rich-text-editor",
+    "wasm",
+    "directives",
+    "mentions"
   ],
   "type": "module",
   "sideEffects": [

@@ -9,7 +9,11 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import android.os.SystemClock
+import android.text.DynamicLayout
+import android.text.Editable
+import android.text.SpanWatcher
 import android.text.Spanned
+import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -24,6 +28,7 @@ import dev.quietmark.GlyphSpan
 import dev.quietmark.HiddenSpan
 import dev.quietmark.HighlightSpan
 import dev.quietmark.InlineSpan
+import dev.quietmark.LayoutWatcher
 import dev.quietmark.LineMark
 import dev.quietmark.LineSpan
 import dev.quietmark.LinkSpan
@@ -31,6 +36,8 @@ import dev.quietmark.QuietmarkEditText
 import dev.quietmark.QuietmarkPalette
 import dev.quietmark.QuietmarkSpan
 import dev.quietmark.ShiftSpan
+import dev.quietmark.clip
+import dev.quietmark.core.EditorModel
 import dev.quietmark.core.Utf16Range
 import dev.quietmark.core.applyTo
 import dev.quietmark.ffi.BlockKind
@@ -45,6 +52,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -54,6 +63,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import kotlin.math.min
+import kotlin.random.Random
 
 /**
  * The view in a window: what a restyle leaves after each edit has to be
@@ -91,7 +102,7 @@ class QuietmarkEditTextTest {
         val view = QuietmarkEditText(activity)
         views.add(view)
         setUp(view)
-        container.addView(view, ViewGroup.LayoutParams(WIDTH, ViewGroup.LayoutParams.WRAP_CONTENT))
+        container.addView(view, ViewGroup.LayoutParams(widths[view] ?: WIDTH, ViewGroup.LayoutParams.WRAP_CONTENT))
         view.markdown = text
         if (focus) {
             assertTrue(view.requestFocus())
@@ -103,13 +114,30 @@ class QuietmarkEditTextTest {
 
     private fun settle(view: View) {
         idle()
-        view.measure(
-            View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-        )
-        view.layout(0, 0, WIDTH, view.measuredHeight)
+        place(view)
         idle()
     }
+
+    /** Measures and lays [view] out at its width and height. */
+    private fun place(view: View) {
+        val width = widths[view] ?: WIDTH
+        val height = heights[view]
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            if (height != null) {
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+            } else {
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            },
+        )
+        view.layout(0, 0, width, view.measuredHeight)
+    }
+
+    /** Views given a height of their own, which scroll their text. */
+    private val heights = HashMap<View, Int>()
+
+    /** Views given a width other than [WIDTH]. */
+    private val widths = HashMap<View, Int>()
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
@@ -225,6 +253,560 @@ class QuietmarkEditTextTest {
         check(view, "bigger theme")
     }
 
+    /**
+     * How a set of edits runs: restyling at once, then a little at a time
+     * in small pieces after each edit, and with edits made while pieces
+     * are left.
+     */
+    private enum class Pace { AT_ONCE, IN_PIECES, EDITING_BETWEEN_PIECES }
+
+    /** An edit made after [anchor]: [insert] typed, or a backspace if it's empty. */
+    private class Edit(val anchor: String, val insert: String)
+
+    private fun type(insert: String, after: String) = Edit(after, insert)
+
+    private fun delete(after: String) = Edit(after, "")
+
+    /**
+     * A fence opened near the top takes in the rest, and closing it gives
+     * it back.
+     */
+    @Test
+    fun openingAndClosingAFence() {
+        checkPaces(
+            MIXED,
+            type("\n\n~~", after = "Intro paragraph"),
+            type("~", after = "Intro paragraph\n\n~~"),
+            delete(after = "Intro paragraph\n\n~~~"),
+            type("~", after = "Intro paragraph\n\n~~"),
+            type("x", after = "| a "),
+            delete(after = "Intro paragraph\n\n~~~"),
+        )
+    }
+
+    /**
+     * Typing into an empty note, a letter and back, then a heading and the
+     * empty lines after it, with the caret at the end of the text.
+     */
+    @Test
+    fun typingIntoAnEmptyNote() {
+        checkPaces(
+            "",
+            type("x", after = ""),
+            delete(after = "x"),
+            type("#", after = ""),
+            type(" A heading", after = "#"),
+            type("\n", after = "# A heading"),
+            type("\n", after = "# A heading\n"),
+            type("x", after = "# A heading\n\n"),
+            delete(after = "# A heading\n\nx"),
+        )
+    }
+
+    /** A fence in a long note, at the default sizes. */
+    @Test
+    fun aFenceInALongNote() {
+        checkPaces(
+            MIXED.repeat(5),
+            type("\n\n~~", after = "Intro paragraph"),
+            type("~", after = "Intro paragraph\n\n~~"),
+            delete(after = "Intro paragraph\n\n~~~"),
+            paces = listOf(Pace.AT_ONCE),
+        )
+    }
+
+    /**
+     * A letter lays out only the lines it touches: the view keeps its text
+     * layout, with a placeholder or without one, rather than making a new
+     * one for all the text.
+     */
+    @Test
+    @Config(sdk = [24, 29, 33, 35])
+    fun typingKeepsTheLayout() {
+        for (placeholder in listOf(null, "Write something")) {
+            val view = editor("one\n\ntwo") { it.placeholder = placeholder }
+            val layout = view.layout
+            val ic = connection(view)
+            ic.commitText("x", 1)
+            settle(view)
+            ic.deleteSurroundingText(1, 0)
+            settle(view)
+            assertSame("placeholder $placeholder", layout, view.layout)
+            assertEquals(placeholder, view.hint?.toString())
+            container.removeView(view)
+        }
+    }
+
+    /**
+     * Edits all over a note, a seeded few dozen: letters, line breaks,
+     * fences opened and closed, deletions and pastes. What each edit moves
+     * along has to lay out as a fresh view does.
+     */
+    @Test
+    @Config(sdk = [24, 29, 33, 35])
+    fun editsAllOverANote() {
+        val random = Random(20_261_204)
+        val view = scrollingEditor(MIXED + "\n" + MIXED)
+        val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+        fun lineStart(text: String, at: Int) = text.lastIndexOf('\n', at - 1) + 1
+        repeat(40) { index ->
+            val text = view.markdown
+            val at = random.nextInt(text.length + 1)
+            val ic = connection(view)
+            val edit = when (random.nextInt(6)) {
+                0 -> {
+                    view.setSelection(at)
+                    ic.commitText("x", 1)
+                    "x at $at"
+                }
+                1 -> {
+                    view.setSelection(at)
+                    ic.commitText("\n", 1)
+                    "a line break at $at"
+                }
+                2 -> {
+                    val line = lineStart(text, at)
+                    view.setSelection(line)
+                    ic.commitText(if (random.nextBoolean()) "~~~\n" else "```\n", 1)
+                    "a fence at $line"
+                }
+                3 -> {
+                    val fence = Regex("(?m)^(~~~|```)\n").findAll(text).toList().randomOrNull(random)?.range
+                    if (fence == null) {
+                        "nothing"
+                    } else {
+                        view.setSelection(fence.first, fence.last + 1)
+                        ic.commitText("", 1)
+                        "a fence taken off at ${fence.first}"
+                    }
+                }
+                4 -> {
+                    val end = min(text.length, at + random.nextInt(1, 40))
+                    view.setSelection(at, end)
+                    ic.commitText("", 1)
+                    "deleted $at..$end"
+                }
+                else -> {
+                    val from = random.nextInt(MIXED.length)
+                    val piece = MIXED.substring(from, min(MIXED.length, from + random.nextInt(1, 160)))
+                    view.setSelection(at)
+                    ic.commitText(piece, 1)
+                    "pasted ${piece.length} at $at"
+                }
+            }
+            settle(view)
+            view.draw(Canvas(bitmap))
+            view.restyleStale()
+            assertEquals(edit, 1 to 0, layoutWatchers(view))
+            check(view, "edit $index: $edit")
+        }
+    }
+
+    /**
+     * A new text layout, as a new placeholder makes, has the view's watcher
+     * put in place of its own before the next edit.
+     */
+    @Test
+    @Config(sdk = [24, 29, 33, 35])
+    fun aNewLayoutIsWatchedToo() {
+        val view = editor(MIXED)
+        val first = view.layout
+        assertEquals(1 to 0, layoutWatchers(view))
+        view.placeholder = "Write something"
+        settle(view)
+        assertNotSame(first, view.layout)
+        view.setSelection(view.markdown.indexOf("Intro paragraph") + "Intro paragraph".length)
+        connection(view).commitText("\n\n~~~", 1)
+        assertEquals(1 to 0, layoutWatchers(view))
+        check(view, "opened a fence after a new layout")
+    }
+
+    /**
+     * The text layout made again between edits, and during one, as an app
+     * may in its own text watcher: for new Markdown, a new placeholder, a
+     * new width. The layout's own watcher hears every edit, by itself or
+     * behind the view's, which never stands for a layout the view no
+     * longer has; and the edits lay out as a fresh view does.
+     */
+    @Test
+    @Config(sdk = [24, 29, 33, 35])
+    fun newLayoutsBetweenAndDuringEdits() {
+        val view = editor(MIXED)
+        var during: (() -> Unit)? = null
+        var made = 0
+        view.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence, start: Int, count: Int, after: Int) = Unit
+
+            override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) = Unit
+
+            override fun afterTextChanged(s: Editable) {
+                val change = during ?: return
+                // What the change sets reaches here too.
+                during = null
+                try {
+                    val layout = view.layout
+                    change()
+                    if (view.layout !== layout) made++
+                } finally {
+                    during = change
+                }
+            }
+        })
+        var placeholder: CharSequence = "Write something"
+        val newPlaceholder = {
+            placeholder = if (placeholder == "Write something") "Write" else "Write something"
+            view.placeholder = placeholder
+        }
+        val newWidth = {
+            val width = if ((widths[view] ?: WIDTH) == WIDTH) WIDTH - 120 else WIDTH
+            widths[view] = width
+            view.layoutParams.width = width
+            place(view)
+        }
+        val newMarkdown = { view.markdown = view.markdown }
+        val changes = listOf("new Markdown" to newMarkdown, "a new placeholder" to newPlaceholder, "a new width" to newWidth)
+        for ((name, change) in changes) {
+            val layout = view.layout
+            change()
+            settle(view)
+            assertNotSame(name, layout, view.layout)
+            fenceEdits(view, "$name between edits")
+        }
+        for ((name, change) in changes) {
+            made = 0
+            during = change
+            fenceEdits(view, "$name during an edit")
+            during = null
+            assertEquals(name, 3, made)
+        }
+    }
+
+    /** With its watcher switched off, the view leaves the layout's own on the text and lays out as before. */
+    @Test
+    fun withoutItsWatcherTheViewLaysOutAsBefore() {
+        LayoutWatcher.enabled = false
+        try {
+            val view = editor(MIXED)
+            assertEquals(0 to 1, layoutWatchers(view))
+            fenceEdits(view, "switched off", watchers = 0 to 1)
+        } finally {
+            LayoutWatcher.enabled = true
+        }
+    }
+
+    /**
+     * Opens a fence that runs to the end of the note, types inside it and
+     * takes it off again, checking each edit's watchers and layout. A
+     * layout made since the view last drew, or began an edit, has the
+     * layout's own watcher by itself until the view does.
+     */
+    private fun fenceEdits(view: QuietmarkEditText, step: String, watchers: Pair<Int, Int> = 1 to 0) {
+        val bitmap = Bitmap.createBitmap(WIDTH, 200, Bitmap.Config.ARGB_8888)
+        fun edit(name: String, start: Int, end: Int, insert: String) {
+            val at = "$step: $name"
+            view.setSelection(start, end)
+            connection(view).commitText(insert, 1)
+            assertTrue(at, layoutHears(view))
+            settle(view)
+            assertTrue(at, layoutHears(view))
+            view.draw(Canvas(bitmap))
+            view.restyleStale()
+            assertEquals(at, watchers, layoutWatchers(view))
+            assertTrue(at, layoutHears(view))
+            check(view, at)
+        }
+        val intro = view.markdown.indexOf("Intro paragraph")
+        edit("a fence opened", intro, intro, "~~~\n")
+        val quote = view.markdown.indexOf("A quote") + 2
+        edit("a letter in the fence", quote, quote, "x")
+        val fence = view.markdown.indexOf("~~~\nIntro paragraph")
+        edit("the fence taken off", fence, fence + 4, "")
+    }
+
+    /**
+     * Whether the text layout's own watcher is on the text, by itself or
+     * behind the view's, and nothing else of either kind is.
+     */
+    private fun layoutHears(view: QuietmarkEditText): Boolean {
+        val own = DynamicLayout::class.java.getDeclaredField("mWatcher").apply { isAccessible = true }.get(view.layout)
+        val text = view.text as Spanned
+        val standing = text.getSpans(0, text.length, SpanWatcher::class.java)
+            .filter { it is LayoutWatcher || it.javaClass.name == LayoutWatcher.LAYOUTS_OWN }
+        return own != null && standing.size == 1 && (standing[0] === own || (standing[0] as? LayoutWatcher)?.layout === own)
+    }
+
+    /** How many of the view's watchers stand on the text, and how many of the layout's own. */
+    private fun layoutWatchers(view: QuietmarkEditText): Pair<Int, Int> {
+        val text = view.text as Spanned
+        val watchers = text.getSpans(0, text.length, SpanWatcher::class.java)
+        return watchers.count { it is LayoutWatcher } to watchers.count { it.javaClass.name == LayoutWatcher.LAYOUTS_OWN }
+    }
+
+    @Test
+    fun typingThroughANoteInPieces() {
+        val edits = listOf(
+            "# Title", "**bold**", "- [ ] a task", "| a ", "let x", "x^2", "Inline math \$a", "graph TD",
+            "nested quote", "A callout", "<kbd>Cmd", "[ref]:", "Para before code", "plain code",
+        ).map { type("z", after = it) } + listOf(
+            type("\n", after = "# Title"),
+            type("`", after = "Para before code\n"),
+            delete(after = "Para before code\n`"),
+        )
+        checkPaces(MIXED, *edits.toTypedArray())
+    }
+
+    /**
+     * Text left to restyle later that an edit deletes whole goes with it,
+     * and restyling what's left comes to an end.
+     */
+    @Test
+    fun deletingTextLeftToRestyle() {
+        paced(Pace.IN_PIECES) {
+            val view = scrollingEditor(MIXED)
+            view.setSelection(MIXED.indexOf("Intro paragraph") + "Intro paragraph".length)
+            connection(view).commitText("\n\n~~~", 1)
+            settle(view)
+            view.restyleStale(pieces = 2)
+            val gone = view.stale.last()
+            view.setSelection(gone.start, gone.end)
+            connection(view).commitText("", 1)
+            settle(view)
+            assertTrue(view.stale.none { it.isEmpty })
+            view.restyleStale(pieces = 10_000)
+            assertEquals(emptyList<Utf16Range>(), view.stale)
+            check(view, "deleted what was left")
+        }
+    }
+
+    /** Restyling waits for the main thread, a few pieces at a time. */
+    @Test
+    fun theRestRestylesOnItsOwn() {
+        paced(Pace.IN_PIECES) {
+            val view = scrollingEditor(MIXED)
+            view.setSelection(MIXED.indexOf("Intro paragraph") + "Intro paragraph".length)
+            connection(view).commitText("\n\n~~~", 1)
+            settle(view)
+            assertTrue(view.stale.isNotEmpty())
+            repeat(1_000) {
+                if (view.stale.isEmpty()) return@repeat
+                shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
+            }
+            assertEquals(emptyList<Utf16Range>(), view.stale)
+            check(view, "restyled on its own")
+        }
+    }
+
+    /**
+     * Pieces restyled above the screen leave the text on it where it was,
+     * though the lines they restyle change height: a fence opened near the
+     * top leaves the text below it styled for what it was.
+     */
+    @Test
+    fun piecesAboveTheScreenHoldTheTextStill() {
+        paced(Pace.IN_PIECES) {
+            val note = MIXED.repeat(3)
+            val view = scrollingEditor(note)
+            view.setSelection(note.indexOf("Intro paragraph") + "Intro paragraph".length)
+            connection(view).commitText("\n\n~~~", 1)
+            settle(view)
+            // The caret halfway down, in the middle of the screen, with
+            // stale text above the screen and below it.
+            val text = view.markdown
+            val caret = text.indexOf('\n', text.length / 2) + 1
+            view.setSelection(caret)
+            fun top(at: Int) = view.layout.let { it.getLineTop(it.getLineForOffset(at)) }
+            view.scrollTo(0, top(caret) + view.totalPaddingTop - HEIGHT / 2)
+            val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            var moving = 0
+            while (view.stale.isNotEmpty()) {
+                val first = view.shownRange!!.start
+                val above = top(first)
+                val shown = above - view.scrollY
+                view.restyleStale(pieces = 1)
+                if (top(first) != above) moving += 1
+                assertEquals("the first line on screen moved", shown, top(first) - view.scrollY)
+                view.draw(Canvas(bitmap))
+            }
+            assertTrue("no piece changed the height above the screen", moving > 0)
+            val shown = view.shownRange!!
+            assertTrue("the caret went off screen", caret in shown.start..shown.end)
+            check(view, "held still")
+        }
+    }
+
+    /**
+     * Drawing restyles the stale text it shows, which can take in lines
+     * above the screen, such as a table's first rows. They don't move the
+     * text in sight either, in the frame that restyles them or after.
+     */
+    @Test
+    fun drawingStaleTextHoldsTheTextStill() {
+        paced(Pace.IN_PIECES) {
+            val note = MIXED.repeat(3)
+            val view = scrollingEditor(note)
+            view.setSelection(note.indexOf("Intro paragraph") + "Intro paragraph".length)
+            connection(view).commitText("\n\n~~~", 1)
+            settle(view)
+            view.restyleStale()
+            // Closing the fence leaves all below it styled as code.
+            connection(view).deleteSurroundingText(1, 0)
+            settle(view)
+            assertTrue(view.stale.isNotEmpty())
+            fun top(at: Int) = view.layout.let { it.getLineTop(it.getLineForOffset(at)) }
+            fun frame(): Bitmap {
+                val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
+                view.draw(canvas)
+                return bitmap
+            }
+            // From the end up, a third of a screen at a time.
+            var held = 0
+            var scroll = Int.MAX_VALUE
+            while (view.stale.isNotEmpty() && scroll > 0) {
+                val most = view.layout.height + view.totalPaddingTop + view.totalPaddingBottom - HEIGHT
+                scroll = (minOf(scroll, most) - HEIGHT / 3).coerceAtLeast(0)
+                view.scrollTo(0, scroll)
+                val first = view.shownRange!!.start
+                val shown = top(first) - view.scrollY
+                val drawn = frame()
+                if (view.scrollY != scroll) held += 1
+                assertEquals("the first line on screen moved", shown, top(first) - view.scrollY)
+                assertTrue("the frame that restyled differs from the next", drawn.sameAs(frame()))
+                scroll = view.scrollY
+            }
+            assertTrue("no frame restyled lines above the screen to another height", held > 0)
+            view.restyleStale()
+            check(view, "drawn held still")
+        }
+    }
+
+    /**
+     * A fling sets the scroll each frame from where it started, and
+     * carries on from where holding the text still put it, rather than
+     * undo it.
+     */
+    @Test
+    fun aFlingCarriesOnFromWhereTheTextWasHeld() {
+        paced(Pace.IN_PIECES) {
+            val note = MIXED.repeat(3)
+            val view = scrollingEditor(note)
+            view.setSelection(note.indexOf("Intro paragraph") + "Intro paragraph".length)
+            connection(view).commitText("\n\n~~~", 1)
+            settle(view)
+            val text = view.markdown
+            val caret = text.indexOf('\n', text.length / 2) + 1
+            view.setSelection(caret)
+            fun top(at: Int) = view.layout.let { it.getLineTop(it.getLineForOffset(at)) }
+            view.scrollTo(0, top(caret) + view.totalPaddingTop - HEIGHT / 2)
+            view.draw(Canvas(Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)))
+            // A quick drag up the screen flings the text on down.
+            val time = SystemClock.uptimeMillis()
+            listOf(
+                MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, 100f, 1_000f, 0),
+                MotionEvent.obtain(time, time + 10, MotionEvent.ACTION_MOVE, 100f, 900f, 0),
+                MotionEvent.obtain(time, time + 20, MotionEvent.ACTION_MOVE, 100f, 750f, 0),
+                MotionEvent.obtain(time, time + 30, MotionEvent.ACTION_MOVE, 100f, 600f, 0),
+                MotionEvent.obtain(time, time + 31, MotionEvent.ACTION_UP, 100f, 600f, 0),
+            ).forEach {
+                view.dispatchTouchEvent(it)
+                it.recycle()
+            }
+            val lifted = view.scrollY
+            var moved = false
+            while (!moved && view.stale.isNotEmpty()) {
+                view.computeScroll()
+                val first = view.shownRange!!.start
+                val above = top(first)
+                val shown = above - view.scrollY
+                view.restyleStale(pieces = 1)
+                moved = top(first) != above
+                // The fling's next frame, at the same time.
+                view.computeScroll()
+                assertEquals("the fling undid holding the text still", shown, top(first) - view.scrollY)
+            }
+            assertTrue("no piece changed the height above the screen", moved)
+            val held = view.scrollY
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100))
+            view.computeScroll()
+            assertTrue("the fling stopped", view.scrollY > held && held != lifted)
+        }
+    }
+
+    /** Runs [block] with restyling at [pace]'s sizes. */
+    private fun paced(pace: Pace, block: () -> Unit) {
+        val threshold = QuietmarkEditText.restyleLaterThreshold
+        val step = QuietmarkEditText.restyleStep
+        val part = EditorModel.partLookThreshold
+        if (pace != Pace.AT_ONCE) {
+            QuietmarkEditText.restyleLaterThreshold = 64
+            QuietmarkEditText.restyleStep = 96
+            EditorModel.partLookThreshold = 64
+        }
+        try {
+            block()
+        } finally {
+            QuietmarkEditText.restyleLaterThreshold = threshold
+            QuietmarkEditText.restyleStep = step
+            EditorModel.partLookThreshold = part
+        }
+    }
+
+    /** An editor the size of a phone's screen, which scrolls its text. */
+    private fun scrollingEditor(text: String): QuietmarkEditText {
+        val view = QuietmarkEditText(activity)
+        views.add(view)
+        heights[view] = HEIGHT
+        container.addView(view, ViewGroup.LayoutParams(WIDTH, HEIGHT))
+        view.markdown = text
+        assertTrue(view.requestFocus())
+        view.setSelection(0)
+        settle(view)
+        return view
+    }
+
+    /**
+     * Makes [edits] through the view's input connection at each pace, and
+     * compares it with a fresh view of the same text once what it left is
+     * restyled. Small paces restyle in pieces of a hundred units or so,
+     * which cut through most kinds of block; one leaves pieces for the
+     * next edit, and compares only once the edits are done. Drawing has to
+     * leave nothing on screen to restyle.
+     */
+    private fun checkPaces(start: String, vararg edits: Edit, paces: List<Pace> = Pace.entries) {
+        for (pace in paces) paced(pace) {
+            val view = scrollingEditor(start)
+            val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+            var deferred = false
+            for ((index, edit) in edits.withIndex()) {
+                val step = "$pace, edit $index (${edit.insert.ifEmpty { "delete" }} after ${edit.anchor})"
+                val at = view.markdown.indexOf(edit.anchor)
+                assertTrue("no '${edit.anchor}'", at >= 0)
+                view.setSelection(at + edit.anchor.length)
+                val ic = connection(view)
+                if (edit.insert.isEmpty()) ic.deleteSurroundingText(1, 0) else ic.commitText(edit.insert, 1)
+                settle(view)
+                deferred = deferred || view.stale.isNotEmpty()
+                view.draw(Canvas(bitmap))
+                val shown = view.shownRange
+                assertNotNull(step, shown)
+                assertEquals("$step: stale on screen", emptyList<Utf16Range>(), view.stale.filter { !it.clip(shown!!).isEmpty })
+                if (pace == Pace.EDITING_BETWEEN_PIECES && index + 1 < edits.size) {
+                    view.restyleStale(pieces = 2)
+                    continue
+                }
+                view.restyleStale()
+                assertEquals(step, emptyList<Utf16Range>(), view.stale)
+                check(view, step)
+            }
+            if (start.length > maxOf(200, QuietmarkEditText.restyleLaterThreshold * 2)) {
+                assertTrue("$pace left nothing to restyle later", deferred)
+            }
+            container.removeView(view)
+        }
+    }
+
     private fun check(view: QuietmarkEditText, step: String) {
         settle(view)
         val text = view.markdown
@@ -235,12 +817,16 @@ class QuietmarkEditTextTest {
         val start = view.selectionStart
         val end = view.selectionEnd
         val expected = snapshot(view)
-        val fresh = editor(text, focus = focused) {
-            it.options = view.options
-            it.theme = view.theme
+        val fresh = wholeLooks {
+            editor(text, focus = focused) {
+                widths[view]?.let { width -> widths[it] = width }
+                it.options = view.options
+                it.theme = view.theme
+            }.also {
+                if (focused) it.setSelection(start, end)
+                settle(it)
+            }
         }
-        if (focused) fresh.setSelection(start, end)
-        settle(fresh)
         assertEquals(step, focused, fresh.isFocused)
         assertEquals("after: $step", snapshot(fresh), expected)
         container.removeView(fresh)
@@ -249,6 +835,17 @@ class QuietmarkEditTextTest {
             view.setSelection(start, end)
         }
         settle(view)
+    }
+
+    /** What [block] makes, styled from whole looks, as a view just opened is. */
+    private fun <T> wholeLooks(block: () -> T): T {
+        val part = EditorModel.partLookThreshold
+        EditorModel.partLookThreshold = Int.MAX_VALUE
+        try {
+            return block()
+        } finally {
+            EditorModel.partLookThreshold = part
+        }
     }
 
     private fun snapshot(view: QuietmarkEditText): String {
@@ -313,6 +910,44 @@ class QuietmarkEditTextTest {
         assertTrue(connection(view).commitText("\n", 1))
         assertFalse(view.markdown.endsWith("- "))
         assertEquals(view.markdown, view.model.document.text())
+    }
+
+    /**
+     * The corpus: Enter on an empty item leaves a blank line, with the caret
+     * after it. Typed as a keyboard does, with the word still composing
+     * or finished, through a key event or as text.
+     */
+    @Test
+    fun enterTwiceEndsTheListWithABlankLine() {
+        val key = { view: QuietmarkEditText ->
+            assertTrue(view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        }
+        val text = { view: QuietmarkEditText -> assertTrue(connection(view).commitText("\n", 1)) }
+        for (above in listOf("", "# Title\n\nSome text.\n\n")) {
+            for ((name, press) in listOf("key" to key, "text" to text)) {
+                for (mode in listOf("committed", "composing", "finished")) {
+                    // commitText replaces the composing region by contract, so a
+                    // keyboard that sends the break as text finishes the word first.
+                    if (name == "text" && mode == "composing") continue
+                    val view = editor(above)
+                    val ic = connection(view)
+                    when (mode) {
+                        "committed" -> ic.commitText("- one", 1)
+                        else -> {
+                            ic.commitText("- ", 1)
+                            ic.setComposingText("one", 1)
+                            if (mode == "finished") ic.finishComposingText()
+                        }
+                    }
+                    press(view)
+                    press(view)
+                    val label = "$name, $mode, above=${above.length}"
+                    assertEquals(label, "$above- one\n\n", view.markdown)
+                    assertEquals(label, view.markdown.length, view.selectionStart)
+                    assertEquals(label, view.markdown, view.model.document.text())
+                }
+            }
+        }
     }
 
     @Test
@@ -692,6 +1327,66 @@ class QuietmarkEditTextTest {
 
     companion object {
         private const val WIDTH = 720
+        private const val HEIGHT = 1_200
+
+        /** A note with most of what styles, four times over. */
+        val MIXED = """
+            # Title
+
+            Intro paragraph with **bold**, *emphasis*, `code`, a [link](https://example.com), a [reference][ref] and a footnote.[^n]
+            A line right before a heading
+            ## Second heading
+
+            - [ ] a task
+            - [x] done task
+              - nested item
+                1. numbered
+
+            > A quote
+            > > nested quote
+
+            > [!NOTE]
+            > A callout line
+
+            | Left | Center | Right |
+            | :--- | :---: | ---: |
+            | a | bb | ccc |
+            | dddd | e | f |
+
+            ```swift
+            let x = 1
+            print(x)
+            ```
+
+            ${'$'}${'$'}
+            x^2 + y^2
+            ${'$'}${'$'}
+
+            Inline math ${'$'}a+b${'$'} here.
+
+            ![picture](images/pic.png)
+
+            ```mermaid
+            graph TD
+            A-->B
+            ```
+
+            Line with a break\
+            next line
+
+            ---
+
+            <kbd>Cmd</kbd> and <mark>marked</mark>
+
+            [ref]: https://example.com/ref
+            [^n]: The note.
+
+            Para before code
+            ```
+            plain code
+            ```
+
+        """.trimIndent().let { section -> (section + "\n").repeat(4) }
 
         val SAMPLE = """
             # Quietmark

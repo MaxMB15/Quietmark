@@ -1,53 +1,55 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) 2026 Max Boksem */
 
-/* The example page around the editor. The editor's own look comes from
-   quietmark-prosemirror/style.css, which follows data-theme on <html>. */
+/* The demo page around the editor. The editor's own look comes from
+   quietmark-prosemirror/style.css; the page sets its variables from the
+   colours below, so both follow the theme. The theme is the system's,
+   unless data-theme on <html> says light or dark. */
 
 :root {
-  --page-bg: #ffffff;
-  --page-panel: #f6f8fa;
-  --page-text: #1f2328;
-  --page-muted: #59636e;
-  --page-border: #d1d9e0;
-  --page-accent: #0969da;
-  --tok-keyword: #cf222e;
-  --tok-string: #0a3069;
-  --tok-number: #0550ae;
-  --tok-comment: #6e7781;
-  --flow-step: #ddf4ff;
+  color-scheme: light dark;
+
+  /* The page, the editor's sheet, and the tray the stored bytes sit in. */
+  --paper: light-dark(#fbfbfc, #15171b);
+  --sheet: light-dark(#ffffff, #1a1d22);
+  --tray: light-dark(#f1f3f6, #20242a);
+  --ink: light-dark(#1c2026, #e3e6eb);
+  --graphite: light-dark(#5b636e, #9ba2ad);
+  /* Markers that show but stay quiet. */
+  --faint: light-dark(#a2a9b2, #5d6570);
+  --rule: light-dark(#d9dde3, #323842);
+  --accent: light-dark(#24479e, #a4b6f7);
+  --accent-soft: light-dark(#e6ebf8, #263055);
+  /* Where the caret is in the stored bytes. */
+  --highlighter: light-dark(#ffe36e, #6b5716);
+  --highlighter-ink: light-dark(#1c2026, #fff5cf);
+  --band: light-dark(rgb(255 227 110 / 0.5), rgb(255 214 64 / 0.14));
+
+  --pill-bg: light-dark(#e6ebf8, #2a3560);
+  --pill-text: light-dark(#1e3a85, #d3dcff);
+  --tone-info: var(--accent);
+  --tone-good: light-dark(#2c7a3f, #79d08f);
+  --tone-warn: light-dark(#8b5a00, #e3b549);
+  /* A button that throws something away. */
+  --danger: light-dark(#a1262b, #ff9a92);
+  --tok-keyword: light-dark(#a3215a, #ff8fb4);
+  --tok-string: light-dark(#2b6b3e, #93d6a3);
+  --tok-number: light-dark(#24479e, #a4b6f7);
+  --tok-comment: light-dark(#6f7782, #8b939e);
+
+  --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, "Noto Serif", Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Roboto Mono", monospace;
+
+  --gutter: 40px;
+  --wide: 1240px;
+}
+
+:root[data-theme="light"] {
   color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --page-bg: #0d1117;
-    --page-panel: #151b23;
-    --page-text: #e6edf3;
-    --page-muted: #9198a1;
-    --page-border: #3d444d;
-    --page-accent: #4493f8;
-    --tok-keyword: #ff7b72;
-    --tok-string: #a5d6ff;
-    --tok-number: #79c0ff;
-    --tok-comment: #8b949e;
-    --flow-step: #12263f;
-    color-scheme: dark;
-  }
-}
-
 :root[data-theme="dark"] {
-  --page-bg: #0d1117;
-  --page-panel: #151b23;
-  --page-text: #e6edf3;
-  --page-muted: #9198a1;
-  --page-border: #3d444d;
-  --page-accent: #4493f8;
-  --tok-keyword: #ff7b72;
-  --tok-string: #a5d6ff;
-  --tok-number: #79c0ff;
-  --tok-comment: #8b949e;
-  --flow-step: #12263f;
   color-scheme: dark;
 }
 
@@ -55,130 +57,637 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
-  background: var(--page-bg);
-  color: var(--page-text);
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  font: 17px/1.6 var(--serif);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
-.bar {
+a {
+  color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.86em;
+}
+
+p code,
+li code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--tray);
+}
+
+.skip {
+  position: absolute;
+  left: 12px;
+  top: -100px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--sheet);
+  font: 15px var(--sans);
+  z-index: 10;
+}
+
+.skip:focus {
+  top: 12px;
+}
+
+/* Headings carry their Markdown markers, quietly: in the margin where the
+   window has room for them, and in the line where it hasn't. */
+.hash {
+  color: var(--faint);
+  font-weight: 400;
+  white-space: pre;
+}
+
+@media (min-width: 1360px) {
+  .hash {
+    position: absolute;
+    right: 100%;
+    padding-right: 0.3em;
+  }
+}
+
+h1,
+.why h2,
+.guide h2 {
+  position: relative;
+}
+
+/* The top: what it is, and where to get it. */
+.intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 24px 56px;
+  max-width: var(--wide);
+  margin: 0 auto;
+  padding: 56px var(--gutter) 32px;
+}
+
+h1 {
+  margin: 0 0 14px;
+  font: 600 2.75rem/1.1 var(--serif);
+  letter-spacing: -0.01em;
+}
+
+.lede {
+  max-width: 34em;
+  margin: 0;
+  color: var(--graphite);
+  font-size: 1.1rem;
+  line-height: 1.55;
+}
+
+.intro-facts {
+  font: 15px/1.5 var(--sans);
+  color: var(--graphite);
+}
+
+.install {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 16px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--page-border);
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 14px;
 }
 
-.bar h1 {
-  margin: 0;
-  font-size: 18px;
+.install code {
+  padding: 7px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
 
-.hint {
-  margin: 0;
-  color: var(--page-muted);
+.copy-status {
   font-size: 14px;
 }
 
-.controls {
-  display: flex;
-  gap: 8px;
-  margin-left: auto;
+.copy-status:empty {
+  display: none;
 }
 
-.controls button {
-  font: inherit;
-  font-size: 13px;
-  padding: 4px 10px;
-  border: 1px solid var(--page-border);
+.links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.links li + li {
+  margin-top: 4px;
+}
+
+.version {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Buttons, all sans and quiet; pressed ones say so in more than colour. */
+button {
+  min-height: 34px;
+  padding: 4px 12px;
+  border: 1px solid var(--rule);
   border-radius: 6px;
-  background: var(--page-panel);
-  color: var(--page-text);
+  background: var(--sheet);
+  color: var(--ink);
+  font: 14px/1.2 var(--sans);
   cursor: pointer;
 }
 
-.controls button[aria-pressed="true"] {
-  border-color: var(--page-accent);
-  color: var(--page-accent);
+button:hover {
+  border-color: var(--graphite);
+}
+
+button:active {
+  background: var(--tray);
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toggle::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--graphite);
+  border-radius: 3px;
+}
+
+.toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.toggle[aria-pressed="true"]::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+/* The bench: the toolbar, the editor and the stored Markdown, one frame. */
+main {
+  max-width: var(--wide);
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+}
+
+.bench {
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--sheet);
+}
+
+.bench:focus {
+  outline: none;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--tray);
+}
+
+.tool-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tool-group[role="group"] {
+  gap: 0;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--sheet);
+}
+
+.segment {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.segment + .segment {
+  border-left: 1px solid var(--rule);
+}
+
+.segment:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.segment:last-child {
+  border-radius: 0 5px 5px 0;
+}
+
+.segment:focus-visible {
+  outline-offset: -2px;
+}
+
+.segment[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Which note, and what to do with it as a file, over how it's shown. */
+.notebar {
+  background: var(--tray);
+}
+
+.kept {
+  max-width: 22em;
+  margin: 0 0 0 auto;
+  color: var(--graphite);
+  font: 14px/1.35 var(--sans);
+}
+
+.kept.not-keeping {
+  color: var(--tone-warn);
+}
+
+.timing {
+  margin: 0 0 0 auto;
+  color: var(--graphite);
+  font: 14px/1.3 var(--sans);
+  font-variant-numeric: tabular-nums;
 }
 
 .panes {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
-  gap: 16px;
-  padding: 16px;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  height: clamp(460px, calc(100svh - 8rem), 1040px);
 }
 
 .no-source .panes {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* A file dragged over the editor: where it will land. */
+.dropping .panes::after {
+  content: attr(data-drop);
+  position: absolute;
+  inset: 10px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  border: 2px dashed var(--accent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent-soft) 88%, transparent);
+  color: var(--accent);
+  font: 600 17px/1.4 var(--sans);
+  text-align: center;
+  pointer-events: none;
+}
+
 .no-source .source {
   display: none;
 }
 
-@media (max-width: 760px) {
-  .panes {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 .pane {
   min-width: 0;
+  min-height: 0;
+}
+
+.editor-pane {
+  overflow: auto;
+  background: var(--sheet);
+}
+
+.editor-pane:has(> .qm-editor:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 #editor .qm-editor {
-  max-width: 760px;
+  --qm-text: var(--ink);
+  --qm-muted: var(--graphite);
+  --qm-subtle: var(--faint);
+  --qm-primary: var(--accent);
+  --qm-border: var(--rule);
+  --qm-code-bg: var(--tray);
+  --qm-panel: var(--tray);
+  --qm-mark: var(--highlighter);
+  --qm-pill: var(--pill-bg);
+  --qm-quote-bar: var(--rule);
+  --qm-font: var(--serif);
+  --qm-mono: var(--mono);
+  max-width: 42em;
+  min-height: 100%;
   margin: 0 auto;
-  padding: 8px 4px 48px;
-  font-size: 16px;
+  padding: 28px 36px 96px;
+  font-size: 17px;
+  caret-color: var(--accent);
 }
 
+#editor .qm-editor[contenteditable="false"] {
+  caret-color: transparent;
+}
+
+/* The stored Markdown, as bytes. */
 .source {
-  border: 1px solid var(--page-border);
-  border-radius: 8px;
-  background: var(--page-panel);
-  overflow: hidden;
-  align-self: start;
-  position: sticky;
-  top: 16px;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--rule);
+  background: var(--tray);
+  font-family: var(--sans);
 }
 
-.source-head {
+.source-head,
+.pills-head {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--page-border);
-  color: var(--page-muted);
-  font-size: 13px;
+  gap: 12px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.source-head h2,
+.pills-head h3 {
+  margin: 0;
+  font: 600 14px/1.3 var(--sans);
+}
+
+.bytes {
+  color: var(--graphite);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
 }
 
 #markdown {
+  position: relative;
+  z-index: 0;
+  flex: 1;
+  min-height: 0;
   margin: 0;
-  padding: 12px;
-  max-height: calc(100vh - 140px);
+  padding: 14px 18px 48px;
   overflow: auto;
-  font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--ink);
+  font: 13px/1.6 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+#markdown:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The line with the caret, and the caret itself while the editor has it. */
+.caret-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: -1;
+  background: var(--band);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.caret-band::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--caret-left, 0);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+  opacity: 0;
+}
+
+.editing .caret-band {
+  opacity: 1;
+}
+
+.editing .caret-band:not([data-range="true"])::after {
+  opacity: 1;
+}
+
+.caret-band[data-range="true"] {
+  background: transparent;
+}
+
+::highlight(qm-picked) {
+  background-color: var(--highlighter);
+  color: var(--highlighter-ink);
+}
+
+.pills-head {
+  border-top: 1px solid var(--rule);
+}
+
+#marks {
+  max-height: 8.5em;
+  margin: 0;
+  padding: 10px 18px 12px;
+  overflow: auto;
+  color: var(--graphite);
+  font: 12.5px/1.6 var(--mono);
+  white-space: pre-wrap;
+}
+
+.keys-hint {
+  margin: 10px 2px 0;
+  color: var(--graphite);
+  font: 14px/1.5 var(--sans);
 }
 
 .status {
-  position: fixed;
-  bottom: 12px;
-  left: 16px;
+  margin: 4px 2px 0;
+  min-height: 1.5em;
+  color: var(--graphite);
+  font: 14px/1.5 var(--sans);
+}
+
+/* Why use it: the reasons, then how it compares. */
+.why {
+  margin-top: 64px;
+}
+
+.why h2 {
+  margin: 0 0 12px;
+  font: 600 1.5rem/1.3 var(--serif);
+}
+
+.why-lede {
+  max-width: 40rem;
+  margin: 0 0 28px;
+  color: var(--graphite);
+  font-size: 1.1rem;
+  line-height: 1.55;
+}
+
+.reasons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 16px;
   margin: 0;
-  color: var(--page-muted);
-  font-size: 13px;
+  padding: 0;
+  list-style: none;
+}
+
+.reasons li {
+  padding: 20px 22px 22px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--sheet);
+}
+
+.reasons h3 {
+  margin: 0 0 8px;
+  font: 600 1.1rem/1.35 var(--serif);
+}
+
+.reasons p {
+  margin: 0;
+  color: var(--graphite);
+  font-size: 0.95em;
+  line-height: 1.6;
+}
+
+.compare-title {
+  margin: 44px 0 12px;
+  font: 600 1.2rem/1.3 var(--serif);
+}
+
+.compare-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--sheet);
+}
+
+.compare {
+  width: 100%;
+  min-width: 600px;
+  border-collapse: collapse;
+  font: 15px/1.5 var(--sans);
+}
+
+.compare th,
+.compare td {
+  padding: 12px 16px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.compare tbody tr {
+  border-top: 1px solid var(--rule);
+}
+
+.compare thead th {
+  color: var(--graphite);
+  font-weight: 600;
+}
+
+.compare tbody th {
+  width: 24%;
+  font-weight: 600;
+}
+
+.compare td {
+  color: var(--graphite);
+}
+
+.compare .ours {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.compare thead .ours {
+  color: var(--accent);
+}
+
+.why-note {
+  max-width: 46rem;
+  margin: 14px 0 0;
+  color: var(--graphite);
+  font-size: 0.95em;
+}
+
+/* How to use it. */
+.guide {
+  max-width: 46rem;
+  margin-top: 56px;
+}
+
+.guide + .guide {
+  margin-top: 44px;
+}
+
+.guide h2 {
+  margin: 0 0 12px;
+  font: 600 1.5rem/1.3 var(--serif);
+}
+
+.guide p {
+  margin: 0 0 14px;
+}
+
+.code {
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--tray);
+  font: 13.5px/1.6 var(--mono);
+}
+
+.code code {
+  font-size: inherit;
+}
+
+.foot {
+  max-width: var(--wide);
+  margin: 72px auto 0;
+  padding: 20px var(--gutter) 40px;
+  color: var(--graphite);
+  font: 14px/1.5 var(--sans);
+}
+
+.foot p {
+  margin: 0;
 }
 
 /* Code colours from the page's highlighter. */
-.qm-editor .tok-keyword { color: var(--tok-keyword); }
-.qm-editor .tok-string { color: var(--tok-string); }
-.qm-editor .tok-number { color: var(--tok-number); }
-.qm-editor .tok-comment { color: var(--tok-comment); font-style: italic; }
+.tok-keyword { color: var(--tok-keyword); }
+.tok-string { color: var(--tok-string); }
+.tok-number { color: var(--tok-number); }
+.tok-comment { color: var(--tok-comment); font-style: italic; }
 
 /* The `flow` fence the page draws. */
 .flow {
@@ -194,13 +703,244 @@ body {
 }
 
 .flow-step {
-  padding: 4px 12px;
-  border: 1px solid var(--page-accent);
+  padding: 3px 12px;
+  border: 1px solid var(--accent);
   border-radius: 999px;
-  background: var(--flow-step);
-  font-size: 14px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font: 14px/1.5 var(--sans);
 }
 
 .flow-arrow {
-  color: var(--page-muted);
+  color: var(--graphite);
+}
+
+/* The page's own directives. */
+.panel {
+  --tone: var(--graphite);
+  padding: 8px 14px;
+  border-left: 3px solid var(--tone);
+  border-radius: 0 6px 6px 0;
+  background: var(--tray);
+}
+
+.panel[data-tone="info"],
+.tag[data-tone="info"] { --tone: var(--tone-info); }
+.panel[data-tone="good"],
+.tag[data-tone="good"] { --tone: var(--tone-good); }
+.panel[data-tone="warn"],
+.tag[data-tone="warn"] { --tone: var(--tone-warn); }
+
+.panel-title {
+  color: var(--tone);
+  font: 600 15px/1.5 var(--sans);
+}
+
+.panel-body {
+  white-space: pre-wrap;
+}
+
+.card {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  cursor: default;
+}
+
+.card-image {
+  max-width: 160px;
+  max-height: 120px;
+}
+
+.card-caption {
+  color: var(--graphite);
+  font: 14px/1.4 var(--sans);
+}
+
+/* A picture the page doesn't load (see pictures.ts), said so in its place. */
+.card-held {
+  max-width: 15em;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--faint);
+  border-radius: 6px;
+  color: var(--graphite);
+  font: 13px/1.4 var(--sans);
+  text-align: center;
+}
+
+/* Room above the placeholder for the Edit button. */
+.card[data-held="true"] {
+  padding-top: 36px;
+}
+
+.card:not([data-held="true"]) .card-held,
+.card[data-held="true"] .card-image {
+  display: none;
+}
+
+.picture-held {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 100%;
+  padding: 10px 14px;
+  border: 1px dashed var(--faint);
+  border-radius: 8px;
+  font-family: var(--sans);
+}
+
+.picture-held-alt {
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.picture-held-why {
+  color: var(--graphite);
+  font-size: 13px;
+}
+
+.card-edit {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-height: 0;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.tag {
+  --tone: var(--graphite);
+  display: inline-block;
+  padding: 0 8px;
+  border: 1px solid var(--tone);
+  border-radius: 999px;
+  color: var(--tone);
+  font: 0.78em/1.5 var(--sans);
+  vertical-align: 1px;
+}
+
+/* The question before a note is lost. */
+.ask {
+  width: min(28rem, calc(100vw - 32px));
+  padding: 20px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: 16px/1.5 var(--sans);
+}
+
+.ask::backdrop {
+  background: rgb(10 14 20 / 0.4);
+}
+
+.ask p {
+  margin: 0 0 18px;
+}
+
+.ask-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ask-go {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+/* A phone, or any narrow window: one column, panes stacked. */
+@media (max-width: 760px) {
+  :root {
+    --gutter: 16px;
+  }
+
+  body {
+    font-size: 16px;
+  }
+
+  .intro {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 32px;
+    padding-bottom: 24px;
+  }
+
+  h1 {
+    font-size: 2.25rem;
+  }
+
+  .lede {
+    font-size: 1.05rem;
+  }
+
+  button {
+    min-height: 40px;
+  }
+
+  .toolbar {
+    gap: 8px;
+  }
+
+  .tool-group:not([role="group"]) {
+    display: contents;
+  }
+
+  .install code {
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+
+  .timing,
+  .kept {
+    flex-basis: 100%;
+    max-width: none;
+    margin: 0;
+  }
+
+  .panes,
+  .no-source .panes {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+
+  .editor-pane {
+    height: 64svh;
+  }
+
+  .source {
+    height: 52svh;
+    border-left: 0;
+    border-top: 1px solid var(--rule);
+  }
+
+  #editor .qm-editor {
+    padding: 20px 16px 64px;
+    font-size: 16px;
+  }
+
+  .guide {
+    margin-top: 44px;
+  }
+
+  .guide h2 {
+    font-size: 1.3rem;
+  }
+
+  .code {
+    font-size: 12.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+  }
 }

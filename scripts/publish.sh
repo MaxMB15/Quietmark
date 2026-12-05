@@ -13,7 +13,7 @@
 #
 # It runs on macOS, since the iOS core builds only there, and needs what
 # each build needs: Rust 1.100.0 with the iOS, Android and wasm32 targets,
-# wasm-bindgen-cli 0.2.130, cargo-ndk and an Android NDK. See
+# wasm-bindgen-cli 0.2.130, wasm-opt 0.133.0, cargo-ndk and an Android NDK. See
 # android/README.md and packages/quietmark/scripts/build-wasm.mjs.
 #
 # A package whose version is already on npm is skipped, so the script can
@@ -67,6 +67,8 @@ fi
 # android/build.sh pin.
 export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.100.0}"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}"
+# A published module is always the optimized one.
+export QUIETMARK_REQUIRE_WASM_OPT=1
 
 pnpm install --frozen-lockfile
 pnpm build
