@@ -148,7 +148,8 @@ export interface QuietmarkEditorProps
   defaultValue?: string;
   /**
    * The text, for an editor the app controls. Set it from `onChangeText`;
-   * a value that differs from what the editor shows replaces it.
+   * a value that differs from what the editor shows replaces it. That
+   * calls only `onSelectionChange`, and only if the caret moved.
    */
   value?: string;
   /**

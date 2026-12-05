@@ -209,7 +209,9 @@ for markers that show and list numbers, `secondaryText`, `placeholder`,
 
 An edit calls `onChange`, then `onChangeText`, then `onSelectionChange` if
 it moved the selection. Typing, `setText`, `insertText`, `insertMark`,
-undo and redo are edits. Setting `value`, `marks` or `setMarks` isn't.
+undo and redo are edits. Setting `value`, `marks` or `setMarks` isn't. A
+new `value` calls only `onSelectionChange`, and only if it moved the caret,
+as clearing a message box does.
 
 Without `onLinkPress`, web and mail links open in the system. With it, the
 app decides what a link does.
