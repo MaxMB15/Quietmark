@@ -771,6 +771,49 @@ class HostingTest {
         assertNotNull(card(view).mark.card?.image)
     }
 
+    /**
+     * A refused picture above the screen that loads once the listener
+     * allows it makes its card taller, and the text in sight stays where
+     * it was.
+     */
+    @Test
+    fun aPictureLoadingAboveTheScreenKeepsTheTextInSightStill() {
+        val picture = files.newFile("above.png")
+        picture.outputStream().use { Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+        var allowed = false
+        val after = (1..60).joinToString("\n\n") { "Line $it" }
+        val view = editor("![A picture](${picture.toURI()})\n\n$after", allows = { allowed })
+        assertTrue(view.requestFocus())
+        view.setSelection(view.text!!.length)
+        repeat(20) {
+            Thread.sleep(5)
+            idle()
+        }
+        frames(view)
+        assertNull(card(view).mark.card?.image)
+        val text = view.text as Spanned
+        view.scrollTo(0, view.layout.getLineTop(view.layout.getLineForOffset(text.indexOf("Line 5"))))
+        frames(view)
+        val first = view.shownRange!!.start
+        assertTrue(first > text.indexOf("Line 1"))
+        fun onScreen() = view.layout.getLineTop(view.layout.getLineForOffset(first)) - view.scrollY
+        val was = onScreen()
+        val waiting = card(view).mark.height
+
+        allowed = true
+        view.reloadImages()
+        val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
+        while (card(view).mark.card?.image == null && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            idle()
+        }
+        assertNotNull(card(view).mark.card?.image)
+        settle()
+        frames(view)
+        assertTrue(card(view).mark.height > waiting)
+        assertEquals(was, onScreen())
+    }
+
     /** Runs frames as the screen does, long enough for an animated scroll to end. */
     private fun frames(view: QuietmarkEditText) = repeat(25) {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))

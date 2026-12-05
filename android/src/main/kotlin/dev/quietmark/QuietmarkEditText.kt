@@ -1281,7 +1281,8 @@ open class QuietmarkEditText @JvmOverloads constructor(
             .map { it.range.utf16 }
         if (ranges.isEmpty()) return
         keepScroll = true
-        restyle(ranges, currentSelection, wholeLines = true)
+        // A picture above the screen that loads keeps the text in sight still.
+        holdingShown { restyle(ranges, currentSelection, wholeLines = true) }
     }
 
     /**
