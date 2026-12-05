@@ -4,13 +4,15 @@
 // Checks the page as GitHub Pages serves it: built under /Quietmark/,
 // served from there, and driven in Chromium and WebKit. In each browser it
 // loads the page, types in the tour and watches the stored Markdown follow,
-// opens the 100 KB note, and works the switches. It writes in My note and
-// reloads to see it back, opens a file by its button and by a drop,
-// downloads and copies the note, clears it, and runs again with a storage
-// that throws. It fails on a console error, a request that doesn't load,
-// and any request that isn't a GET to the page's own site. It then takes
-// screenshots, wide and phone width, light and dark, with the caret in a
-// directive, and of My note. Run it after `pnpm build` at the top:
+// opens the 100 KB note, and works the switches. It clicks and taps the
+// tour's link with a click opening links and without, and reads the cursor
+// over it. It writes in My note and reloads to see it back, opens a file by
+// its button and by a drop, downloads and copies the note, clears it, and
+// runs again with a storage that throws. It fails on a console error, a
+// request that doesn't load, and any request that isn't a GET to the page's
+// own site. It then takes screenshots, wide and phone width, light and dark,
+// with the caret in a directive, and of My note. Run it after `pnpm build`
+// at the top:
 //
 //   pnpm pages [folder]
 //
@@ -347,6 +349,136 @@ async function mine(browser, name) {
   }
 }
 
+// The page opens links in a new window; here each address is noted instead.
+const noteOpened = () => {
+  window.opened = [];
+  window.open = (address) => {
+    window.opened.push(String(address));
+    return null;
+  };
+};
+const LINK = "https://github.com/MaxMB15/Quietmark";
+const openedLinks = (page) => page.evaluate(() => window.opened);
+const tourLink = (page) => page.locator(".qm-editor .qm-link", { hasText: "A link" }).first();
+const cursorOn = (link) => link.evaluate((element) => getComputedStyle(element).cursor);
+const editingLink = (link) => link.evaluate((element) => element.classList.contains("qm-link-editing"));
+const linksOpen = (page) => page.locator(".qm-editor").evaluate((editor) => editor.classList.contains("qm-links-open"));
+// Longer than the editor holds the markers after a click.
+const afterHold = (page) => page.waitForTimeout(400);
+
+/**
+ * The tour's link with "Click opens links" on, as it starts, and off: the
+ * pointer over it, a click, the open key and a click, the setting kept
+ * across a reload, and a read-only editor.
+ */
+async function links(browser, name) {
+  const desktop = { viewport: { width: 1280, height: 900 } };
+  const { context, page, problems } = await open(browser, `${name} links`, desktop, noteOpened);
+  const say = (what) => `${name} links: ${what}`;
+  const button = page.getByRole("button", { name: "Click opens links" });
+  try {
+    check((await button.getAttribute("aria-pressed")) === "true", say("Click opens links isn't on at first"));
+    check(await linksOpen(page), say("the editor doesn't say a click opens links"));
+
+    // On: the pointer, and a click opens the link without the caret going in.
+    await away(page);
+    const link = tourLink(page);
+    await link.scrollIntoViewIfNeeded();
+    await link.hover();
+    check((await cursorOn(link)) === "pointer", say(`a link shows the ${await cursorOn(link)} cursor, not the pointer`));
+    await page.keyboard.down("ControlOrMeta");
+    check((await cursorOn(link)) !== "pointer", say("a link shows the pointer with the open key down"));
+    await page.keyboard.up("ControlOrMeta");
+    await link.click();
+    check((await openedLinks(page)).join() === LINK, say(`a click opened ${JSON.stringify(await openedLinks(page))}`));
+    await afterHold(page);
+    check(!(await editingLink(link)), say("a click that opened the link put the caret in it"));
+
+    // The open key and a click put the caret in it, and then it's being edited.
+    await link.click({ modifiers: ["ControlOrMeta"] });
+    await afterHold(page);
+    check((await openedLinks(page)).length === 1, say("the open key and a click opened the link"));
+    check(await editingLink(link), say("the open key and a click didn't put the caret in the link"));
+    await page.mouse.move(0, 0);
+    await link.hover();
+    check((await cursorOn(link)) !== "pointer", say("a link being edited shows the pointer"));
+    await link.click();
+    check((await openedLinks(page)).length === 1, say("a click on a link being edited opened it"));
+    await page.keyboard.down("ControlOrMeta");
+    check((await cursorOn(link)) === "pointer", say("a link being edited has no pointer with the open key down"));
+    await link.click({ modifiers: ["ControlOrMeta"] });
+    await page.keyboard.up("ControlOrMeta");
+    check((await openedLinks(page)).length === 2, say("the open key and a click didn't open a link being edited"));
+
+    // A drag from the link selects and opens nothing.
+    await away(page);
+    const box = await link.boundingBox();
+    await page.mouse.move(box.x + 4, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 60, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    const dragged = await page.evaluate(() => window.demo.view.state.selection);
+    check(!dragged.empty, say("a drag from the link selected nothing"));
+    check((await openedLinks(page)).length === 2, say("a drag from the link opened it"));
+
+    // Off: today's behavior, kept across a reload.
+    await button.click();
+    check((await button.getAttribute("aria-pressed")) === "false", say("Click opens links didn't turn off"));
+    check(!(await linksOpen(page)), say("the editor still says a click opens links"));
+    await page.reload();
+    await page.waitForFunction(() => "demo" in window);
+    await settle(page);
+    check((await button.getAttribute("aria-pressed")) === "false", say("a reload turned Click opens links back on"));
+    check(!(await linksOpen(page)), say("a reload made a click open links again"));
+    await away(page);
+    await link.scrollIntoViewIfNeeded();
+    await link.hover();
+    check((await cursorOn(link)) !== "pointer", say("with it off a link shows the pointer"));
+    await page.keyboard.down("ControlOrMeta");
+    check((await cursorOn(link)) === "pointer", say("with it off a link has no pointer with the open key down"));
+    await page.keyboard.up("ControlOrMeta");
+    await link.click();
+    await afterHold(page);
+    check((await openedLinks(page)).length === 0, say("with it off a click opened the link"));
+    check(await editingLink(link), say("with it off a click didn't put the caret in the link"));
+    await away(page);
+    await link.click({ modifiers: ["ControlOrMeta"] });
+    check((await openedLinks(page)).join() === LINK, say("with it off the open key and a click didn't open the link"));
+
+    // Read-only, a plain click opens a link either way.
+    await page.getByRole("button", { name: "Read-only" }).click();
+    await link.hover();
+    check((await cursorOn(link)) === "pointer", say("a read-only link shows no pointer"));
+    await link.click();
+    check((await openedLinks(page)).length === 2, say("a click didn't open a read-only link"));
+    await page.getByRole("button", { name: "Read-only" }).click();
+    await button.click();
+    check((await page.evaluate(() => localStorage.getItem("quietmark-demo-link-click"))) === "open", say("turning it on isn't kept"));
+  } finally {
+    failures.push(...problems);
+    await context.close();
+  }
+}
+
+/** A tap on the tour's link opens it, on a phone. */
+async function tap(browser, name) {
+  const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
+  const { context, page, problems } = await open(browser, `${name} tap`, phone, noteOpened);
+  const say = (what) => `${name} tap: ${what}`;
+  try {
+    await away(page);
+    const link = tourLink(page);
+    await link.scrollIntoViewIfNeeded();
+    await link.tap();
+    await afterHold(page);
+    check((await openedLinks(page)).join() === LINK, say(`a tap opened ${JSON.stringify(await openedLinks(page))}`));
+    check(!(await editingLink(link)), say("a tap that opened the link put the caret in it"));
+  } finally {
+    failures.push(...problems);
+    await context.close();
+  }
+}
+
 // Storage that throws, as with site data blocked: the page still works and
 // says it can't keep the note.
 const noStorage = () => {
@@ -459,6 +591,8 @@ for (const [kind, launcher] of [
   const browser = await launcher.launch();
   try {
     await drive(browser, kind);
+    await links(browser, kind);
+    await tap(browser, kind);
     await mine(browser, kind);
     await withoutStorage(browser, kind);
     const desktop = { viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 };

@@ -6,7 +6,7 @@ Every character here is the **Markdown itself**, and the pane beside it holds th
 
 Text can be **strong**, *emphasised*, ~~struck~~, `code`, <mark>marked</mark> or a key like <kbd>Ctrl</kbd>. Click into a word and only its markers come back. Type `**bold**` and step out of it.
 
-[A link](https://github.com/MaxMB15/Quietmark) opens with a Command-click, or Ctrl-click off a Mac. One line<br>and the next, after a break, with a footnote.[^1]
+[A link](https://github.com/MaxMB15/Quietmark) opens with a click. Command-click it, or Ctrl-click off a Mac, to put the caret in it. The Click opens links button above switches the two. One line<br>and the next, after a break, with a footnote.[^1]
 
 ## Lists and tasks
 

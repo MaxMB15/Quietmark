@@ -10,6 +10,7 @@
 import {
   type BlockLook,
   type Directive,
+  type Link,
   type Mark,
   type Marker,
   type Range,
@@ -88,7 +89,7 @@ export interface Block {
   to: number;
   /** Where each of its lines starts, counted from the block's start. */
   starts: readonly number[];
-  /** Which of its markers show, one `0` or `1` each. */
+  /** Which of its markers show, one `0` or `1` each, then which of its links are being edited. */
   key: string;
   /** Decorations on its lines and between them, counted from `from`. */
   outer: readonly Decoration[];
@@ -104,12 +105,29 @@ export function within(block: BlockLook, selection: Range | null): Range {
   return { from: selection.from - block.range.from, to: selection.to - block.range.from };
 }
 
-/** Which of a block's markers show with the selection at `selection`. */
+/**
+ * Whether a link is being edited with the selection at `at`, counted from
+ * its block's start. A link's brackets and address reveal over the whole
+ * link, so this is the test that shows them, and a bare address, with no
+ * markers to show, is being edited under the same test.
+ */
+export function beingEdited(link: Link, at: Range): boolean {
+  return touches(link.range, at);
+}
+
+/** Which of a block's links are being edited, after its markers in a key. */
+function editingKey(look: BlockLook["look"], at: Range): string {
+  let key = "";
+  for (const link of look.links) key += beingEdited(link, at) ? "1" : "0";
+  return key;
+}
+
+/** Which of a block's markers show, and which links are being edited, with the selection at `selection`. */
 export function showingKey(look: BlockLook, selection: Range | null): string {
   const at = within(look, selection);
   let key = "";
   for (const marker of look.look.markers) key += shows(marker, at) ? "1" : "0";
-  return key;
+  return `${key}:${editingKey(look.look, at)}`;
 }
 
 /**
@@ -320,9 +338,15 @@ function decorate(
     else lineClasses.set(line, [className]);
   };
 
+  // A link being edited takes a click as text, and says so with a class.
+  const editing = look.links.filter((link) => beingEdited(link, at)).map((link) => link.range);
   for (const span of look.spans) {
     const name = SPAN_CLASS[span.style];
-    inline(span.range, span.tag ? `${name} qm-tag-${span.tag.toLowerCase()}` : name);
+    if (span.style === "link" && editing.some((range) => range.from <= span.range.from && span.range.to <= range.to)) {
+      inline(span.range, `${name} qm-link-editing`);
+    } else {
+      inline(span.range, span.tag ? `${name} qm-tag-${span.tag.toLowerCase()}` : name);
+    }
   }
 
   // Each directive the app draws keeps who it is, whether it draws now or
@@ -445,6 +469,7 @@ function decorate(
     outer.push(Decoration.node(start, start + own.child(line).nodeSize, { class: classes.join(" ") }));
   }
   outer.sort((a, b) => a.from - b.from || a.to - b.to);
+  key += `:${editingKey(look, at)}`;
   return { key, outer, inner: DecorationSet.create(own, inner), directives };
 }
 

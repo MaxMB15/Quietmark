@@ -145,7 +145,8 @@ turns `--` into a dash, changes the Markdown.
 | `renderBlock` | Draws a block, such as a formula, a picture or a fence you registered. See [Drawing blocks](#drawing-blocks). |
 | `destroyBlock` | Called when a block `renderBlock` drew leaves the page. |
 | `renderFormula` | Draws `$x$` in a sentence. Without it a formula shows its source. |
-| `onLinkClick` | Called when a link is pressed with Command, or Control off a Mac. |
+| `linkClick` | What a plain click on a link does. With `"open"`, the default, it opens the link, and with `"edit"` it puts the caret in it. See [Links](#links). |
+| `onLinkClick` | Opens a link the user clicked, in place of opening web and mail addresses in a new window. See [Links](#links). |
 | `tab` | Whether Tab and Shift-Tab stay in the editor to indent. On by default. Turn it off to leave Tab for moving focus. |
 | `heldMs` | How long markers stay as they were after a press lets go, so a click that focuses the editor doesn't move the text under the pointer. 250 milliseconds by default. |
 | `directives` | The directives the page draws, each made with `defineDirective`. See [Directives](#directives). |
@@ -172,15 +173,41 @@ not the value it had before.
 
 ## Links
 
-A link opens on a Command-click, or a Control-click off a Mac. A reference
-link finds its address in its definition, wherever that is. While that key
-is down, the editor has the class `qm-linking`, and the stylesheet gives a
-link under the pointer the pointer cursor.
+What a click on a link does depends on `linkClick`:
+
+- `"open"`, the default. A plain click opens the link. With Command down,
+  or Control off a Mac, a click puts the caret in the link as it would in
+  text.
+- `"edit"`. A plain click puts the caret in the link, and a Command-click,
+  or a Control-click off a Mac, opens it.
+
+A link being edited takes clicks as `"edit"` does, whichever is set. That's
+a link the selection touches, so its brackets and address show. A reference
+link finds its address in its definition, wherever that is.
+
+With `"open"`, a link opens when a press lets go without moving, so a press
+that starts on a link and drags still selects text. The first click of a
+double click opens the link, and the second selects the word.
+
+On a touch screen, a tap on a link opens it with `"open"`. To edit the link,
+tap just before or after it, or move the caret there with the keyboard. Its
+brackets and address show, and a tap on it then puts the caret in it.
+
+To change `linkClick` on a running editor, send it in a transaction's meta,
+as `{ linkClick: "edit" }`. A meta without it leaves it as it was.
+
+The pointer cursor goes on a link a click would open, and never on a link
+being edited unless Command or Control is down. The editor has the class
+`qm-links-open` with `"open"` and `qm-linking` while the key is down, and a
+link being edited has `qm-link-editing`, so a page can style the cursor its
+own way.
 
 Without `onLinkClick`, only `http:`, `https:` and `mailto:` addresses open,
 in a new window with `noopener`. With it, the plugin calls it with the
-address and opens nothing itself. Return `false` to leave the click to the
-editor.
+address and opens nothing itself. With `"open"` it runs when a plain click
+lets go. With `"edit"`, and for a link being edited, it runs when a press
+with Command or Control goes down. Return `false` to leave the click to the
+editor, which puts the caret there.
 
 ```ts
 import { quietmark } from "quietmark-prosemirror";
@@ -477,8 +504,9 @@ A page that already uses a highlighter can turn its tokens into these.
 ## Read-only
 
 A read-only editor draws everything as it reads, wherever the selection
-is. Task boxes and drawings don't respond to a press, and a Command- or
-Control-click still opens links.
+is. Task boxes and drawings don't respond to a press. A click on a link
+opens it with either `linkClick`, with or without Command or Control, and
+a press that drags selects text.
 
 In ProseMirror, make `editable` return `false`. After changing what it
 returns, call `view.setProps` so the editor asks again:
@@ -594,7 +622,9 @@ Each part of the look has a class, for styling beyond the variables:
   `qm-link`, `qm-done`, `qm-comment`, and `qm-tag-kbd` and the like for
   what a paired HTML tag holds.
 - Markers: `qm-marker` while one shows, `qm-hidden` while it hides.
-- The editor: `qm-linking` while the key that opens a link is down.
+- The editor: `qm-links-open` while a plain click opens a link, and
+  `qm-linking` while Command, or Control off a Mac, is down.
+- A link: `qm-link-editing` while the selection touches it.
 - Lines: `qm-heading` with `qm-h1` to `qm-h6`, `qm-quote` with
   `qm-quote-2` and deeper, `qm-callout-note` and the other kinds,
   `qm-code-line` with `qm-code-first` and `qm-code-last`, `qm-fence`,

@@ -50,6 +50,7 @@ import {
   drawBlock,
   drawLater,
   redrawBlock,
+  beingEdited,
   shiftBlock,
   showingKey,
   within,
@@ -81,6 +82,9 @@ const BUSY_MS = 100;
 const SLICE_MS = 6;
 const FRAME_MS = 16;
 const SAFE_LINK = /^(https?:|mailto:)/i;
+// How far a press on a link moves before it's a drag and not a click, in
+// pixels, as for ProseMirror's own clicks.
+const CLICK_SLOP = 8;
 
 /** The range of the new document a transaction changed, or null. */
 function changedRange(tr: Transaction): Range | null {
@@ -640,18 +644,26 @@ function scrollEditor(view: EditorView, by: number): void {
 const onMac = (): boolean =>
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
-/** Opens the link under a Command-click, or Control-click off a Mac. */
-function openLink(view: EditorView, event: MouseEvent, options: QuietmarkOptions): boolean {
-  const found = view.posAtCoords({ left: event.clientX, top: event.clientY });
-  const drawn = quietmarkKey.getState(view.state);
-  if (!found || !drawn) return false;
-  const offset = offsetAt(view.state.doc, found.pos);
+/** A link's address, if it has one, and whether it's being edited. */
+interface FoundLink {
+  url: string | undefined;
+  editing: boolean;
+}
+
+/**
+ * The link at a text offset. With `touching`, a link the offset is at
+ * either end of counts, as it does for the caret; without it, only a link
+ * the character after the offset is in.
+ */
+function linkAt(drawn: QuietmarkState, offset: number, touching: boolean): FoundLink | null {
   const block = blockAtOffset(drawn.blocks, offset);
-  if (!block) return false;
-  const relative = offset - block.look.range.from;
-  const link = block.look.look.links.find((each) => touches(each.range, { from: relative, to: relative }));
-  if (!link) return false;
-  let url = link.url;
+  if (!block) return null;
+  const at = offset - block.look.range.from;
+  const link = block.look.look.links.find((each) =>
+    touching ? touches(each.range, { from: at, to: at }) : each.range.from <= at && at < each.range.to,
+  );
+  if (!link) return null;
+  let { url } = link;
   // A reference link's address is in its definition, which any block can hold.
   if (url === undefined && link.ref !== undefined) {
     for (const each of drawn.blocks) {
@@ -659,16 +671,61 @@ function openLink(view: EditorView, event: MouseEvent, options: QuietmarkOptions
       if (url !== undefined) break;
     }
   }
-  if (url === undefined) return false;
-  if (options.onLinkClick) {
-    if (options.onLinkClick(url, event, view) === false) return false;
-  } else {
-    if (!SAFE_LINK.test(url)) return false;
-    window.open(url, "_blank", "noopener,noreferrer");
-  }
+  // Being edited as the drawing shows it, which a press holds as it was.
+  return { url, editing: beingEdited(link, within(block.look, drawn.selection)) };
+}
+
+/** The link drawn under a press, from the element it landed on, which is what shows the pointer. */
+function linkUnder(view: EditorView, target: EventTarget | null): FoundLink | null {
+  const element = (target as Partial<Element> | null)?.closest?.(".qm-link");
+  const drawn = quietmarkKey.getState(view.state);
+  if (!element || !drawn || !view.dom.contains(element)) return null;
+  return linkAt(drawn, offsetAt(view.state.doc, view.posAtDOM(element, 0)), false);
+}
+
+/** Opens `url` through `onLinkClick`, or in a new window, and says whether it did. */
+function openUrl(view: EditorView, url: string, event: MouseEvent, options: QuietmarkOptions): boolean {
+  if (options.onLinkClick) return options.onLinkClick(url, event, view) !== false;
+  if (!SAFE_LINK.test(url)) return false;
+  window.open(url, "_blank", "noopener,noreferrer");
+  return true;
+}
+
+/**
+ * Opens the link at a press with the open key, as a link the caret could
+ * reach from there. With `editedOnly`, only a link being edited opens.
+ */
+function openLink(view: EditorView, event: MouseEvent, options: QuietmarkOptions, editedOnly: boolean): boolean {
+  const found = view.posAtCoords({ left: event.clientX, top: event.clientY });
+  const drawn = quietmarkKey.getState(view.state);
+  if (!found || !drawn) return false;
+  const link = linkAt(drawn, offsetAt(view.state.doc, found.pos), true);
+  if (link?.url === undefined || (editedOnly && !link.editing)) return false;
+  if (!openUrl(view, link.url, event, options)) return false;
   event.preventDefault();
   return true;
 }
+
+/** The word at `pos`, as a double click selects it, or the caret there. */
+function wordAt(doc: Node, pos: number): TextSelection {
+  const $pos = doc.resolve(pos);
+  const at = $pos.parentOffset;
+  if (typeof Intl.Segmenter === "function") {
+    const words = new Intl.Segmenter(undefined, { granularity: "word" });
+    for (const segment of words.segment($pos.parent.textContent)) {
+      if (segment.index > at) break;
+      const end = segment.index + segment.segment.length;
+      if (segment.isWordLike && at <= end) {
+        return TextSelection.create(doc, $pos.start() + segment.index, $pos.start() + end);
+      }
+    }
+  }
+  return TextSelection.create(doc, pos);
+}
+
+/** No key but the button: a press that a link in `"open"` mode takes. */
+const plainPress = (event: MouseEvent): boolean =>
+  event.button === 0 && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
 
 /**
  * Moves the selection's head over a mark it stands at the edge of, keeping
@@ -791,6 +848,88 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
   const tell = (view: EditorView, meta: QuietmarkMeta) => {
     if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(quietmarkKey, meta));
   };
+  /** Markers stay as they were for `heldMs` more, then show for the selection. */
+  const letGo = (view: EditorView) => {
+    if (!quietmarkKey.getState(view.state)?.held) return;
+    stopTimer();
+    timer = setTimeout(() => {
+      timer = null;
+      tell(view, { held: false });
+    }, heldMs);
+  };
+  /** A press is down, so markers stay as they were, in a focused editor. */
+  const hold = (view: EditorView) => {
+    stopTimer();
+    if (!quietmarkKey.getState(view.state)?.held) tell(view, { held: true });
+    if (!view.hasFocus()) view.focus();
+  };
+  const select = (view: EditorView, selection: TextSelection) => {
+    if (view.isDestroyed) return;
+    view.dispatch(view.state.tr.setSelection(selection).setMeta("pointer", true).scrollIntoView());
+  };
+
+  /** Selects the word under a double click, or the line under a triple one. */
+  const selectMore = (view: EditorView, event: MouseEvent) => {
+    const found = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    if (!found) return;
+    hold(view);
+    const { doc } = view.state;
+    const $pos = doc.resolve(found.pos);
+    select(view, event.detail === 2 ? wordAt(doc, found.pos) : TextSelection.create(doc, $pos.start(), $pos.end()));
+  };
+
+  // Ends the press on a link being watched, if there is one.
+  let pressing: (() => void) | null = null;
+  // The open key and a click put the caret in a link, not select its line.
+  let caretClick = false;
+
+  /**
+   * Watches a press on a link, which opens it if it lets go where it went
+   * down. In an editor you can type in, ProseMirror never hears of the
+   * press, so the caret stays out of the link until it moves. A press that
+   * drags selects from where it went down, and a click the app turns down
+   * puts the caret there. A read-only editor leaves the press to ProseMirror
+   * as well, and only listens.
+   */
+  const watch = (view: EditorView, down: MouseEvent, url: string, editable: boolean) => {
+    const start = view.posAtCoords({ left: down.clientX, top: down.clientY });
+    let dragging = false;
+    const stop = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (pressing === stop) pressing = null;
+    };
+    const move = (event: MouseEvent) => {
+      // A release outside the window may never come.
+      if (event.buttons === 0) return stop();
+      const far = Math.max(Math.abs(event.clientX - down.clientX), Math.abs(event.clientY - down.clientY));
+      if (!dragging && far <= CLICK_SLOP) return;
+      if (!editable || !start || view.isDestroyed) return stop();
+      if (!dragging) {
+        dragging = true;
+        hold(view);
+      }
+      const head = view.posAtCoords({ left: event.clientX, top: event.clientY });
+      if (!head) return;
+      const { doc } = view.state;
+      select(view, TextSelection.between(doc.resolve(start.pos), doc.resolve(head.pos)) as TextSelection);
+      event.preventDefault();
+    };
+    const up = (event: MouseEvent) => {
+      stop();
+      if (dragging || view.isDestroyed) return;
+      if (openUrl(view, url, event, options)) {
+        event.preventDefault();
+      } else if (editable && start) {
+        hold(view);
+        select(view, TextSelection.create(view.state.doc, start.pos));
+        letGo(view);
+      }
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    pressing = stop;
+  };
 
   return new Plugin<QuietmarkState>({
     key: quietmarkKey,
@@ -810,6 +949,7 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           held: false,
           focused: false,
           reading: false,
+          linkClick: options.linkClick ?? "open",
           context,
           marks: core.marks,
           trim: [],
@@ -825,6 +965,7 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         const held = meta?.held ?? old.held;
         const focused = meta?.focused ?? old.focused;
         const reading = meta?.reading ?? old.reading;
+        const linkClick = meta?.linkClick ?? old.linkClick;
         // A step that changes only the marks leaves the text as it was.
         const textChanged = tr.doc !== tr.before;
         // What the drawing showed, where it is in the new text.
@@ -906,6 +1047,7 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           held === old.held &&
           focused === old.focused &&
           reading === old.reading &&
+          linkClick === old.linkClick &&
           marks === old.marks &&
           trim === old.trim &&
           record === old.record &&
@@ -917,7 +1059,20 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           blocks === old.blocks && stale === old.decorations.stale
             ? old.decorations
             : new BlockDecorations(blocks, stale);
-        return { ...old, blocks, decorations, selection, held, focused, reading, marks, trim, record, quiet };
+        return {
+          ...old,
+          blocks,
+          decorations,
+          selection,
+          held,
+          focused,
+          reading,
+          linkClick,
+          marks,
+          trim,
+          record,
+          quiet,
+        };
       },
     },
     // Marks stay whole: what an edit left of one goes, and the selection
@@ -928,7 +1083,10 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         : null,
     props: {
       decorations: (state) => quietmarkKey.getState(state)?.decorations,
-      attributes: { class: "qm-editor" },
+      // `qm-links-open` says a plain click opens a link, for the stylesheet.
+      attributes: (state) => ({
+        class: quietmarkKey.getState(state)?.linkClick === "edit" ? "qm-editor" : "qm-editor qm-links-open",
+      }),
       handleKeyDown: (view, event) => handleKey(view, event, options),
       handleDOMEvents: {
         // Markers show around the caret only while you can type there.
@@ -941,14 +1099,52 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
           return false;
         },
         mousedown: (view, event) => {
-          const mod = onMac() ? event.metaKey : event.ctrlKey;
-          if (event.button === 0 && mod && openLink(view, event, options)) return true;
-          // A context menu can swallow the release.
-          if (event.button !== 0 || event.ctrlKey) return false;
+          pressing?.();
+          caretClick = false;
+          const drawn = quietmarkKey.getState(view.state);
+          const openKey = onMac() ? event.metaKey : event.ctrlKey;
+          // The second press of a double click is the editor's, to select a word.
+          const single = event.detail <= 1;
+          if (event.button === 0 && drawn) {
+            if (!view.editable) {
+              // Read-only, a plain click opens a link in either mode.
+              if (openKey && openLink(view, event, options, false)) return true;
+              const link = single && plainPress(event) ? linkUnder(view, event.target) : null;
+              if (link?.url !== undefined) watch(view, event, link.url, false);
+            } else if (openKey && drawn.linkClick === "edit") {
+              if (openLink(view, event, options, false)) return true;
+            } else if (openKey) {
+              // The key puts the caret in a link a plain click would open,
+              // and opens a link being edited, which a plain click edits.
+              const link = linkUnder(view, event.target);
+              if (link && !link.editing) caretClick = true;
+              else if (openLink(view, event, options, true)) return true;
+            } else if (drawn.linkClick === "open" && plainPress(event)) {
+              const link = linkUnder(view, event.target);
+              if (link && !link.editing && link.url !== undefined) {
+                // ProseMirror would put the caret in the link at once, and
+                // its markers would show before it opens.
+                event.preventDefault();
+                if (single) watch(view, event, link.url, true);
+                else selectMore(view, event);
+                return true;
+              }
+            }
+          }
+          // A context menu can swallow the release, and Control and a click
+          // open one on a Mac.
+          if (event.button !== 0 || (onMac() && event.ctrlKey)) return false;
           stopTimer();
           tell(view, { held: true });
           return false;
         },
+      },
+      // ProseMirror puts the caret where the press went down, and this keeps
+      // it there rather than let the key select the line.
+      handleClick: () => {
+        if (!caretClick) return false;
+        caretClick = false;
+        return true;
       },
       // The text is the Markdown, so a copy is its lines and a paste is
       // plain text, never markup read into the document.
@@ -962,14 +1158,7 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
       },
     },
     view: (view) => {
-      const letGo = () => {
-        if (!quietmarkKey.getState(view.state)?.held) return;
-        stopTimer();
-        timer = setTimeout(() => {
-          timer = null;
-          tell(view, { held: false });
-        }, heldMs);
-      };
+      const release = () => letGo(view);
       // A read-only editor draws everything as it reads, wherever a click
       // leaves the selection.
       let editable = true;
@@ -1074,9 +1263,9 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
       // Switching away with the key down sends no key up.
       const notLinking = () => view.dom.classList.remove("qm-linking");
 
-      window.addEventListener("mouseup", letGo);
+      window.addEventListener("mouseup", release);
       // Dragging selected text ends with this, and no mouseup.
-      window.addEventListener("dragend", letGo);
+      window.addEventListener("dragend", release);
       window.addEventListener("scroll", scrolled, { capture: true, passive: true });
       window.addEventListener("keydown", linking);
       window.addEventListener("keyup", linking);
@@ -1099,10 +1288,11 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         },
         destroy: () => {
           stopTimer();
+          pressing?.();
           if (drainer !== null) clearTimeout(drainer);
           if (frame !== null) cancelAnimationFrame(frame);
-          window.removeEventListener("mouseup", letGo);
-          window.removeEventListener("dragend", letGo);
+          window.removeEventListener("mouseup", release);
+          window.removeEventListener("dragend", release);
           window.removeEventListener("scroll", scrolled, { capture: true });
           window.removeEventListener("keydown", linking);
           window.removeEventListener("keyup", linking);
