@@ -347,7 +347,7 @@ pub struct DirectiveJs {
     pub name: String,
     pub form: &'static str,
     pub range: RangeJs,
-    pub label: Option<LabelledJs>,
+    pub label: Option<LabeledJs>,
     pub attributes: AttributesJs,
     pub raw_attributes: String,
     pub body: Option<RangeJs>,
@@ -360,7 +360,7 @@ impl DirectiveJs {
             name: directive.name.clone(),
             form: form_name(directive.form),
             range: units.range(directive.range),
-            label: directive.label.as_ref().map(|label| LabelledJs {
+            label: directive.label.as_ref().map(|label| LabeledJs {
                 text: label.text.clone(),
                 range: units.range(label.range),
             }),
@@ -377,7 +377,7 @@ impl DirectiveJs {
 }
 
 #[derive(Debug, Serialize)]
-pub struct LabelledJs {
+pub struct LabeledJs {
     pub text: String,
     pub range: RangeJs,
 }
@@ -593,7 +593,7 @@ impl EditJs {
     }
 
     /// Converts back to a core edit on a text whose byte length is `len`.
-    /// The core applies an edit by slicing, so changes that run backwards,
+    /// The core applies an edit by slicing, so changes that run backward,
     /// overlap or pass the end are refused here rather than trap.
     pub fn to_edit(&self, map: &Utf16Map, len: usize) -> Result<Edit, String> {
         let mut changes = Vec::with_capacity(self.changes.len());
@@ -603,7 +603,7 @@ impl EditJs {
             let to = map.to_byte(change.range.to);
             if from < at || to < from || to > len {
                 return Err(format!(
-                    "change {}..{} runs backwards, overlaps another or passes the text's end",
+                    "change {}..{} runs backward, overlaps another or passes the text's end",
                     change.range.from, change.range.to
                 ));
             }

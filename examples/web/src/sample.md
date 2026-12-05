@@ -4,7 +4,7 @@ Every character here is the **Markdown itself**, and the pane beside it holds th
 
 ## Emphasis and links
 
-Text can be **strong**, *emphasised*, ~~struck~~, `code`, <mark>marked</mark> or a key like <kbd>Ctrl</kbd>. Click into a word and only its markers come back. Type `**bold**` and step out of it.
+Text can be **strong**, *emphasized*, ~~struck~~, `code`, <mark>marked</mark> or a key like <kbd>Ctrl</kbd>. Click into a word and only its markers come back. Type `**bold**` and step out of it.
 
 [A link](https://github.com/MaxMB15/Quietmark) opens with a click. Command-click it, or Ctrl-click off a Mac, to put the caret in it. The Click opens links button above switches the two. One line<br>and the next, after a break, with a footnote.[^1]
 
@@ -25,7 +25,7 @@ Text can be **strong**, *emphasised*, ~~struck~~, `code`, <mark>marked</mark> or
 > > and another `>` nests one inside it.
 
 > [!TIP]
-> A callout draws in its own colour. Click it and change `TIP` to `WARNING`.
+> A callout draws in its own color. Click it and change `TIP` to `WARNING`.
 
 ## A table
 
@@ -39,7 +39,7 @@ Click into a row to see its pipes. Type in a cell and watch the stored Markdown:
 
 ## Code
 
-Three backticks start a fence and three more close it. The page colours this one with its own small highlighter:
+Three backticks start a fence and three more close it. The page colors this one with its own small highlighter:
 
 ```js
 // Totals the basket.

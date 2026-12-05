@@ -12,7 +12,7 @@
 // hears it go when it leaves the text. Typing anywhere else never draws it
 // again, even when the block around it is read again.
 
-import type { Attributes, Directive, Form, Labelled, Range } from "quietmark";
+import type { Attributes, Directive, Form, Labeled, Range } from "quietmark";
 import type { Node } from "prosemirror-model";
 import { Decoration, type EditorView } from "prosemirror-view";
 import { offsetAt, posAt } from "./schema.js";
@@ -29,7 +29,7 @@ export interface DirectiveData {
   /** All of it, from its first colon to the end of its closing line. */
   range: Range;
   /** Its `[label]`, or null. */
-  label: Labelled | null;
+  label: Labeled | null;
   attributes: Attributes;
   /** Its `{attributes}` as written, braces and all, or empty. */
   rawAttributes: string;

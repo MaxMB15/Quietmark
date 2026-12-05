@@ -36,7 +36,7 @@ your own can send them.
 The same core runs a native editor for React Native,
 [`expo-quietmark`](https://www.npmjs.com/package/expo-quietmark), and
 views for iOS and Android, so a web app and its phone app can share one
-editor's behaviour.
+editor's behavior.
 
 ## Installing
 
@@ -141,7 +141,7 @@ turns `--` into a dash, changes the Markdown.
 | Option | What it does |
 | --- | --- |
 | `options` | What the look draws, as in the core: `foldLines`, `bullets`, `tasks`, `math`, `images`, `html`, `blocks` and `maxBlock`. Any field left out takes the note preset's value. |
-| `highlight` | Colours code in fences. See [Code colours](#code-colours). |
+| `highlight` | Colors code in fences. See [Code colors](#code-colors). |
 | `renderBlock` | Draws a block, such as a formula, a picture or a fence you registered. See [Drawing blocks](#drawing-blocks). |
 | `destroyBlock` | Called when a block `renderBlock` drew leaves the page. |
 | `renderFormula` | Draws `$x$` in a sentence. Without it a formula shows its source. |
@@ -424,7 +424,7 @@ marks change, so neither costs more than a keystroke elsewhere in a long
 note. A `marks` option given at the start is read with the text, in one
 pass.
 
-`markStyles` colours each kind. A kind with no style draws with
+`markStyles` colors each kind. A kind with no style draws with
 `.qm-mark` alone, which uses `--qm-pill`.
 
 ```ts
@@ -478,7 +478,7 @@ const plugin = quietmark({
 });
 ```
 
-## Code colours
+## Code colors
 
 `highlight(code, lang)` gets the code of each fence that names a language,
 and the language as written. It returns tokens, each a range of the code
@@ -498,7 +498,7 @@ const highlight: Highlight = (code, lang) => {
 };
 ```
 
-The stylesheet has no colours for these classes, so the page styles them.
+The stylesheet has no colors for these classes, so the page styles them.
 A page that already uses a highlighter can turn its tokens into these.
 
 ## Read-only
@@ -583,7 +583,7 @@ Import the stylesheet once:
 import "quietmark-prosemirror/style.css";
 ```
 
-The plugin puts the class `qm-editor` on the editor. Every colour and font
+The plugin puts the class `qm-editor` on the editor. Every color and font
 in the stylesheet is a variable on it:
 
 | Variable | Used for |
@@ -602,7 +602,7 @@ in the stylesheet is a variable on it:
 | `--qm-font` | Text's font. |
 | `--qm-mono` | Code's font. |
 
-Dark colours apply when the system asks for them, or under
+Dark colors apply when the system asks for them, or under
 `data-theme="dark"` on the editor or any element around it.
 `data-theme="light"` keeps the editor light. The stylesheet's dark rules
 weigh as much as three classes, so a rule of your own that sets the

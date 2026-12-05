@@ -2,8 +2,8 @@
 /* Copyright (c) 2026 Max Boksem */
 
 /*
- * The look of a quietmark editor. Every colour and font is a variable on
- * .qm-editor, so a page restyles it by setting them. Dark colours apply
+ * The look of a quietmark editor. Every color and font is a variable on
+ * .qm-editor, so a page restyles it by setting them. Dark colors apply
  * when the system asks for them, or under [data-theme="dark"] on the
  * editor or any element around it; [data-theme="light"] keeps it light.
  */
@@ -146,7 +146,7 @@
 .qm-editor p.qm-h5,
 .qm-editor p.qm-h6 { font-size: 0.9em; color: var(--qm-muted); }
 
-/* Quotes: one bar per level, and callouts in their own colour. */
+/* Quotes: one bar per level, and callouts in their own color. */
 .qm-editor p.qm-quote {
   --qm-quote-depth: 1;
   padding-left: calc(var(--qm-quote-depth) * 14px);
@@ -344,7 +344,7 @@
 }
 
 /* Marks: a range of text the app named, such as a person. markStyles
-   colours each kind; a kind with none takes these. */
+   colors each kind; a kind with none takes these. */
 .qm-editor .qm-mark {
   background: var(--qm-pill);
   border-radius: 4px;

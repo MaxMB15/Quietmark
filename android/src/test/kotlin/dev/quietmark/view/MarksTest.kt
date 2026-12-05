@@ -470,7 +470,7 @@ class MarksTest {
     // MARK: Drawing
 
     @Test
-    fun aMarkDrawsInItsKindsColoursAtTheTextsOwnSize() {
+    fun aMarkDrawsInItsKindsColorsAtTheTextsOwnSize() {
         val view = window.editor(mention, caret(0))
         val text = view.text as Spanned
         val font = text.getSpans(6, 7, FontSpan::class.java).map { it.font }

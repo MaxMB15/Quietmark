@@ -401,7 +401,7 @@ describe("hooks", () => {
     for (const image of all("img")) expect((image as HTMLImageElement).getAttribute("src") ?? "").not.toMatch(/^javascript:/);
   });
 
-  test("highlight colours a fence's code by its language", () => {
+  test("highlight colors a fence's code by its language", () => {
     const seen: string[] = [];
     const text = "```js\nlet a = 1;\n```\n\nafter";
     editor = makeEditor(text, { from: text.length, to: text.length }, {}, {
@@ -411,7 +411,7 @@ describe("hooks", () => {
       },
     });
     expect(all(".tok-keyword").map((each) => each.textContent)).toEqual(["let"]);
-    // The caret moving in the fence draws it again, from the colours it has.
+    // The caret moving in the fence draws it again, from the colors it has.
     select(editor.view, { from: 8, to: 8 });
     select(editor.view, { from: 0, to: 0 });
     expect(seen).toEqual(["js:let a = 1;"]);

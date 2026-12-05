@@ -1410,7 +1410,7 @@ class QuietmarkEditTextTest {
 
             ---
 
-            | Fruit | Count | Colour |
+            | Fruit | Count | Color |
             | :--- | ---: | :---: |
             | Apples | 3 | red |
             | Pears | 12 | green |

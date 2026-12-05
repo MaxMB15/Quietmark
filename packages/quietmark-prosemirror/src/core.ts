@@ -22,7 +22,7 @@ import type { DrawHooks } from "./widgets.js";
 export interface QuietmarkOptions extends DrawHooks {
   /** What the look draws; the note preset by default. */
   options?: Partial<Options> | undefined;
-  /** Colours a fence's code, by the language it names. */
+  /** Colors a fence's code, by the language it names. */
   highlight?: Highlight | undefined;
   /**
    * What a click on a link does. With `"open"`, the default, a plain click

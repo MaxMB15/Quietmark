@@ -67,9 +67,9 @@ While the selection is off them:
 - `[ ]` and `[x]` draw as boxes you can tick, and a ticked task's words
   dim.
 - A quote draws with a bar beside it, and `> [!NOTE]` and the other
-  callouts in their own colour.
+  callouts in their own color.
 - A table draws as a grid. The row with the caret shows its pipes.
-- A fence's own lines fold away. On the web, the app can colour the code.
+- A fence's own lines fold away. On the web, the app can color the code.
 - A footnote call draws as its number, counted in the order the calls
   come.
 - `$x$` in a sentence and `$$` blocks draw as formulas, and a picture on a
@@ -105,7 +105,7 @@ off, so every line stays where it is and only markers hide.
 | --- | --- | --- |
 | [`quietmark`](packages/quietmark) | The core compiled to WebAssembly, with TypeScript types. | npm |
 | [`quietmark-prosemirror`](packages/quietmark-prosemirror) | An editor plugin for ProseMirror, and an extension for TipTap. | npm |
-| [`expo-quietmark`](packages/expo-quietmark) | A native editor for React Native, in an Expo app with a development build. | npm |
+| [`expo-quietmark`](packages/expo-quietmark) | A native editor for React Native, in an Expo app with a development build or a bare app with Expo Modules. | npm |
 | [`Quietmark` for iOS](apple) | `QuietmarkTextView`, a UIKit view, as a Swift package. | a checkout |
 | [Quietmark for Android](android) | `QuietmarkEditText`, an `EditText`, as a Gradle library. | a checkout |
 | [`quietmark` crate](crates/quietmark) | The Rust core. | a checkout |
@@ -182,8 +182,10 @@ export function Note({ initial, onChange }: { initial: string; onChange: (text: 
 }
 ```
 
-Expo Go can't load native code, so the app needs a development build. See
-the [`expo-quietmark` README](packages/expo-quietmark/README.md).
+Expo Go can't load native code, so the app needs a development build. A
+bare React Native app works too, once it sets up Expo Modules. The
+[`expo-quietmark` README](packages/expo-quietmark/README.md#bare-react-native)
+has the steps.
 
 ### iOS and Android
 
@@ -213,7 +215,7 @@ The rules live in one Rust core, so every platform behaves the same:
   ProseMirror decorations, `apple/` in a `UITextView`, and `android/` in
   an `EditText`. `packages/expo-quietmark` wraps the iOS and Android views
   for React Native.
-- `corpus/` holds the behaviour as plain Markdown cases: a text with a
+- `corpus/` holds the behavior as plain Markdown cases: a text with a
   caret, keys to press, and what the text and the view should be after.
   The Rust tests, both web packages and the iOS and Android tests run
   every case.
@@ -313,9 +315,9 @@ pnpm ios          # or: pnpm android
 pnpm typecheck
 ```
 
-## Changing the behaviour
+## Changing the behavior
 
-New behaviour starts as a corpus case. Write the case in `corpus/`, watch
+New behavior starts as a corpus case. Write the case in `corpus/`, watch
 it fail in `cargo test`, then change the core until it passes. The web
 packages and the iOS and Android tests then run the same case against
 what they draw. The [corpus README](corpus/README.md) says how a case is written.

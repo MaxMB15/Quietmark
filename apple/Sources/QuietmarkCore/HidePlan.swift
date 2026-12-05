@@ -99,7 +99,7 @@ public extension Directive {
         var directive = self
         directive.range = TextRange(range.absolute(delta))
         if let label {
-            directive.label = Labelled(text: label.text, range: TextRange(label.range.absolute(delta)))
+            directive.label = Labeled(text: label.text, range: TextRange(label.range.absolute(delta)))
         }
         directive.body = body.map { TextRange($0.absolute(delta)) }
         directive.caret = UInt32(Int(caret) + delta)

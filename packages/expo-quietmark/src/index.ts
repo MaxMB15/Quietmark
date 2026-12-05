@@ -8,6 +8,7 @@ export type {
   DirectiveData,
   DirectivePress,
   Form,
+  Labeled,
   Labelled,
   Range,
 } from "./data";

@@ -20,7 +20,7 @@ use quietmark::Utf16Map;
 
 pub use types::{
     Align, Attribute, Attributes, BlockInfo, BlockKind, BlockRule, Change, Changed, CodeLine,
-    Directive, DirectiveRule, DrawnBlock, Edit, FenceCode, Form, Glyph, Key, Labelled, LineStyle,
+    Directive, DirectiveRule, DrawnBlock, Edit, FenceCode, Form, Glyph, Key, Labeled, LineStyle,
     Link, LinkDefinition, LinkTarget, Look, Mark, Marker, NoteDefinition, Options, SpanStyle,
     StyleSpan, Table, TableRow, TextRange,
 };
@@ -178,7 +178,7 @@ impl Document {
         state.changed(&changed)
     }
 
-    /// Replaces `range` with `insert`. A range that runs backwards or past
+    /// Replaces `range` with `insert`. A range that runs backward or past
     /// the text's end changes nothing and returns an empty change.
     pub fn replace(&self, range: TextRange, insert: String) -> Changed {
         let mut state = self.lock();
@@ -430,7 +430,7 @@ fn moved(directive: Directive, by: u32) -> Directive {
     };
     Directive {
         range: shift(directive.range),
-        label: directive.label.map(|label| Labelled {
+        label: directive.label.map(|label| Labeled {
             range: shift(label.range),
             ..label
         }),

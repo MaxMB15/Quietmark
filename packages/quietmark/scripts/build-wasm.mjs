@@ -3,7 +3,7 @@
 
 // Builds the core for the web: cargo compiles crates/quietmark-wasm, and
 // wasm-bindgen writes the JavaScript glue for it into src/wasm, where the
-// TypeScript imports it. The glue is the `web` flavour, which loads the
+// TypeScript imports it. The glue is the `web` flavor, which loads the
 // module on an explicit init call, so nothing needs top-level await or a
 // bundler plugin, and desktop webviews load it like any page.
 //
