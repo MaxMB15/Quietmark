@@ -3,12 +3,17 @@
 
 // Reads and sets the release version, which lives in several files that
 // must agree: the npm packages, the Cargo workspace and its lock
-// file, the Android library's build.gradle and the iOS framework's
-// Info.plist in apple/build.sh.
+// file, the Android library's build.gradle, the iOS framework's
+// Info.plist in apple/build.sh, and the address Package.swift downloads
+// the iOS core from.
 //
 //   node scripts/version.mjs                 print the version, or fail if the files disagree
 //   node scripts/version.mjs check 1.2.3     fail unless every file says 1.2.3 (a leading v is dropped)
-//   node scripts/version.mjs set 1.2.3       write 1.2.3 into every file
+//   node scripts/version.mjs set 1.2.3       write 1.2.3 into every file but Package.swift
+//
+// Package.swift is left to apple/package.sh, which writes the address
+// with the checksum of the core it builds for that version. Until it has,
+// the files disagree.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -47,6 +52,11 @@ const places = [
     pattern: /(<key>CFBundleShortVersionString<\/key><string>)([^<]+)(<\/string>)/,
     numeric: true,
   },
+  {
+    file: "Package.swift",
+    pattern: /(^let releasedCore = ".*\/releases\/download\/v)([^/"]+)(\/)/m,
+    setBy: "apple/package.sh",
+  },
 ];
 
 function read(place) {
@@ -70,12 +80,16 @@ const [command, argument] = process.argv.slice(2);
 if (command === "set") {
   const version = (argument ?? "").replace(/^v/, "");
   if (!SEMVER.test(version)) fail(`Not a version: "${argument ?? ""}". Use one like 1.2.3 or 1.2.3-beta.1.`);
-  for (const place of places) {
+  const setting = places.filter((place) => !place.setBy);
+  for (const place of setting) {
     const { text } = read(place);
     const next = text.replace(place.pattern, `$1${wanted(place, version)}$3`);
     writeFileSync(join(root, place.file), next);
   }
-  console.log(`Set ${version} in ${new Set(places.map((p) => p.file)).size} files.`);
+  console.log(`Set ${version} in ${new Set(setting.map((p) => p.file)).size} files.`);
+  for (const place of places.filter((place) => place.setBy)) {
+    console.log(`${place.file} is next: ${place.setBy} ${version} writes it.`);
+  }
   process.exit(0);
 }
 
@@ -90,7 +104,9 @@ const wrong = [];
 for (const place of places) {
   const { found } = read(place);
   const where = place.what ? `${place.file} (${place.what})` : place.file;
-  if (found !== wanted(place, expected)) wrong.push(`  ${where}: ${found}`);
+  if (found !== wanted(place, expected)) {
+    wrong.push(`  ${where}: ${found}${place.setBy ? ` (${place.setBy} ${expected} writes it)` : ""}`);
+  }
 }
 if (wrong.length > 0) {
   fail(`Expected version ${expected}, but:\n${wrong.join("\n")}`);
