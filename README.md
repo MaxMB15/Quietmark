@@ -40,7 +40,9 @@ platform's own text view, not a web page in a frame.
   set up.
 - `@quietmark/react` and `@quietmark/react-native` take the same props, so
   a note screen can share its code between the web and the phone.
-- Desktop apps built with Electron or Tauri use the web packages.
+- Desktop apps built with Electron or Tauri use the web packages. A
+  webview that loads its page from disk can load the core from
+  `@quietmark/core/inline`, which holds the WebAssembly inside a script.
 
 ## When to pick it
 
