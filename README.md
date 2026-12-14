@@ -146,9 +146,14 @@ export function Note({ initial, onChange }: { initial: string; onChange: (text: 
 }
 ```
 
-The component loads the core the first time it mounts. The
-[`@quietmark/react` README](packages/react/README.md) covers props, the
-ref, marks, directives and styling.
+The component loads the core the first time it mounts, in Vite 8,
+Next.js and other bundlers that copy a module named by
+`new URL(..., import.meta.url)`. Under Vite 6 or 7's dev server, pass it
+the module's URL with
+`import wasm from "@quietmark/core/quietmark_bg.wasm?url"` and
+`<QuietmarkEditor wasm={wasm} />`. The
+[`@quietmark/react` README](packages/react/README.md) covers that, props,
+the ref, marks, directives, server rendering and styling.
 
 ### TipTap
 

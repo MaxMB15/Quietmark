@@ -1,7 +1,7 @@
 {
   "name": "@quietmark/react",
   "version": "0.2.0",
-  "description": "REACT_DESCRIPTION",
+  "description": "A live-preview Markdown editor component for React, with the same props as @quietmark/react-native. Quietmark is an Obsidian-style live-preview Markdown editor that never rewrites your text, on one Rust core for the web, iOS, Android and React Native.",
   "license": "MIT",
   "author": "Max Boksem",
   "homepage": "https://maxmb15.github.io/Quietmark/",
@@ -13,7 +13,26 @@
     "url": "git+https://github.com/MaxMB15/Quietmark.git",
     "directory": "packages/react"
   },
-  "keywords": [],
+  "keywords": [
+    "markdown",
+    "markdown-editor",
+    "live-preview",
+    "wysiwyg",
+    "obsidian",
+    "editor",
+    "text-editor",
+    "commonmark",
+    "gfm",
+    "quietmark",
+    "react",
+    "react-component",
+    "react-markdown-editor",
+    "nextjs",
+    "prosemirror",
+    "rich-text-editor",
+    "directives",
+    "mentions"
+  ],
   "type": "module",
   "sideEffects": [
     "*.css"

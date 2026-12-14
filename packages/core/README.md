@@ -29,8 +29,9 @@ code, which lines are headings, quotes or code, and which markers hide
 while the selection is off them. It also says what Enter, Tab and
 Backspace do in lists, tasks and quotes. It draws nothing itself.
 
-Every Quietmark web package runs on it. Install it beside the one you use
-and load it once when the page starts. On its own it's for building a
+Every Quietmark web package runs on it. Install it beside the one you use.
+`@quietmark/react` loads it by itself; with the others, the page loads it
+once when it starts. On its own it's for building a
 view of your own, testing one, or reading Markdown the way the editor
 does, in Node or a browser.
 
