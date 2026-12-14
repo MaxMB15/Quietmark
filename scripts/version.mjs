@@ -4,8 +4,8 @@
 // Reads and sets the release version, which lives in several files that
 // must agree: the npm packages, the Cargo workspace and its lock
 // file, the Expo module's build.gradle, the Android library's
-// gradle.properties, which Maven Central gets, and the iOS framework's
-// Info.plist in apple/build.sh.
+// gradle.properties, which Maven Central gets, and its README, and the
+// iOS framework's Info.plist in apple/build.sh.
 //
 //   node scripts/version.mjs                 print the version, or fail if the files disagree
 //   node scripts/version.mjs check 1.2.3     fail unless every file says 1.2.3 (a leading v is dropped)
@@ -44,6 +44,13 @@ const places = [
     pattern: /^( +versionName ')([^']+)(')/m,
   },
   { file: "android/gradle.properties", pattern: /^(version=)(\S+)()$/m },
+  // The README's install lines, so they name the version a release
+  // uploads to Maven Central.
+  ...["quietmark-android", "quietmark-compose"].map((artifact) => ({
+    file: "android/README.md",
+    what: artifact,
+    pattern: new RegExp(`("dev\\.quietmark:${artifact}:)([^"]+)(")`),
+  })),
   {
     file: "apple/build.sh",
     pattern: /(<key>CFBundleShortVersionString<\/key><string>)([^<]+)(<\/string>)/,
