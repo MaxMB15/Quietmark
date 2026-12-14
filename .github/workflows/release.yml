@@ -3,6 +3,11 @@ name: Release
 # A tag such as v1.2.3 builds the three npm packages and stages them on
 # npm through trusted publishing. Nothing goes live until a maintainer
 # approves each staged version with 2FA. See RELEASING.md.
+#
+# The same tag uploads the Android library and its Compose wrapper to
+# Maven Central, where they wait in the Central Portal until a maintainer
+# publishes them. Until the Maven Central secrets are set, that part is
+# skipped with a notice.
 
 on:
   push:
@@ -51,3 +56,69 @@ jobs:
       # Trusted publishing needs npm 11.5.1 or later, and staging 11.15.0.
       - run: npm install -g npm@11.21.3
       - run: scripts/publish.sh --stage
+
+  # Whether the Maven Central secrets are set. Until the Central Portal
+  # account exists they aren't, and the upload below is skipped.
+  maven-central-secrets:
+    name: Check for Maven Central secrets
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          SIGNING_KEY: ${{ secrets.MAVEN_CENTRAL_SIGNING_KEY }}
+        run: |
+          if [[ -n "$USERNAME" && -n "$PASSWORD" && -n "$SIGNING_KEY" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Maven Central skipped::The Android library wasn't uploaded, since MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD or MAVEN_CENTRAL_SIGNING_KEY isn't set. See RELEASING.md."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  maven-central:
+    name: Upload to Maven Central
+    needs: maven-central-secrets
+    if: needs.maven-central-secrets.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the tag against the versions
+        run: node scripts/version.mjs check "$GITHUB_REF_NAME"
+      # The toolchain android/build.sh pins, without caches from other
+      # branches.
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      # The runner's SDK and NDK build the release libraries.
+      - run: android/build.sh
+      - run: ./gradlew --no-daemon testDebugUnitTest
+        working-directory: android
+      # Uploads both artifacts as one deployment, which waits in the
+      # Central Portal for a maintainer to publish it. The secrets reach
+      # this step only.
+      - name: Upload to the Central Portal
+        run: ./gradlew --no-daemon publishToMavenCentral
+        working-directory: android
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.MAVEN_CENTRAL_SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.MAVEN_CENTRAL_SIGNING_KEY_PASSWORD }}
+      - name: Say where to publish it
+        run: |
+          echo "::notice title=Maven Central::The Android library waits in the Central Portal. Publish it at https://central.sonatype.com/publishing/deployments"
