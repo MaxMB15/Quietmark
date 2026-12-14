@@ -13,7 +13,7 @@ Pick a package:
 - A ProseMirror editor, or a web app in Vue, Svelte, Angular or plain JavaScript without TipTap: `@quietmark/prosemirror`. Install it with `npm install @quietmark/prosemirror%QUIETMARK_NPM_TAG% @quietmark/core%QUIETMARK_NPM_TAG% prosemirror-model prosemirror-state prosemirror-transform prosemirror-view`.
 - React Native: `@quietmark/react-native`, a native editor with the same props as the React component, in an Expo app with a development build or a bare app with Expo Modules (Expo Go can't load it). Install it with `npx expo install @quietmark/react-native%QUIETMARK_NPM_TAG%`.
 - iOS without React Native: the Swift package at `https://github.com/MaxMB15/Quietmark`, by Swift Package Manager, with the products `Quietmark` (`QuietmarkEditor` for SwiftUI, `QuietmarkTextView` for UIKit) and `QuietmarkCore`. The core comes prebuilt.
-- Android without React Native: `dev.quietmark:quietmark-android` (`QuietmarkEditText`) and `dev.quietmark:quietmark-compose` (`QuietmarkEditor` for Jetpack Compose) on Maven Central.
+- Android without React Native: `io.github.maxmb15:quietmark-android` (`QuietmarkEditText`) and `io.github.maxmb15:quietmark-compose` (`QuietmarkEditor` for Jetpack Compose) on Maven Central.
 - A view of your own, or tests: `@quietmark/core`, the core compiled to WebAssembly, with TypeScript types. Every web package runs on it, as a peer: install it beside the package you use.
 
 Up to 0.2.0 the npm packages were named `quietmark`, `quietmark-prosemirror` (with TipTap at `quietmark-prosemirror/tiptap`) and `expo-quietmark`. Use the `@quietmark/*` names.

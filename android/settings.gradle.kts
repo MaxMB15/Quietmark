@@ -18,7 +18,7 @@ dependencyResolutionManagement {
 }
 
 // The artifact's name, so an app's included build of this folder stands
-// in for dev.quietmark:quietmark-android.
+// in for io.github.maxmb15:quietmark-android.
 rootProject.name = "quietmark-android"
 
 // The Jetpack Compose wrapper, a second artifact, so an app that doesn't

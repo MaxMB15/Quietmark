@@ -226,8 +226,8 @@ not zip to the same bytes, and then the tag would need a new version.
 ## Maven Central
 
 The release workflow also uploads the Android library,
-`dev.quietmark:quietmark-android`, and its Compose wrapper,
-`dev.quietmark:quietmark-compose`, to Maven Central through the Sonatype
+`io.github.maxmb15:quietmark-android`, and its Compose wrapper,
+`io.github.maxmb15:quietmark-compose`, to Maven Central through the Sonatype
 Central Portal. Both take their version from `android/gradle.properties`,
 which `scripts/version.mjs` sets with the rest. Until the secrets below
 exist, the workflow skips the upload with a notice, and tagging works as
@@ -237,17 +237,11 @@ before.
 
 Do this once:
 
-1. Sign in at [central.sonatype.com](https://central.sonatype.com). Signing
-   in with GitHub also verifies the namespace `io.github.maxmb15`.
-2. Under Namespaces, add `dev.quietmark`. The Portal shows a verification
-   key. Add it as a TXT record on `quietmark.dev` itself, not a subdomain,
-   then press Verify. The record can go once the namespace shows verified.
-
-   If quietmark.dev isn't yours, `dev.quietmark` can't be verified. Use
-   `io.github.maxmb15` instead: set `group=io.github.maxmb15` in
-   `android/gradle.properties`, and change the install lines in
-   `android/README.md`, the root README and the demo page to match. The
-   Kotlin packages stay `dev.quietmark`.
+1. Sign in at [central.sonatype.com](https://central.sonatype.com) with
+   GitHub. That registers and verifies the namespace `io.github.maxmb15`,
+   the group both artifacts publish under. No DNS record is needed. The
+   Kotlin packages stay `dev.quietmark`, which Maven doesn't check.
+2. Check under View Namespaces that `io.github.maxmb15` shows Verified.
 3. Make a key to sign with. Central takes only signed files and checks
    them against a public key it finds on a keyserver:
 
@@ -283,8 +277,7 @@ uploads both artifacts as one deployment. Nothing is public yet.
 
 1. Open [Deployments](https://central.sonatype.com/publishing/deployments)
    in the Portal.
-2. Wait for the deployment named `dev.quietmark-<version>` to show
-   Validated. Central checks the signatures, the POMs and the sources and
+2. Wait for the deployment of `<version>` to show Validated. Central checks the signatures, the POMs and the sources and
    javadoc jars. If it shows Failed, it says why. Drop it, fix the cause
    and run the job again.
 3. Press Publish. The artifacts reach Maven Central in 10 to 30 minutes,

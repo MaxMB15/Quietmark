@@ -302,7 +302,7 @@
               </tr>
               <tr>
                 <th scope="row">An Android app in Jetpack Compose or Views</th>
-                <td><code>dev.quietmark:quietmark-android</code> on Maven Central</td>
+                <td><code>io.github.maxmb15:quietmark-android</code> on Maven Central</td>
               </tr>
               <tr>
                 <th scope="row">A view of your own, or tests</th>
@@ -411,8 +411,8 @@ struct NoteView: View {
         <h2 id="android-title"><span class="hash" aria-hidden="true">## </span>Android: Jetpack Compose and Views</h2>
         <p>The libraries come from Maven Central with the core built for each ABI:</p>
         <pre class="code" data-lang="kotlin" tabindex="0"><code>dependencies {
-    implementation("dev.quietmark:quietmark-android:%QUIETMARK_VERSION%")
-    implementation("dev.quietmark:quietmark-compose:%QUIETMARK_VERSION%") // for Compose
+    implementation("io.github.maxmb15:quietmark-android:%QUIETMARK_VERSION%")
+    implementation("io.github.maxmb15:quietmark-compose:%QUIETMARK_VERSION%") // for Compose
 }</code></pre>
         <pre class="code" data-lang="kotlin" tabindex="0"><code>@Composable
 fun Note(text: String, onTextChange: (String) -&gt; Unit) {
