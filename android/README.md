@@ -1,5 +1,29 @@
 # Quietmark for Android
-<!-- FAMILY -->
+
+Quietmark for Android: a live-preview Markdown editor as an `EditText` and
+as a Jetpack Compose function, from Maven Central.
+
+<!-- family -->
+Quietmark is a live-preview Markdown editor that never rewrites your
+text. It works like Obsidian's live preview, as a library for your own
+app. While the caret is away, `**bold**` reads as bold and `- [ ] milk`
+as a box to tick. When the caret reaches a token, its syntax shows again
+so you can edit it. The text you save is the Markdown as it was typed.
+One Rust core runs the editor on the web, in native iOS and Android
+views, and in React Native.
+
+Try it in your browser: <https://maxmb15.github.io/Quietmark/>
+
+| Package | For |
+| --- | --- |
+| [`@quietmark/react`](https://www.npmjs.com/package/@quietmark/react) | React web apps |
+| [`@quietmark/tiptap`](https://www.npmjs.com/package/@quietmark/tiptap) | Editors built on TipTap |
+| [`@quietmark/prosemirror`](https://www.npmjs.com/package/@quietmark/prosemirror) | Editors built on ProseMirror, and web apps in Vue, Svelte, Angular or plain JavaScript |
+| [`@quietmark/react-native`](https://www.npmjs.com/package/@quietmark/react-native) | React Native and Expo apps on iOS and Android |
+| [Quietmark for iOS](https://github.com/MaxMB15/Quietmark/tree/main/apple#readme) | SwiftUI and UIKit apps, through Swift Package Manager |
+| [Quietmark for Android](https://github.com/MaxMB15/Quietmark/tree/main/android#readme) | Jetpack Compose and Android View apps, from Maven Central |
+| [`@quietmark/core`](https://www.npmjs.com/package/@quietmark/core) | The WebAssembly core the web packages run on, for a view of your own or tests |
+<!-- /family -->
 
 `QuietmarkEditText` is an `EditText` that edits Markdown in place. Its text
 is always the Markdown that was typed, byte for byte. Syntax hides while

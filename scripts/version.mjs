@@ -44,13 +44,22 @@ const places = [
     pattern: /^( +versionName ')([^']+)(')/m,
   },
   { file: "android/gradle.properties", pattern: /^(version=)(\S+)()$/m },
-  // The README's install lines, so they name the version a release
+  // The READMEs' install lines, so they name the version a release
   // uploads to Maven Central.
-  ...["quietmark-android", "quietmark-compose"].map((artifact) => ({
-    file: "android/README.md",
-    what: artifact,
-    pattern: new RegExp(`("dev\\.quietmark:${artifact}:)([^"]+)(")`),
-  })),
+  ...["android/README.md", "README.md"].flatMap((file) =>
+    ["quietmark-android", "quietmark-compose"].map((artifact) => ({
+      file,
+      what: artifact,
+      pattern: new RegExp(`("dev\\.quietmark:${artifact}:)([^"]+)(")`),
+    })),
+  ),
+  // The README's Swift Package Manager line, so it names a version whose
+  // tag has the package.
+  {
+    file: "README.md",
+    what: "Swift package",
+    pattern: /(\.package\(url: "https:\/\/github\.com\/MaxMB15\/Quietmark", from: ")([^"]+)(")/,
+  },
   {
     file: "apple/build.sh",
     pattern: /(<key>CFBundleShortVersionString<\/key><string>)([^<]+)(<\/string>)/,

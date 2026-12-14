@@ -232,7 +232,7 @@ In Xcode, choose File > Add Package Dependencies and enter
 `https://github.com/MaxMB15/Quietmark`. Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/MaxMB15/Quietmark", from: "0.3.0"),
+.package(url: "https://github.com/MaxMB15/Quietmark", from: "0.2.0"),
 ```
 
 ```swift
@@ -255,8 +255,8 @@ The core comes prebuilt, so the app needs no Rust. UIKit apps use
 
 ```kotlin
 dependencies {
-    implementation("dev.quietmark:quietmark-android:0.3.0")
-    implementation("dev.quietmark:quietmark-compose:0.3.0") // for Jetpack Compose
+    implementation("dev.quietmark:quietmark-android:0.2.0")
+    implementation("dev.quietmark:quietmark-compose:0.2.0") // for Jetpack Compose
 }
 ```
 
