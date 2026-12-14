@@ -10,7 +10,7 @@ packs/
 # apple/Sources/QuietmarkCore/Generated/ are kept, so the package builds
 # without Rust.
 apple/build/
-apple/.build/
+.build/
 .swiftpm/
 xcuserdata/
 DerivedData/
