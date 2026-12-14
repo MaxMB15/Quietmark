@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Max Boksem
+
+# How the Swift Package Index builds the package. The editor view needs
+# UIKit, so it builds for iOS, and so does its documentation; on macOS the
+# Quietmark library is empty.
+version: 1
+builder:
+  configs:
+    - platform: ios
+      scheme: Quietmark
+    - platform: ios
+      documentation_targets: [Quietmark, QuietmarkCore]
