@@ -122,5 +122,7 @@ jobs:
       - run: android/build.sh --debug
         env:
           QUIETMARK_TOOLCHAIN: +stable
-      - run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      # publishToMavenLocal checks the publications that a release tag
+      # uploads to Maven Central, so a broken one shows up before then.
+      - run: ./gradlew --no-daemon testDebugUnitTest assembleRelease publishToMavenLocal
         working-directory: android
