@@ -92,12 +92,15 @@ jobs:
       - run: apple/build.sh --debug
         env:
           QUIETMARK_TOOLCHAIN: +stable
+      # Git keeps the Swift bindings for apps that add the package by URL,
+      # and any build of the same source writes the same file. If this
+      # fails, run apple/build.sh and commit what it wrote.
+      - name: Check the Swift bindings match the core
+        run: git diff --exit-code -- apple/Sources/QuietmarkCore/Generated
       - run: swift test
-        working-directory: apple
       # The tests run on macOS, which leaves out the UIKit view.
       - name: Build the view for iOS
         run: xcodebuild build -scheme Quietmark -destination 'generic/platform=iOS Simulator' -quiet
-        working-directory: apple
 
   android:
     name: Android
