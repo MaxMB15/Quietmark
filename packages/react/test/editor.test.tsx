@@ -9,10 +9,9 @@
 import type { Mark } from "@quietmark/core";
 import { quietmarkKey } from "@quietmark/prosemirror";
 import type { EditorView } from "prosemirror-view";
-import { createContext, createRef, StrictMode, useContext, useState } from "react";
+import { act, Activity, createContext, createRef, StrictMode, useContext, useState } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { act } from "react";
 import { describe, expect, test, vi } from "vitest";
 import { defineDirective, QuietmarkEditor, type QuietmarkEditorRef, type Selection } from "../src/index.js";
 import { focus, press, render, select, type, unmount } from "./render.js";
@@ -491,6 +490,27 @@ describe("mounting", () => {
     for (const type of ["mouseup", "scroll", "keydown"]) expect(count(removed, type)).toBe(count(added, type));
     added.mockRestore();
     removed.mockRestore();
+  });
+
+  test("a hidden tree shown again keeps the text and undo", async () => {
+    const ref = createRef<QuietmarkEditorRef>();
+    const editor = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <QuietmarkEditor ref={ref} defaultValue="one" />
+      </Activity>
+    );
+    await render(editor("visible"));
+    const first = viewOf(ref);
+    await select(first, 3);
+    await type(first, " two");
+    await render(editor("hidden"));
+    expect(first.isDestroyed).toBe(true);
+    await render(editor("visible"));
+    const again = viewOf(ref);
+    expect(again).not.toBe(first);
+    expect(textOf(again)).toBe("one two");
+    expect(await press(again, "z", { ctrlKey: true })).toBe(true);
+    expect(textOf(again)).toBe("one");
   });
 
   test("server HTML hydrates without a mismatch, then becomes the editor", async () => {
