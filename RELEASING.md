@@ -11,9 +11,14 @@ the same version:
 - `@quietmark/react-native`, the iOS and Android editors as an Expo
   module.
 
-The version also appears in `Cargo.toml`, `Cargo.lock`, the Android
-library's `build.gradle` and `apple/build.sh`. `node scripts/version.mjs`
-prints it, and fails if any of those files says something else.
+The Android library and its Compose wrapper go to Maven Central with the
+same version (see [Maven Central](#maven-central)).
+
+The version also appears in `Cargo.toml`, `Cargo.lock`, the Expo module's
+`build.gradle`, `android/gradle.properties`, `apple/build.sh` and the
+install lines in the root README and `android/README.md`.
+`node scripts/version.mjs` prints it, and fails if any of those files says
+something else.
 
 ## What a build needs
 
@@ -179,11 +184,105 @@ stage a version that is already staged.
 If the workflow can't run at all, `scripts/publish.sh` from a clean
 checkout of the tag publishes the same tarballs, as in the first release.
 
+## Maven Central
+
+The release workflow also uploads the Android library,
+`dev.quietmark:quietmark-android`, and its Compose wrapper,
+`dev.quietmark:quietmark-compose`, to Maven Central through the Sonatype
+Central Portal. Both take their version from `android/gradle.properties`,
+which `scripts/version.mjs` sets with the rest. Until the secrets below
+exist, the workflow skips the upload with a notice, and tagging works as
+before.
+
+### Setting up Maven Central
+
+Do this once:
+
+1. Sign in at [central.sonatype.com](https://central.sonatype.com). Signing
+   in with GitHub also verifies the namespace `io.github.maxmb15`.
+2. Under Namespaces, add `dev.quietmark`. The Portal shows a verification
+   key. Add it as a TXT record on `quietmark.dev` itself, not a subdomain,
+   then press Verify. The record can go once the namespace shows verified.
+
+   If quietmark.dev isn't yours, `dev.quietmark` can't be verified. Use
+   `io.github.maxmb15` instead: set `group=io.github.maxmb15` in
+   `android/gradle.properties`, and change the install lines in
+   `android/README.md`, the root README and the demo page to match. The
+   Kotlin packages stay `dev.quietmark`.
+3. Make a key to sign with. Central takes only signed files and checks
+   them against a public key it finds on a keyserver:
+
+   ```sh
+   gpg --quick-gen-key "Max Boksem <your address>" rsa4096 sign 2y
+   gpg --list-secret-keys --keyid-format long
+   gpg --keyserver keyserver.ubuntu.com --send-keys <key id>
+   ```
+
+   Central looks on keyserver.ubuntu.com, keys.openpgp.org and
+   pgp.mit.edu. keys.openpgp.org emails a link to confirm the address
+   before it shows the key with it. Give the key a passphrase, and keep a
+   copy of the secret key and a revocation certificate outside GitHub.
+4. In the Portal, open View Account and press Generate User Token. It
+   gives a username and a password, which aren't the ones you sign in
+   with.
+5. On GitHub, under Settings, Secrets and variables, Actions, add:
+   - `MAVEN_CENTRAL_USERNAME`, the token's username;
+   - `MAVEN_CENTRAL_PASSWORD`, the token's password;
+   - `MAVEN_CENTRAL_SIGNING_KEY`, all of what
+     `gpg --export-secret-keys --armor <key id>` prints, the BEGIN and END
+     lines included;
+   - `MAVEN_CENTRAL_SIGNING_KEY_PASSWORD`, the key's passphrase.
+
+   `gpg --export-secret-keys --armor <key id> | gh secret set MAVEN_CENTRAL_SIGNING_KEY`
+   sets the key without it passing through the clipboard.
+
+### Publishing to Maven Central
+
+The tag that stages the npm packages also runs "Upload to Maven Central".
+It builds the core with `android/build.sh`, runs the Android tests and
+uploads both artifacts as one deployment. Nothing is public yet.
+
+1. Open [Deployments](https://central.sonatype.com/publishing/deployments)
+   in the Portal.
+2. Wait for the deployment named `dev.quietmark-<version>` to show
+   Validated. Central checks the signatures, the POMs and the sources and
+   javadoc jars. If it shows Failed, it says why. Drop it, fix the cause
+   and run the job again.
+3. Press Publish. The artifacts reach Maven Central in 10 to 30 minutes,
+   and its search some time later.
+
+A version on Maven Central can't be changed or taken back. If a
+deployment is wrong, drop it instead, and the version stays free. Before
+running the job again for the same version, drop the deployment it left.
+
+A pre-release tag such as `v0.3.0-next.0` uploads too. Maven has no
+`next` tag, so drop that deployment unless the pre-release should be on
+Maven Central.
+
+`scripts/release.sh` waits for the whole release workflow, so a failed
+upload stops it before npm's approvals. `scripts/release.sh --approve
+<version>` then finishes the npm side.
+
+To upload by hand, from a clean checkout of the tag:
+
+```sh
+android/build.sh
+cd android
+export ORG_GRADLE_PROJECT_mavenCentralUsername=<token username>
+export ORG_GRADLE_PROJECT_mavenCentralPassword=<token password>
+export ORG_GRADLE_PROJECT_signingInMemoryKey="$(gpg --export-secret-keys --armor <key id>)"
+export ORG_GRADLE_PROJECT_signingInMemoryKeyPassword=<passphrase>
+./gradlew publishToMavenCentral
+```
+
+`./gradlew publishToMavenLocal` builds the same files into `~/.m2`,
+unsigned, without any of these. Delete `~/.m2/repository/dev/quietmark`
+afterward.
+
 ## What isn't on a registry
 
-The Swift package in `apple/` and the Android library in `android/` are
-used from a checkout of this repository, as their READMEs describe.
-`@quietmark/react-native` carries its own built copy of both cores.
+`@quietmark/react-native` carries its own built copy of the iOS and
+Android cores, so it doesn't use the Swift package or the Maven artifacts.
 
 The Rust crates aren't on crates.io, and each sets `publish = false`, so
 `cargo publish` refuses them. The workspace swaps in a patched markdown
