@@ -25,6 +25,8 @@ Try it in your browser: <https://maxmb15.github.io/Quietmark/>
 | [`@quietmark/core`](https://www.npmjs.com/package/@quietmark/core) | The WebAssembly core the web packages run on, for a view of your own or tests |
 <!-- /family -->
 
+![The Quietmark editor beside the Markdown it stores. Markers show only around the caret, ticking a task changes one character, and typing in a table cell changes only that row.](https://raw.githubusercontent.com/MaxMB15/Quietmark/main/.github/assets/demo.gif)
+
 The editor's document is the Markdown and nothing else, one plain line of
 text per line of the file. The look is drawn over it, so the text you read
 back with `markdownOf` is the text that went in, byte for byte. Enter, Tab

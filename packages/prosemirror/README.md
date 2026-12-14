@@ -25,6 +25,8 @@ Try it in your browser: <https://maxmb15.github.io/Quietmark/>
 | [`@quietmark/core`](https://www.npmjs.com/package/@quietmark/core) | The WebAssembly core the web packages run on, for a view of your own or tests |
 <!-- /family -->
 
+![The Quietmark editor beside the Markdown it stores. Markers show only around the caret, ticking a task changes one character, and typing in a table cell changes only that row.](https://raw.githubusercontent.com/MaxMB15/Quietmark/main/.github/assets/demo.gif)
+
 You edit the Markdown itself. While the caret is away, `**bold**` reads as
 bold, `- [ ] milk` as a box beside "milk", and a table as a grid. Move the
 caret onto a token and only that token shows its syntax again. Enter, Tab

@@ -6,7 +6,7 @@ Jetpack Compose and Android Views, and in React Native, on one Rust core.
 
 Try it in your browser: <https://maxmb15.github.io/Quietmark/>
 
-<!-- DEMO -->
+![The Quietmark editor beside the Markdown it stores. Markers show only around the caret, ticking a task changes one character, and typing in a table cell changes only that row.](.github/assets/demo.gif)
 
 You edit the Markdown itself. While the caret is away, `**bold**` reads as
 bold, `- [ ] milk` as a box beside "milk", and a table as a grid. Move the
@@ -353,6 +353,10 @@ no other site for anything. It needs Playwright's Chromium and WebKit.
 `pnpm --filter quietmark-example-web bench` opens a 100 KB note with 200
 directives in a headless browser, times typing in it, and prints a table
 in milliseconds. It needs Playwright's Chromium.
+
+`pnpm --filter quietmark-example-web clip` records the page in a headless
+browser and writes `.github/assets/demo.gif`, the clip at the top of this README.
+It needs Playwright's Chromium and ffmpeg.
 
 ### iOS
 
