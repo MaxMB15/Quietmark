@@ -82,3 +82,12 @@ mavenPublishing {
     // publishToMavenLocal, nothing is signed.
     if (providers.gradleProperty("signingInMemoryKey").isPresent) signAllPublications()
 }
+
+// The POM and the module file name the Compose versions the BOM chose,
+// for tools that don't read a BOM.
+publishing.publications.withType<MavenPublication>().configureEach {
+    versionMapping {
+        usage("java-api") { fromResolutionOf("releaseCompileClasspath") }
+        usage("java-runtime") { fromResolutionOf("releaseRuntimeClasspath") }
+    }
+}
