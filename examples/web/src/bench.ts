@@ -11,9 +11,9 @@
 // The same note is timed with no directive registered, where every
 // directive stays text, and again with 200 marks besides.
 
-import "quietmark-prosemirror/style.css";
-import { init, type Mark, noteOptions } from "quietmark";
-import wasmUrl from "quietmark/quietmark_bg.wasm?url";
+import "@quietmark/prosemirror/style.css";
+import { init, type Mark, noteOptions } from "@quietmark/core";
+import wasmUrl from "@quietmark/core/quietmark_bg.wasm?url";
 import {
   type DirectiveSpec,
   defineDirective,
@@ -23,7 +23,7 @@ import {
   quietmark,
   schema,
   setMarks,
-} from "quietmark-prosemirror";
+} from "@quietmark/prosemirror";
 import { history } from "prosemirror-history";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";

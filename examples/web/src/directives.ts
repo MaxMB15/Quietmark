@@ -11,7 +11,7 @@
 // date in place when the directive's text changes. The same drawings also
 // go by the names the 100 KB note uses (see note.ts): box, figure and chip.
 
-import { type DirectiveData, defineDirective } from "quietmark-prosemirror";
+import { type DirectiveData, defineDirective } from "@quietmark/prosemirror";
 import { NOT_LOADED, pictureLoads } from "./pictures.js";
 
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string) => {

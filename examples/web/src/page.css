@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Max Boksem */
 
 /* The demo page around the editor. The editor's own look comes from
-   quietmark-prosemirror/style.css; the page sets its variables from the
+   @quietmark/prosemirror/style.css; the page sets its variables from the
    colors below, so both follow the theme. The theme is the system's,
    unless data-theme on <html> says light or dark. */
 
@@ -137,7 +137,9 @@ h1,
 /* The top: what it is, and where to get it. */
 .intro {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* The facts column holds a long list of package links, so it gets a
+     width of its own rather than whatever its longest line asks for. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 30rem);
   align-items: end;
   gap: 24px 56px;
   max-width: var(--wide);
@@ -157,6 +159,14 @@ h1 {
   color: var(--graphite);
   font-size: 1.1rem;
   line-height: 1.55;
+}
+
+.lede + .lede {
+  margin-top: 10px;
+}
+
+.platforms {
+  font-size: 1rem;
 }
 
 .intro-facts {
@@ -629,6 +639,20 @@ main {
 
 .compare thead .ours {
   color: var(--accent);
+}
+
+/* Which package to use: the left column says what you're building. */
+.packages {
+  min-width: 0;
+}
+
+.packages tbody th {
+  width: auto;
+  font-weight: 400;
+}
+
+.packages td {
+  color: var(--ink);
 }
 
 .why-note {

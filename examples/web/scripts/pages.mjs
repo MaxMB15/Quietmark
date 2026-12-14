@@ -28,7 +28,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = resolve(process.argv[2] ?? join(root, "shots", "pages"));
 mkdirSync(out, { recursive: true });
 const base = "/Quietmark/";
-const { version } = JSON.parse(readFileSync(join(root, "../../packages/quietmark-prosemirror/package.json"), "utf8"));
+const { version } = JSON.parse(readFileSync(join(root, "../../packages/prosemirror/package.json"), "utf8"));
 
 await build({ root, base, logLevel: "warn" });
 for (const tool of ["bench.html", "hold.html"]) {
@@ -106,7 +106,8 @@ async function drive(browser, name) {
     check(said.includes(`/v${version}/README.md`), `${name}: llms.txt doesn't link the docs at v${version}`);
 
     // A prerelease installs from npm's `next` tag, and Copy copies just that.
-    const install = `npm install quietmark-prosemirror${version.includes("-") ? "@next" : ""}`;
+    const tag = version.includes("-") ? "@next" : "";
+    const install = `npm install @quietmark/react${tag} @quietmark/core${tag}`;
     check((await page.locator("#install-command").textContent()) === install, `${name}: the install line isn't "${install}"`);
     await page.evaluate(() => {
       Object.defineProperty(navigator, "clipboard", {

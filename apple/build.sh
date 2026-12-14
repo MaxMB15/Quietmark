@@ -18,9 +18,15 @@
 # QUIETMARK_CATALYST=1 adds a Mac Catalyst slice, which runs the UIKit
 # view's tests on a Mac without a simulator.
 #
-# Output, all ignored by git:
-#   apple/build/QuietmarkFFI.xcframework
-#   apple/Sources/QuietmarkCore/Generated/quietmark_ffi.swift
+# Output:
+#   apple/build/QuietmarkFFI.xcframework, which git ignores
+#   apple/Sources/QuietmarkCore/Generated/quietmark_ffi.swift, which git
+#     keeps, so an app that adds the package by URL needs no Rust. The
+#     bindings depend on the interface alone, so every build of the same
+#     source writes the same file, and CI fails if a build changes it.
+#
+# Package.swift at the root uses the framework this writes while it
+# exists, and the one attached to the GitHub release otherwise.
 
 set -euo pipefail
 
@@ -130,5 +136,17 @@ done
 
 rm -rf "$build/QuietmarkFFI.xcframework"
 xcodebuild -create-xcframework "${slices[@]}" -output "$build/QuietmarkFFI.xcframework" >/dev/null
+
+# SwiftPM and xcodebuild cache what Package.swift evaluates to, keyed by
+# its text and the environment but not by which files exist. One that read
+# it before this framework existed would go on downloading the released
+# one, so this drops the cached readings of this manifest. It's a cache and
+# a best effort: if SwiftPM lays it out differently, nothing here fails.
+manifest_cache="$HOME/Library/Caches/org.swift.swiftpm/manifests/manifest.db"
+if [[ -f "$manifest_cache" ]] && command -v sqlite3 >/dev/null; then
+  manifest="$(printf '%s' "$root/Package.swift" | sed "s/'/''/g")"
+  sqlite3 "$manifest_cache" \
+    "DELETE FROM MANIFEST_CACHE WHERE instr(CAST(value AS TEXT), '$manifest') > 0" 2>/dev/null || true
+fi
 
 echo "Done: $build/QuietmarkFFI.xcframework"

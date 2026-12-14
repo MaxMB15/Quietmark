@@ -26,9 +26,10 @@ import XCTest
 /// UIKit runs on a Mac under Mac Catalyst, so this needs no simulator. It
 /// runs only when asked; `apple/build.sh` needs `QUIETMARK_CATALYST=1` for
 /// the framework to have a Catalyst slice. A release build needs
-/// testability for the tests to see the view's pieces:
+/// testability for the tests to see the view's pieces. From the
+/// repository's root:
 ///
-///     cd apple && TEST_RUNNER_QUIETMARK_TIMING=1 xcodebuild test \
+///     TEST_RUNNER_QUIETMARK_TIMING=1 xcodebuild test \
 ///         -scheme Quietmark-Package -destination 'platform=macOS,variant=Mac Catalyst' \
 ///         -only-testing QuietmarkTests/TypingTimingTests \
 ///         -configuration Release ENABLE_TESTABILITY=YES

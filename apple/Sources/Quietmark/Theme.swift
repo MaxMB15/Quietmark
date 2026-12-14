@@ -7,7 +7,7 @@ import UIKit
 /// Colors and sizes the editor draws with. The defaults are semantic
 /// colors, so light and dark mode follow the system; an app sets its own
 /// with colors that have both appearances, or plain ones for one.
-public struct QuietmarkTheme {
+public struct QuietmarkTheme: Equatable {
     /// Body text size before Dynamic Type scales it.
     public var baseFontSize: CGFloat = 17
     /// How much taller than the font a line is.

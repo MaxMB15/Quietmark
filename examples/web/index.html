@@ -14,22 +14,22 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="Quietmark is live-preview Markdown editing that never rewrites your text. Try the editor and watch the stored Markdown beside it."
+      content="Quietmark is an Obsidian-style live-preview Markdown editor that never rewrites your text, for React, TipTap and ProseMirror, native iOS in SwiftUI and UIKit, Android in Jetpack Compose, and React Native. Try it in your browser."
     />
     <meta
       name="keywords"
-      content="Markdown editor, live preview, WYSIWYG Markdown, ProseMirror, TipTap, React Native, Expo, iOS, Android, WebAssembly, Rust, CommonMark, GFM, directives"
+      content="Markdown editor, live preview, inline preview, Obsidian live preview, WYSIWYG Markdown, React Markdown editor, ProseMirror, TipTap, React Native, Expo, iOS, Swift, SwiftUI, UIKit, Android, Kotlin, Jetpack Compose, WebAssembly, Rust, CommonMark, GFM, directives"
     />
-    <title>Quietmark: live-preview Markdown that keeps your text</title>
+    <title>Quietmark: live-preview Markdown editor for React, iOS, Android and React Native</title>
     <link rel="canonical" href="https://maxmb15.github.io/Quietmark/" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <!-- What a link to the page shows where it's shared. -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Quietmark" />
-    <meta property="og:title" content="Quietmark: live-preview Markdown that keeps your text" />
+    <meta property="og:title" content="Quietmark: live-preview Markdown editor for React, iOS, Android and React Native" />
     <meta
       property="og:description"
-      content="Live-preview Markdown editing for ProseMirror, TipTap, React Native, iOS and Android, on one Rust core. Try the editor in your browser."
+      content="A live-preview Markdown editor that never rewrites your text, for React, TipTap, ProseMirror, SwiftUI, UIKit, Jetpack Compose and React Native, on one Rust core. Try it in your browser."
     />
     <meta property="og:url" content="https://maxmb15.github.io/Quietmark/" />
     <meta property="og:image" content="https://maxmb15.github.io/Quietmark/social.png" />
@@ -44,14 +44,21 @@
         "@context": "https://schema.org",
         "@type": "SoftwareSourceCode",
         "name": "Quietmark",
-        "description": "Live-preview Markdown editing that never rewrites your text. One Rust core decides how Markdown looks while you edit it, and editors for ProseMirror, TipTap, React Native, iOS and Android draw what it says.",
+        "description": "An Obsidian-style live-preview Markdown editor that never rewrites your text. One Rust core decides how Markdown looks while you edit it, and editors for React, TipTap, ProseMirror, SwiftUI, UIKit, Jetpack Compose, Android Views and React Native draw what it says.",
         "url": "https://maxmb15.github.io/Quietmark/",
         "codeRepository": "https://github.com/MaxMB15/Quietmark",
         "programmingLanguage": ["Rust", "TypeScript", "Swift", "Kotlin"],
-        "runtimePlatform": ["Web browser", "iOS", "Android", "React Native"],
+        "runtimePlatform": ["Web browser", "React", "iOS", "Android", "React Native"],
         "license": "https://opensource.org/licenses/MIT",
         "version": "%QUIETMARK_VERSION%",
-        "keywords": "Markdown editor, live preview, WYSIWYG Markdown, ProseMirror, TipTap, React Native, Expo, iOS, Android, WebAssembly, Rust, CommonMark, GFM, directives"
+        "keywords": "Markdown editor, live preview, inline preview, Obsidian live preview, WYSIWYG Markdown, React Markdown editor, ProseMirror, TipTap, React Native, Expo, iOS, Swift, SwiftUI, UIKit, Android, Kotlin, Jetpack Compose, WebAssembly, Rust, CommonMark, GFM, directives",
+        "sameAs": [
+          "https://www.npmjs.com/package/@quietmark/react",
+          "https://www.npmjs.com/package/@quietmark/tiptap",
+          "https://www.npmjs.com/package/@quietmark/prosemirror",
+          "https://www.npmjs.com/package/@quietmark/react-native",
+          "https://www.npmjs.com/package/@quietmark/core"
+        ]
       }
     </script>
   </head>
@@ -62,13 +69,17 @@
       <div class="intro-text">
         <h1><span class="hash" aria-hidden="true"># </span>Quietmark</h1>
         <p class="lede">
-          Live-preview Markdown editing that never rewrites your text. Markers hide while the caret is
+          A live-preview Markdown editor that never rewrites your text. Markers hide while the caret is
           away and come back when it reaches them; the bytes stay exactly as you typed them.
+        </p>
+        <p class="lede platforms">
+          For React, TipTap and ProseMirror on the web, SwiftUI and UIKit on iOS, Jetpack Compose and Views on
+          Android, and React Native, on one Rust core.
         </p>
       </div>
       <div class="intro-facts">
         <div class="install">
-          <code id="install-command">npm install quietmark-prosemirror%QUIETMARK_NPM_TAG%</code>
+          <code id="install-command">npm install @quietmark/react%QUIETMARK_NPM_TAG% @quietmark/core%QUIETMARK_NPM_TAG%</code>
           <button type="button" id="copy-install" class="quiet-button">Copy</button>
           <span id="copy-status" class="copy-status" role="status"></span>
         </div>
@@ -76,9 +87,16 @@
           <li><a href="https://github.com/MaxMB15/Quietmark">Source on GitHub</a></li>
           <li>
             On npm:
-            <a href="https://www.npmjs.com/package/quietmark-prosemirror">quietmark-prosemirror</a>,
-            <a href="https://www.npmjs.com/package/expo-quietmark">expo-quietmark</a>,
-            <a href="https://www.npmjs.com/package/quietmark">quietmark</a>
+            <a href="https://www.npmjs.com/package/@quietmark/react">@quietmark/react</a>,
+            <a href="https://www.npmjs.com/package/@quietmark/tiptap">@quietmark/tiptap</a>,
+            <a href="https://www.npmjs.com/package/@quietmark/prosemirror">@quietmark/prosemirror</a>,
+            <a href="https://www.npmjs.com/package/@quietmark/react-native">@quietmark/react-native</a>,
+            <a href="https://www.npmjs.com/package/@quietmark/core">@quietmark/core</a>
+          </li>
+          <li>
+            Native:
+            <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">Swift package for iOS</a>,
+            <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/android/README.md">Android library on Maven Central</a>
           </li>
           <li>This page runs version <span class="version">%QUIETMARK_VERSION%</span></li>
         </ul>
@@ -176,8 +194,8 @@
             <p>
               On a phone the editor is the platform's own text view, a <code>UITextView</code> or an
               <code>EditText</code>, not a web page in a frame. Selection, autocorrect and every keyboard work as in any
-              other text field. React Native apps get it from <code>expo-quietmark</code>. Swift and Kotlin apps use
-              the views directly.
+              other text field. React Native apps get it from <code>@quietmark/react-native</code>. SwiftUI, UIKit,
+              Compose and View apps use the native editors directly.
             </p>
           </li>
           <li>
@@ -251,45 +269,108 @@
         </p>
       </section>
 
-      <section class="guide" aria-labelledby="web-title">
-        <h2 id="web-title"><span class="hash" aria-hidden="true">## </span>On the web</h2>
+      <section class="guide" aria-labelledby="pick-title">
+        <h2 id="pick-title"><span class="hash" aria-hidden="true">## </span>Which package to use</h2>
+        <div class="compare-wrap" role="region" aria-labelledby="pick-title" tabindex="0">
+          <table class="compare packages">
+            <thead>
+              <tr>
+                <th scope="col">You're building</th>
+                <th scope="col">Use</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">A React web app</th>
+                <td><code>@quietmark/react</code></td>
+              </tr>
+              <tr>
+                <th scope="row">An editor on TipTap</th>
+                <td><code>@quietmark/tiptap</code></td>
+              </tr>
+              <tr>
+                <th scope="row">An editor on ProseMirror, or a web app in Vue, Svelte, Angular or plain JavaScript</th>
+                <td><code>@quietmark/prosemirror</code></td>
+              </tr>
+              <tr>
+                <th scope="row">A React Native or Expo app</th>
+                <td><code>@quietmark/react-native</code></td>
+              </tr>
+              <tr>
+                <th scope="row">An iOS app in SwiftUI or UIKit</th>
+                <td>The Swift package, by Swift Package Manager</td>
+              </tr>
+              <tr>
+                <th scope="row">An Android app in Jetpack Compose or Views</th>
+                <td><code>dev.quietmark:quietmark-android</code> on Maven Central</td>
+              </tr>
+              <tr>
+                <th scope="row">A view of your own, or tests</th>
+                <td><code>@quietmark/core</code>, which every web package runs on</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="guide" aria-labelledby="react-title">
+        <h2 id="react-title"><span class="hash" aria-hidden="true">## </span>React</h2>
         <p>
-          <code>quietmark-prosemirror</code> is a plugin for ProseMirror, with an extension for TipTap. Install it with
-          ProseMirror, load the core, and start an editor over your Markdown:
+          <code>@quietmark/react</code> is a component with the props of a text field. It loads the WebAssembly core
+          the first time it mounts:
         </p>
-        <pre class="code" data-lang="sh" tabindex="0"><code>npm install quietmark-prosemirror%QUIETMARK_NPM_TAG% \
-  prosemirror-model prosemirror-state prosemirror-transform prosemirror-view</code></pre>
-        <pre class="code" data-lang="ts" tabindex="0"><code>import { init } from "quietmark";
-import wasmUrl from "quietmark/quietmark_bg.wasm?url";
-import { docOf, quietmark, schema } from "quietmark-prosemirror";
-import "quietmark-prosemirror/style.css";
-import { EditorState } from "prosemirror-state";
-import { EditorView } from "prosemirror-view";
+        <pre class="code" data-lang="sh" tabindex="0"><code>npm install @quietmark/react%QUIETMARK_NPM_TAG% @quietmark/core%QUIETMARK_NPM_TAG%</code></pre>
+        <pre class="code" data-lang="tsx" tabindex="0"><code>import { QuietmarkEditor } from "@quietmark/react";
+import "@quietmark/react/style.css";
+
+type Props = { initial: string; onChange: (text: string) => void };
+
+export function Note({ initial, onChange }: Props) {
+  return &lt;QuietmarkEditor defaultValue={initial} onChangeText={onChange} /&gt;;
+}</code></pre>
+      </section>
+
+      <section class="guide" aria-labelledby="web-title">
+        <h2 id="web-title"><span class="hash" aria-hidden="true">## </span>TipTap and ProseMirror</h2>
+        <p>
+          <code>@quietmark/tiptap</code> is a TipTap extension, and works with TipTap in React, Vue or no framework.
+          Load the core once, then start an editor over your Markdown:
+        </p>
+        <pre class="code" data-lang="sh" tabindex="0"><code>npm install @quietmark/tiptap%QUIETMARK_NPM_TAG% @quietmark/core%QUIETMARK_NPM_TAG% @tiptap/core @tiptap/pm</code></pre>
+        <pre class="code" data-lang="ts" tabindex="0"><code>import { init } from "@quietmark/core";
+import wasmUrl from "@quietmark/core/quietmark_bg.wasm?url";
+import { Editor } from "@tiptap/core";
+import { markdownContent, markdownOf, Quietmark, QuietmarkKit } from "@quietmark/tiptap";
+import "@quietmark/tiptap/style.css";
 
 await init(wasmUrl);
 
-const view = new EditorView(document.querySelector("#editor"), {
-  state: EditorState.create({
-    schema,
-    doc: docOf("- [ ] milk\n"),
-    plugins: [quietmark()],
-  }),
+const editor = new Editor({
+  element: document.querySelector("#editor"),
+  extensions: [...QuietmarkKit, Quietmark],
+  content: markdownContent("- [ ] milk\n"),
 });</code></pre>
         <p>
-          The <code>?url</code> import is Vite’s. With another bundler, pass <code>init</code> the module’s URL
-          the way that bundler gives one.
+          <code>@quietmark/prosemirror</code> is the same editor as a ProseMirror plugin, for ProseMirror apps and for
+          Vue, Svelte, Angular or plain JavaScript without TipTap. This page runs on it. The <code>?url</code> import
+          is Vite’s; with another bundler, pass <code>init</code> the module’s URL the way that bundler gives one.
+          See the
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/tiptap/README.md">TipTap</a> and
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/prosemirror/README.md">ProseMirror</a>
+          READMEs.
         </p>
       </section>
 
       <section class="guide" aria-labelledby="native-title">
-        <h2 id="native-title"><span class="hash" aria-hidden="true">## </span>On iOS and Android</h2>
+        <h2 id="native-title"><span class="hash" aria-hidden="true">## </span>React Native and Expo</h2>
         <p>
-          <code>expo-quietmark</code> is a native editor for React Native, on the same Rust core. It needs an Expo
-          app with a development build, since Expo Go can’t load native code:
+          <code>@quietmark/react-native</code> is a native editor for iOS and Android, on the same Rust core, with the
+          same props as the React component. It needs an Expo app with a development build, or a bare React Native
+          app with Expo Modules, since Expo Go can’t load native code:
         </p>
-        <pre class="code" data-lang="sh" tabindex="0"><code>npx expo install expo-quietmark%QUIETMARK_NPM_TAG%
+        <pre class="code" data-lang="sh" tabindex="0"><code>npx expo install @quietmark/react-native%QUIETMARK_NPM_TAG%
 npx expo run:ios        # or: npx expo run:android</code></pre>
-        <pre class="code" data-lang="tsx" tabindex="0"><code>import { QuietmarkEditor } from "expo-quietmark";
+        <pre class="code" data-lang="tsx" tabindex="0"><code>import { QuietmarkEditor } from "@quietmark/react-native";
 
 type Props = { initial: string; onChange: (text: string) => void };
 
@@ -302,10 +383,43 @@ export function Note({ initial, onChange }: Props) {
     /&gt;
   );
 }</code></pre>
+      </section>
+
+      <section class="guide" aria-labelledby="ios-title">
+        <h2 id="ios-title"><span class="hash" aria-hidden="true">## </span>iOS: SwiftUI and UIKit</h2>
         <p>
-          Without React Native, the same editor is a UIKit view in a Swift package and an <code>EditText</code> in
-          an Android library. Both build from a checkout: see
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">Quietmark for iOS</a> and
+          The Swift package comes with the core prebuilt, so an app needs no Rust. In Xcode, choose File &gt; Add
+          Package Dependencies and enter <code>https://github.com/MaxMB15/Quietmark</code>, then:
+        </p>
+        <pre class="code" data-lang="swift" tabindex="0"><code>import Quietmark
+import SwiftUI
+
+struct NoteView: View {
+    @Binding var text: String
+
+    var body: some View {
+        QuietmarkEditor(text: $text)
+    }
+}</code></pre>
+        <p>
+          UIKit apps use <code>QuietmarkTextView</code>, a <code>UITextView</code>. See
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">Quietmark for iOS</a>.
+        </p>
+      </section>
+
+      <section class="guide" aria-labelledby="android-title">
+        <h2 id="android-title"><span class="hash" aria-hidden="true">## </span>Android: Jetpack Compose and Views</h2>
+        <p>The libraries come from Maven Central with the core built for each ABI:</p>
+        <pre class="code" data-lang="kotlin" tabindex="0"><code>dependencies {
+    implementation("dev.quietmark:quietmark-android:%QUIETMARK_VERSION%")
+    implementation("dev.quietmark:quietmark-compose:%QUIETMARK_VERSION%") // for Compose
+}</code></pre>
+        <pre class="code" data-lang="kotlin" tabindex="0"><code>@Composable
+fun Note(text: String, onTextChange: (String) -&gt; Unit) {
+    QuietmarkEditor(value = text, onValueChange = onTextChange)
+}</code></pre>
+        <p>
+          View-based apps use <code>QuietmarkEditText</code>, an <code>EditText</code>. See
           <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/android/README.md">Quietmark for Android</a>.
         </p>
       </section>
@@ -313,8 +427,15 @@ export function Note({ initial, onChange }: Props) {
       <section class="guide" aria-labelledby="more-title">
         <h2 id="more-title"><span class="hash" aria-hidden="true">## </span>The rest</h2>
         <p>
-          Undo, options, links, drawing your own blocks and directives, read-only editors and styling are in the
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/README.md">README</a> and each package’s own.
+          Undo, options, links, drawing your own blocks and directives, pills, read-only editors and styling are in the
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/README.md">README</a> and each package’s own:
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/react/README.md">React</a>,
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/tiptap/README.md">TipTap</a>,
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/prosemirror/README.md">ProseMirror</a>,
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/react-native/README.md">React Native</a>,
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">iOS</a>,
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/android/README.md">Android</a> and
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/core/README.md">the core</a>.
         </p>
       </section>
     </main>

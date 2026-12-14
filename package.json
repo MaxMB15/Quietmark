@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build:wasm": "pnpm --filter quietmark run build:wasm",
+    "build:wasm": "pnpm --filter @quietmark/core run build:wasm",
     "build": "pnpm --filter \"./packages/*\" run build",
     "test": "pnpm --filter \"./packages/*\" run test",
     "typecheck": "pnpm -r run typecheck",

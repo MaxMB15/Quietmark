@@ -1,96 +1,163 @@
 # Quietmark for iOS
 
-`QuietmarkTextView` is a UIKit text view that edits Markdown in place. Its
-text is always the Markdown that was typed, byte for byte. Syntax hides
-while the caret is away from it and shows again when the caret reaches it,
-and tables, formulas and pictures draw as they will read.
+Quietmark for iOS: a live-preview Markdown editor for SwiftUI and UIKit,
+as a Swift package with its core prebuilt.
+
+<!-- family -->
+Quietmark is a live-preview Markdown editor that never rewrites your
+text. It works like Obsidian's live preview, as a library for your own
+app. While the caret is away, `**bold**` reads as bold and `- [ ] milk`
+as a box to tick. When the caret reaches a token, its syntax shows again
+so you can edit it. The text you save is the Markdown as it was typed.
+One Rust core runs the editor on the web, in native iOS and Android
+views, and in React Native.
+
+Try it in your browser: <https://maxmb15.github.io/Quietmark/>
+
+| Package | For |
+| --- | --- |
+| [`@quietmark/react`](https://www.npmjs.com/package/@quietmark/react) | React web apps |
+| [`@quietmark/tiptap`](https://www.npmjs.com/package/@quietmark/tiptap) | Editors built on TipTap |
+| [`@quietmark/prosemirror`](https://www.npmjs.com/package/@quietmark/prosemirror) | Editors built on ProseMirror, and web apps in Vue, Svelte, Angular or plain JavaScript |
+| [`@quietmark/react-native`](https://www.npmjs.com/package/@quietmark/react-native) | React Native and Expo apps on iOS and Android |
+| [Quietmark for iOS](https://github.com/MaxMB15/Quietmark/tree/main/apple#readme) | SwiftUI and UIKit apps, through Swift Package Manager |
+| [Quietmark for Android](https://github.com/MaxMB15/Quietmark/tree/main/android#readme) | Jetpack Compose and Android View apps, from Maven Central |
+| [`@quietmark/core`](https://www.npmjs.com/package/@quietmark/core) | The WebAssembly core the web packages run on, for a view of your own or tests |
+<!-- /family -->
 
 The Swift package has two libraries:
 
-- `Quietmark` is the editor view. It needs UIKit.
+- `Quietmark` holds the editor: `QuietmarkEditor` for SwiftUI and
+  `QuietmarkTextView` for UIKit. It needs iOS 16 or later.
 - `QuietmarkCore` holds the Rust core's Swift bindings and the model the
-  view runs on: options, block kinds, and which markers hide. It also
+  editor runs on: options, block kinds, and which markers hide. It also
   builds for macOS, which is where `swift test` runs.
 
-## Building the core
-
-The core is Rust, compiled into `QuietmarkFFI.xcframework`. Git keeps
-neither the framework nor its Swift bindings, so build them once after
-cloning and again after changing anything under `crates/`.
-
-You need Xcode, and rustup with Rust 1.100.0 and three targets:
-
-```sh
-rustup toolchain install 1.100.0
-rustup +1.100.0 target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
-```
-
-Then, from the repository root:
-
-```sh
-apple/build.sh            # release build for device, simulator and macOS
-apple/build.sh --debug    # unoptimized, quicker to build
-```
-
-The script writes `apple/build/QuietmarkFFI.xcframework` and
-`apple/Sources/QuietmarkCore/Generated/quietmark_ffi.swift`. The two have
-to come from the same build. On first use the bindings compare a checksum
-for every function with the library's and stop the app if one differs.
-
-`QUIETMARK_TOOLCHAIN` picks another toolchain, as in
-`QUIETMARK_TOOLCHAIN=+stable apple/build.sh`. Cargo runs 3 jobs unless
-`CARGO_BUILD_JOBS` says otherwise.
-
-The framework is a dynamic one. Linked statically into an app that already
-links another Rust library, it would bring a second copy of the Rust
-standard library, and the linker would either refuse the duplicate symbols
-or keep one copy without saying so. A dynamic library exports only its own
-C functions, so its Rust stays private to it.
-
-The simulator slice is built for arm64 only, so the editor runs in the
-simulator on an Apple silicon Mac and not on an Intel one.
-
-## Testing
-
-```sh
-cd apple && swift test
-```
-
-The tests run on macOS. They run every case in `corpus/` through the
-bindings and the model the view keeps, with offsets in UTF-16 units, and
-skip a case whose `Pending:` line names `apple`. Set `QUIETMARK_CASE` to
-part of a case's name to run only the cases that match it.
+Options, presets and block kinds come from `QuietmarkCore`, so a file that
+uses them imports both modules.
 
 ## Adding it to an app
 
-The package points at the framework that `build.sh` makes, so an app adds
-it from a checkout rather than by URL.
+In Xcode, choose File > Add Package Dependencies, enter
+`https://github.com/MaxMB15/Quietmark`, and pick 0.3.0 or a later version.
+Add the `Quietmark` and `QuietmarkCore` libraries to the app's target.
 
-In Xcode, choose File > Add Package Dependencies, then Add Local, and pick
-the `apple` folder. Add the `Quietmark` and `QuietmarkCore` libraries to the
-app's target.
-
-In a `Package.swift`, a local package goes by its folder's name:
+In a `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(path: "../Quietmark/apple"),
+    .package(url: "https://github.com/MaxMB15/Quietmark", from: "0.3.0"),
 ],
 targets: [
     .target(
         name: "Notes",
         dependencies: [
-            .product(name: "Quietmark", package: "apple"),
-            .product(name: "QuietmarkCore", package: "apple"),
+            .product(name: "Quietmark", package: "Quietmark"),
+            .product(name: "QuietmarkCore", package: "Quietmark"),
         ]
     ),
 ]
 ```
 
-The view needs iOS 16 or later. Options, presets and block kinds come from
-`QuietmarkCore`, so a file that uses them imports both modules.
+You don't need Rust. The Swift code comes from the version's tag, and the
+Rust core, compiled into `QuietmarkFFI.xcframework`, comes from a zip on
+the version's GitHub release. SwiftPM checks the zip against the checksum
+in that version's `Package.swift`. Depend on a version, not a branch.
+Between releases a branch's `Package.swift` points at the last release's
+core, which may not match the branch's Swift code.
 
-## Using the view
+The framework has a slice for iOS devices, one for the simulator and one
+for macOS. The simulator slice is built for arm64 only, so the editor runs
+in the simulator on an Apple silicon Mac and not on an Intel one. A build
+for any simulator, such as `xcodebuild -destination 'generic/platform=iOS
+Simulator'`, also builds for x86_64 and fails to link. Build for a named
+simulator instead, or add `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64`
+to the app's build settings.
+
+The framework is a dynamic one, which Xcode embeds in the app. Linked
+statically into an app that already links another Rust library, it would
+bring a second copy of the Rust standard library, and the linker would
+either refuse the duplicate symbols or keep one copy without saying so. A
+dynamic library exports only its own C functions, so its Rust stays
+private to it.
+
+## Using it in SwiftUI
+
+```swift
+import Quietmark
+import QuietmarkCore
+import SwiftUI
+
+struct NoteView: View {
+    @State private var text = "# Groceries\n\n- [ ] milk\n"
+
+    var body: some View {
+        QuietmarkEditor(text: $text)
+            .placeholder("Write something")
+    }
+}
+```
+
+Typing sets the binding. Setting the binding yourself replaces the text,
+which clears undo. The editor sets its text only when the binding holds
+something else, so the text it just reported doesn't come back to move
+the caret.
+
+The editor's own settings are methods that return the editor, as
+`Image`'s `resizable()` is, so they come before modifiers such as
+`padding()`:
+
+| Method | What it sets |
+| --- | --- |
+| `options(_:)` | What draws. `noteOptions()` is the default. See [Options](#options). |
+| `theme(_:)` | Colors and sizes. See [Theming](#theming). |
+| `placeholder(_:)` | The text shown while the editor is empty. |
+| `editable(_:)` | Whether typing changes the text. A read-only editor still scrolls, selects and opens links. |
+| `markStyles(_:)` | How each kind of mark draws, by kind. |
+| `onDirectivesChange(_:)` | A closure that gets the directives the text holds when they change. Experimental. |
+
+`QuietmarkEditor(text:marks:)` takes a binding to the marks as well, and
+typing sets both.
+
+The editor also follows its environment:
+
+- `disabled(true)` makes it read-only.
+- `scrollDisabled(true)` turns scrolling off, and the editor grows with its
+  text.
+- A tapped web or mail link goes to the `openURL` action, so
+  `.environment(\.openURL, OpenURLAction { url in ... })` can handle it.
+
+Setting a theme or options that differ from the last ones restyles the
+whole text. A color made with `UIColor { traits in ... }` equals only
+itself, so keep a theme that has one outside `body`, as in this message
+box:
+
+```swift
+struct MessageBox: View {
+    @Binding var message: String
+
+    private static let theme: QuietmarkTheme = {
+        var theme = QuietmarkTheme()
+        theme.baseFontSize = 16
+        return theme
+    }()
+
+    var body: some View {
+        QuietmarkEditor(text: $message)
+            .options(messageOptions())
+            .theme(Self.theme)
+            .placeholder("Message")
+            .scrollDisabled(true)
+            .padding(8)
+    }
+}
+```
+
+Cards drawn with your own views, `didPressBlock` and the other delegate
+methods are UIKit only for now. For those, wrap `QuietmarkTextView` in a
+`UIViewRepresentable` of your own.
+
+## Using it in UIKit
 
 ```swift
 import Quietmark
@@ -251,3 +318,96 @@ func quietmarkTextView(_ textView: QuietmarkTextView, viewFor block: DrawnBlock)
 Pictures load from https addresses. A relative address resolves against
 `baseURL`, and a `file:` address loads only when `allowsFileURL` returns
 true for it.
+
+## Working from a checkout
+
+`Package.swift` sits at the repository's root and the Swift code in
+`apple/`. When `apple/build/QuietmarkFFI.xcframework` exists, the package
+uses it. Otherwise it downloads the core of the version that
+`Package.swift` names, as an app does. Set `QUIETMARK_REMOTE_CORE=1` to
+download it even when a local one exists.
+
+### Building the core
+
+Build the core once after cloning and again after changing anything
+under `crates/`. You need Xcode, and rustup with Rust 1.100.0 and three
+targets:
+
+```sh
+rustup toolchain install 1.100.0
+rustup +1.100.0 target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+```
+
+Then, from the repository root:
+
+```sh
+apple/build.sh            # release build for device, simulator and macOS
+apple/build.sh --debug    # unoptimized, quicker to build
+```
+
+The script writes `apple/build/QuietmarkFFI.xcframework`, which git
+ignores, and `apple/Sources/QuietmarkCore/Generated/quietmark_ffi.swift`,
+which git keeps so that an app needs no Rust. The bindings depend only on
+the core's interface, so every build of the same source writes the same
+file. Commit them with any change to the interface. CI builds the core
+and fails if the bindings it writes differ from the ones in git.
+
+The framework and the bindings have to agree. On first use the bindings
+compare a checksum for every function with the library's and stop the app
+if one differs.
+
+SwiftPM caches what `Package.swift` evaluates to, without noticing a
+framework that appears or goes away. `build.sh` clears that cache for the
+checkout, so the next build uses the framework it made. If you delete
+`apple/build`, run `swift package purge-cache` or `apple/build.sh` before
+building again.
+
+`QUIETMARK_TOOLCHAIN` picks another toolchain, as in
+`QUIETMARK_TOOLCHAIN=+stable apple/build.sh`. Cargo runs 3 jobs unless
+`CARGO_BUILD_JOBS` says otherwise. `QUIETMARK_CATALYST=1` adds a Mac
+Catalyst slice, which the view's tests need to run on a Mac.
+
+`apple/package.sh` builds and zips the core for a release, and
+[RELEASING.md](../RELEASING.md#the-swift-package) says how a release uses
+it.
+
+### Testing
+
+From the repository root:
+
+```sh
+swift test
+xcodebuild build -scheme Quietmark -destination 'generic/platform=iOS Simulator' -quiet
+```
+
+`swift test` runs on macOS. It runs every case in `corpus/` through the
+bindings and the model the view keeps, with offsets in UTF-16 units, and
+skips a case whose `Pending:` line names `apple`. Set `QUIETMARK_CASE` to
+part of a case's name to run only the cases that match it. The
+`xcodebuild` line builds the editor for iOS, which `swift test` leaves
+out.
+
+The editor's own tests need UIKit. They run on a simulator:
+
+```sh
+xcodebuild test -scheme Quietmark-Package -only-testing QuietmarkTests \
+  -destination 'platform=iOS Simulator,name=iPhone 17'
+```
+
+or, after `QUIETMARK_CATALYST=1 apple/build.sh --debug`, under Mac
+Catalyst with `-destination 'platform=macOS,variant=Mac Catalyst'`. Mac
+Catalyst skips the one test that needs a window.
+
+### Using a checkout in an app
+
+In Xcode, choose File > Add Package Dependencies, then Add Local, and pick
+the repository's folder. In a `Package.swift`, give the local package a
+name, since it would otherwise go by its folder's:
+
+```swift
+dependencies: [
+    .package(name: "Quietmark", path: "../Quietmark"),
+],
+```
+
+The products are the same as above.

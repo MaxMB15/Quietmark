@@ -11,10 +11,10 @@
 // pills over names. Its switches set the theme and read-only, show or hide
 // the Markdown, and add a pill.
 
-import "quietmark-prosemirror/style.css";
+import "@quietmark/prosemirror/style.css";
 import "./page.css";
-import { init, type Mark, noteOptions } from "quietmark";
-import wasmUrl from "quietmark/quietmark_bg.wasm?url";
+import { init, type Mark, noteOptions } from "@quietmark/core";
+import wasmUrl from "@quietmark/core/quietmark_bg.wasm?url";
 import {
   docOf,
   insertMark,
@@ -25,7 +25,7 @@ import {
   schema,
   selectionOf,
   textOf,
-} from "quietmark-prosemirror";
+} from "@quietmark/prosemirror";
 import { baseKeymap } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
