@@ -13,7 +13,7 @@ on:
 permissions:
   contents: read
 
-# One publish at a time. A newer run waits instead of cancelling one that
+# One publish at a time. A newer run waits instead of canceling one that
 # is halfway through deploying.
 concurrency:
   group: pages

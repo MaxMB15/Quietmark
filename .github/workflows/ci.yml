@@ -49,6 +49,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Every README opens with the same block; this fails if one drifted.
+      - run: node scripts/family.mjs --check
       - run: pnpm build
         env:
           QUIETMARK_REQUIRE_WASM_OPT: "1"
@@ -63,7 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: packages/expo-quietmark
+        working-directory: packages/react-native
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -71,7 +73,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          cache-dependency-path: packages/expo-quietmark/pnpm-lock.yaml
+          cache-dependency-path: packages/react-native/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
 
@@ -82,7 +84,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The Expo module's Swift that needs no app, such as the Expo
       # releases it trusts. It takes seconds and needs no Rust.
-      - run: sh packages/expo-quietmark/test/ios/run.sh
+      - run: sh packages/react-native/test/ios/run.sh
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
@@ -92,12 +94,15 @@ jobs:
       - run: apple/build.sh --debug
         env:
           QUIETMARK_TOOLCHAIN: +stable
+      # Git keeps the Swift bindings for apps that add the package by URL,
+      # and any build of the same source writes the same file. If this
+      # fails, run apple/build.sh and commit what it wrote.
+      - name: Check the Swift bindings match the core
+        run: git diff --exit-code -- apple/Sources/QuietmarkCore/Generated
       - run: swift test
-        working-directory: apple
       # The tests run on macOS, which leaves out the UIKit view.
       - name: Build the view for iOS
         run: xcodebuild build -scheme Quietmark -destination 'generic/platform=iOS Simulator' -quiet
-        working-directory: apple
 
   android:
     name: Android
@@ -122,5 +127,7 @@ jobs:
       - run: android/build.sh --debug
         env:
           QUIETMARK_TOOLCHAIN: +stable
-      - run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      # publishToMavenLocal checks the publications that a release tag
+      # uploads to Maven Central, so a broken one shows up before then.
+      - run: ./gradlew --no-daemon testDebugUnitTest assembleRelease publishToMavenLocal
         working-directory: android

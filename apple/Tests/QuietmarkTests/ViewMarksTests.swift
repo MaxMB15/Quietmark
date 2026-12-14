@@ -123,7 +123,7 @@ final class ViewMarksTests: XCTestCase {
         XCTAssertEqual(settle(caret(2), from: caret(4), byTouch: false), caret(2))
     }
 
-    func testAMarkDrawsInItsKindsColoursAtTheTextsOwnSize() throws {
+    func testAMarkDrawsInItsKindsColorsAtTheTextsOwnSize() throws {
         let view = TestTextView.make(mention, selection: caret(0))
         let font = view.textStorage.attribute(.font, at: 6, effectiveRange: nil) as? UIFont
         view.markStyles = ["file": QuietmarkMarkStyle(background: .red, foreground: .blue, cornerRadius: 4)]
@@ -308,7 +308,7 @@ final class ViewMarksTests: XCTestCase {
             context.translateBy(x: -point.x * scale, y: -(image.size.height - point.y) * scale)
             context.draw(cgImage, in: CGRect(x: 0, y: 0, width: image.size.width * scale, height: image.size.height * scale))
         }
-        // Near enough, as a colour space may move a channel by a step.
+        // Near enough, as a color space may move a channel by a step.
         func channel(_ byte: UInt8) -> CGFloat { (CGFloat(byte) / 255 * 20).rounded() / 20 }
         return UIColor(red: channel(bytes[0]), green: channel(bytes[1]), blue: channel(bytes[2]), alpha: channel(bytes[3]))
     }

@@ -1,0 +1,81 @@
+{
+  "name": "@quietmark/prosemirror",
+  "version": "0.3.0",
+  "description": "Live-preview Markdown editing for ProseMirror. Quietmark is an Obsidian-style live-preview Markdown editor that never rewrites your text, on one Rust core for the web, iOS, Android and React Native.",
+  "license": "MIT",
+  "author": "Max Boksem",
+  "homepage": "https://maxmb15.github.io/Quietmark/",
+  "bugs": {
+    "url": "https://github.com/MaxMB15/Quietmark/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MaxMB15/Quietmark.git",
+    "directory": "packages/prosemirror"
+  },
+  "keywords": [
+    "markdown",
+    "markdown-editor",
+    "live-preview",
+    "wysiwyg",
+    "obsidian",
+    "editor",
+    "text-editor",
+    "commonmark",
+    "gfm",
+    "quietmark",
+    "prosemirror",
+    "prosemirror-plugin",
+    "rich-text-editor",
+    "directives",
+    "mentions",
+    "vue",
+    "svelte"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./style.css": "./dist/style.css",
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-css.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@quietmark/core": "workspace:^",
+    "prosemirror-model": "^1.22.0",
+    "prosemirror-state": "^1.4.0",
+    "prosemirror-transform": "^1.9.0",
+    "prosemirror-view": "^1.33.0"
+  },
+  "devDependencies": {
+    "@quietmark/core": "workspace:^",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^26.6.11",
+    "jsdom": "31.0.1",
+    "prosemirror-commands": "1.7.2",
+    "prosemirror-history": "1.5.2",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-model": "1.25.13",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-transform": "1.12.7",
+    "prosemirror-view": "1.44.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

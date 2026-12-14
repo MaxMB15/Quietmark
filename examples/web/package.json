@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "preview:pages": "vite preview --base /Quietmark/",
     "shots": "node scripts/shots.mjs",
+    "clip": "node scripts/clip.mjs",
     "pages": "node scripts/pages.mjs",
     "bench": "node scripts/bench.mjs",
     "hold": "node scripts/hold.mjs",
@@ -23,8 +24,8 @@
     "prosemirror-model": "1.25.13",
     "prosemirror-state": "1.4.4",
     "prosemirror-view": "1.44.0",
-    "quietmark": "workspace:^",
-    "quietmark-prosemirror": "workspace:^"
+    "@quietmark/core": "workspace:^",
+    "@quietmark/prosemirror": "workspace:^"
   },
   "devDependencies": {
     "playwright": "1.65.2",

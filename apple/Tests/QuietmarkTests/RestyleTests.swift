@@ -20,7 +20,7 @@ final class RestyleTests: XCTestCase {
     }
 
     /// Typing in a block restyles up to the start of the next one, whose
-    /// line keeps its own fonts and colours, with its syntax hidden.
+    /// line keeps its own fonts and colors, with its syntax hidden.
     func testTypingBeforeAHeadingAQuoteOrCode() {
         for next in ["## Heading\n", "> A quote\n", "```\ncode\n```\n", "| a | b |\n| - | - |\n| c | d |\n"] {
             let note = "Some **bold** words\n\nA line\n\n" + next + "\nEnd\n"

@@ -11,20 +11,21 @@
 // pills over names. Its switches set the theme and read-only, show or hide
 // the Markdown, and add a pill.
 
-import "quietmark-prosemirror/style.css";
+import "@quietmark/prosemirror/style.css";
 import "./page.css";
-import { init, type Mark, noteOptions } from "quietmark";
-import wasmUrl from "quietmark/quietmark_bg.wasm?url";
+import { init, type Mark, noteOptions } from "@quietmark/core";
+import wasmUrl from "@quietmark/core/quietmark_bg.wasm?url";
 import {
   docOf,
   insertMark,
+  type LinkClick,
   posAt,
   quietmark,
   quietmarkKey,
   schema,
   selectionOf,
   textOf,
-} from "quietmark-prosemirror";
+} from "@quietmark/prosemirror";
 import { baseKeymap } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
@@ -97,6 +98,11 @@ function store(key: string, value: string | null): boolean {
   }
 }
 
+// What a plain click on a link does, remembered in this browser where it
+// can be, as the theme is.
+const LINK_CLICK_KEY = "quietmark-demo-link-click";
+let linkClick: LinkClick = load(LINK_CLICK_KEY) === "edit" ? "edit" : "open";
+
 // Tab stays in the editor to indent, so Esc and then Tab moves on, as in
 // other editors that keep Tab.
 const FOCUSABLE =
@@ -131,7 +137,8 @@ const plugins = (marks: readonly Mark[]) => [
     renderBlock: (block) => drawFlow(block) ?? drawPicture(block),
     directives: [panel, card, tag, ...noteDirectives],
     marks,
-    // Colours from the page's variables, so the pills follow its theme.
+    linkClick,
+    // Colors from the page's variables, so the pills follow its theme.
     markStyles: { person: { background: "var(--pill-bg)", foreground: "var(--pill-text)", radius: 999 } },
     onChange: ({ text, marks }) => {
       showSource(text);
@@ -415,6 +422,10 @@ function show(slot: Slot, make?: () => EditorState) {
   }
   target.state ??= fresh(slot);
   view.updateState(target.state);
+  // A note kept from before the choice changed takes it now.
+  if (quietmarkKey.getState(view.state)?.linkClick !== linkClick) {
+    view.dispatch(view.state.tr.setMeta(quietmarkKey, { linkClick }));
+  }
   void place.offsetHeight;
   const took = performance.now() - start;
   place.scrollTop = target.scroll;
@@ -682,6 +693,17 @@ readonly.addEventListener("click", () => {
   view.setProps({});
 });
 
+// A plain click opens a link, or puts the caret in it as in text. The note
+// on screen takes the choice at once, and any other when it's shown.
+const linksOpen = byId<HTMLButtonElement>("links-open");
+linksOpen.setAttribute("aria-pressed", String(linkClick === "open"));
+linksOpen.addEventListener("click", () => {
+  linkClick = linkClick === "open" ? "edit" : "open";
+  linksOpen.setAttribute("aria-pressed", String(linkClick === "open"));
+  store(LINK_CLICK_KEY, linkClick);
+  view.dispatch(view.state.tr.setMeta(quietmarkKey, { linkClick }));
+});
+
 const source = byId<HTMLButtonElement>("source");
 function showSourcePane(on: boolean) {
   bench.classList.toggle("no-source", !on);
@@ -708,7 +730,7 @@ byId<HTMLButtonElement>("copy-install").addEventListener("click", async () => {
   }, 2500);
 });
 
-// The code on the page, coloured by the same highlighter as the editor's.
+// The code on the page, colored by the same highlighter as the editor's.
 for (const block of document.querySelectorAll<HTMLElement>("pre.code[data-lang] > code")) {
   const code = block.textContent ?? "";
   const tokens = highlight(code, block.parentElement?.dataset.lang ?? "");

@@ -2,8 +2,8 @@
 /* Copyright (c) 2026 Max Boksem */
 
 /* The demo page around the editor. The editor's own look comes from
-   quietmark-prosemirror/style.css; the page sets its variables from the
-   colours below, so both follow the theme. The theme is the system's,
+   @quietmark/prosemirror/style.css; the page sets its variables from the
+   colors below, so both follow the theme. The theme is the system's,
    unless data-theme on <html> says light or dark. */
 
 :root {
@@ -137,7 +137,9 @@ h1,
 /* The top: what it is, and where to get it. */
 .intro {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* The facts column holds a long list of package links, so it gets a
+     width of its own rather than whatever its longest line asks for. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 30rem);
   align-items: end;
   gap: 24px 56px;
   max-width: var(--wide);
@@ -157,6 +159,14 @@ h1 {
   color: var(--graphite);
   font-size: 1.1rem;
   line-height: 1.55;
+}
+
+.lede + .lede {
+  margin-top: 10px;
+}
+
+.platforms {
+  font-size: 1rem;
 }
 
 .intro-facts {
@@ -205,7 +215,7 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
-/* Buttons, all sans and quiet; pressed ones say so in more than colour. */
+/* Buttons, all sans and quiet; pressed ones say so in more than color. */
 button {
   min-height: 34px;
   padding: 4px 12px;
@@ -631,6 +641,20 @@ main {
   color: var(--accent);
 }
 
+/* Which package to use: the left column says what you're building. */
+.packages {
+  min-width: 0;
+}
+
+.packages tbody th {
+  width: auto;
+  font-weight: 400;
+}
+
+.packages td {
+  color: var(--ink);
+}
+
 .why-note {
   max-width: 46rem;
   margin: 14px 0 0;
@@ -683,7 +707,7 @@ main {
   margin: 0;
 }
 
-/* Code colours from the page's highlighter. */
+/* Code colors from the page's highlighter. */
 .tok-keyword { color: var(--tok-keyword); }
 .tok-string { color: var(--tok-string); }
 .tok-number { color: var(--tok-number); }

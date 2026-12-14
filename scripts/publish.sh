@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Max Boksem
 #
-# Builds the three npm packages, packs them into packs/, and publishes the
-# tarballs in the order they depend on each other: quietmark,
-# quietmark-prosemirror, expo-quietmark. See RELEASING.md.
+# Builds the npm packages, packs them into packs/, and publishes the
+# tarballs in the order they depend on each other: @quietmark/core,
+# @quietmark/prosemirror, @quietmark/tiptap, @quietmark/react,
+# @quietmark/react-native. See RELEASING.md.
 #
 #   scripts/publish.sh             publish; npm asks for 2FA once per package
 #   scripts/publish.sh --dry-run   build, pack and check, but publish nothing
@@ -14,7 +15,7 @@
 # It runs on macOS, since the iOS core builds only there, and needs what
 # each build needs: Rust 1.100.0 with the iOS, Android and wasm32 targets,
 # wasm-bindgen-cli 0.2.130, wasm-opt 0.133.0, cargo-ndk and an Android NDK. See
-# android/README.md and packages/quietmark/scripts/build-wasm.mjs.
+# android/README.md and packages/core/scripts/build-wasm.mjs.
 #
 # A package whose version is already on npm is skipped, so the script can
 # run again after failing part way, and a tag for a version published by
@@ -35,11 +36,22 @@ esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$root/packs"
-packages=(quietmark quietmark-prosemirror expo-quietmark)
+# Folders under packages/, in the order they depend on each other.
+packages=(core prosemirror tiptap react react-native)
 
 die() {
   echo "publish: $*" >&2
   exit 1
+}
+
+# A package's npm name, and the tarball pnpm packs it into:
+# @quietmark/core goes into quietmark-core-<version>.tgz.
+name_of() { node -p "require('./packages/$1/package.json').name"; }
+tarball_of() {
+  local name
+  name="$(name_of "$1")"
+  name="${name#@}"
+  echo "$out/${name//\//-}-$version.tgz"
 }
 
 cd "$root"
@@ -76,13 +88,14 @@ pnpm test
 
 rm -rf "$out"
 mkdir -p "$out"
-for name in "${packages[@]}"; do
-  # expo-quietmark's prepack builds the iOS and Android cores again.
-  (cd "packages/$name" && pnpm pack --pack-destination "$out")
+for dir in "${packages[@]}"; do
+  # @quietmark/react-native's prepack builds the iOS and Android cores again.
+  (cd "packages/$dir" && pnpm pack --pack-destination "$out")
 done
 
-for name in "${packages[@]}"; do
-  tarball="$out/$name-$version.tgz"
+for dir in "${packages[@]}"; do
+  name="$(name_of "$dir")"
+  tarball="$(tarball_of "$dir")"
   [[ -f "$tarball" ]] || die "pnpm pack didn't write $tarball"
   contents="$(tar -tzf "$tarball")"
   for file in package.json README.md LICENSE; do
@@ -104,8 +117,9 @@ ls -l "$out"
 echo
 
 sent=0
-for name in "${packages[@]}"; do
-  tarball="$out/$name-$version.tgz"
+for dir in "${packages[@]}"; do
+  name="$(name_of "$dir")"
+  tarball="$(tarball_of "$dir")"
   if [[ -n "$(npm view "$name@$version" version 2>/dev/null)" ]]; then
     echo "$name@$version is already on npm, so it's skipped"
     continue

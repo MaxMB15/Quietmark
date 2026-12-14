@@ -3,7 +3,7 @@
 
 // The directives the page draws, one in each form:
 //
-//   :::panel[Title]{tone=info}   lines in a coloured panel
+//   :::panel[Title]{tone=info}   lines in a colored panel
 //   ::card[Caption]{src=…}       a picture with a caption, on its own line
 //   :tag[text]{tone=warn}        a small tag in a sentence
 //
@@ -11,7 +11,7 @@
 // date in place when the directive's text changes. The same drawings also
 // go by the names the 100 KB note uses (see note.ts): box, figure and chip.
 
-import { type DirectiveData, defineDirective } from "quietmark-prosemirror";
+import { type DirectiveData, defineDirective } from "@quietmark/prosemirror";
 import { NOT_LOADED, pictureLoads } from "./pictures.js";
 
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string) => {
@@ -29,7 +29,7 @@ const attribute = (d: DirectiveData, name: string): string => {
   return value;
 };
 
-// A tone the page has colours for, or the plain one.
+// A tone the page has colors for, or the plain one.
 const TONES = new Set(["info", "good", "warn"]);
 const toneOf = (d: DirectiveData) => {
   const tone = attribute(d, "tone");

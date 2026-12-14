@@ -801,7 +801,7 @@ fn drawing(forms: &[crate::Form]) -> Options {
 
 #[test]
 fn reads_a_text_directive_whole() {
-    use crate::{Attributes, Directive, Form, Labelled};
+    use crate::{Attributes, Directive, Form, Labeled};
     let text = "See :abbr[*HT*ML]{#a .b title=\"x &amp; y\"} now";
     let found = directives(&look(text, &drawing(&[Form::Text])));
     let end = at(text, " now");
@@ -811,7 +811,7 @@ fn reads_a_text_directive_whole() {
             name: "abbr".into(),
             form: Form::Text,
             range: Range::new(4, end),
-            label: Some(Labelled {
+            label: Some(Labeled {
                 text: "*HT*ML".into(),
                 range: Range::new(10, 16),
             }),

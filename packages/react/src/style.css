@@ -1,0 +1,16 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) 2026 Max Boksem */
+
+/*
+ * The component's own rules, after the plugin's stylesheet. `placeholder`
+ * draws before the empty first line and takes no room, so the caret stays
+ * where the text will start.
+ */
+
+.qm-editor p.qm-placeholder::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--qm-placeholder, var(--qm-subtle));
+  pointer-events: none;
+}

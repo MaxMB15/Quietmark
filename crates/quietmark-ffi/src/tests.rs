@@ -277,11 +277,11 @@ fn an_edit_with_overlapping_changes_is_refused() {
         selection: range(0, 0),
     };
     assert_eq!(edit_to_bytes(&overlapping, &map, 4), None);
-    let backwards = Edit {
+    let backward = Edit {
         changes: vec![change(2, 1)],
         selection: range(0, 0),
     };
-    assert_eq!(edit_to_bytes(&backwards, &map, 4), None);
+    assert_eq!(edit_to_bytes(&backward, &map, 4), None);
     let fine = Edit {
         changes: vec![change(0, 1), change(1, 2)],
         selection: range(0, 0),
@@ -457,7 +457,7 @@ fn a_text_directive_counts_in_utf16() {
             name: "abbr".into(),
             form: Form::Text,
             range: range(3, 27),
-            label: Some(Labelled {
+            label: Some(Labeled {
                 text: "HT".into(),
                 range: range(9, 11),
             }),

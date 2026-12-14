@@ -102,7 +102,7 @@ internal class EditHistory {
         val change = next.changes[0]
         // Typing on, or taking back what was just typed, or composing it again.
         if (change.at >= before.at && change.at + change.removed.length <= before.at + before.inserted.length) return true
-        // Deleting on backwards or forwards.
+        // Deleting on backward or forward.
         return before.inserted.isEmpty() && change.inserted.isEmpty() &&
             (change.at + change.removed.length == before.at || change.at == before.at)
     }

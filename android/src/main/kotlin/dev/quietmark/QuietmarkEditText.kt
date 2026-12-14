@@ -776,7 +776,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
      */
     private fun styleSoon(ranges: List<Utf16Range>, selection: Utf16Range?, around: Int) {
         val editable = text ?: return
-        val whole = paragraphs(ranges, editable, neighbours = false)
+        val whole = paragraphs(ranges, editable, neighbors = false)
         if (whole.sumOf { it.length } <= restyleLaterThreshold) {
             restyle(whole, selection)
             return
@@ -1007,7 +1007,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
      * next to it folds, which they read before [piece] was restyled.
      */
     private fun restyleFreshening(piece: Utf16Range, text: CharSequence) {
-        val whole = paragraphs(listOf(piece), text, neighbours = false)
+        val whole = paragraphs(listOf(piece), text, neighbors = false)
         val first = whole.firstOrNull() ?: return
         val last = whole.last()
         val ranges = ArrayList(whole)
@@ -1131,14 +1131,14 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
     /**
      * The ranges grown to whole paragraphs and merged, and with
-     * [neighbours] one paragraph more on each side, whose look can follow
+     * [neighbors] one paragraph more on each side, whose look can follow
      * from a line that folds or unfolds.
      */
-    private fun paragraphs(ranges: List<Utf16Range>, text: CharSequence, neighbours: Boolean): List<Utf16Range> {
+    private fun paragraphs(ranges: List<Utf16Range>, text: CharSequence, neighbors: Boolean): List<Utf16Range> {
         val length = text.length
         val grown = ranges.map { range ->
             var whole = Paragraphs.covering(text, range)
-            if (neighbours) {
+            if (neighbors) {
                 if (whole.start > 0) whole = whole.covering(Paragraphs.at(text, whole.start - 1))
                 if (whole.end < length) whole = whole.covering(Paragraphs.at(text, whole.end))
             }
@@ -1830,7 +1830,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         return true
     }
 
-    /** Finds where [entry]'s view goes: over its card, or centred on its line as a formula's pill is. */
+    /** Finds where [entry]'s view goes: over its card, or centered on its line as a formula's pill is. */
     private fun locate(entry: HostedEntry, layout: Layout, text: Spanned): Boolean {
         val start = text.getSpanStart(entry.span)
         val end = text.getSpanEnd(entry.span)
@@ -2195,7 +2195,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
                 pressed = null
                 if (target != null && SystemClock.uptimeMillis() - downTime < ViewConfiguration.getLongPressTimeout()) {
                     // The tap is the view's, and doesn't also place the
-                    // caret: the text sees it cancelled.
+                    // caret: the text sees it canceled.
                     val cancel = MotionEvent.obtain(event)
                     cancel.action = MotionEvent.ACTION_CANCEL
                     super.onTouchEvent(cancel)

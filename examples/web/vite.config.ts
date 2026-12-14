@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 
-const manifest = new URL("../../packages/quietmark-prosemirror/package.json", import.meta.url);
+const manifest = new URL("../../packages/prosemirror/package.json", import.meta.url);
 const llms = new URL("./llms.txt", import.meta.url);
 
 function fill(text: string): string {

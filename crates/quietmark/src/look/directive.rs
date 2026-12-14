@@ -16,7 +16,7 @@ use markdown::unist::Position;
 use markdown::{Constructs, ParseOptions};
 
 use super::{Builder, masked};
-use crate::{Attributes, BlockKind, Directive, Form, Glyph, Labelled, Range};
+use crate::{Attributes, BlockKind, Directive, Form, Glyph, Labeled, Range};
 
 /// A container's opening line.
 pub(crate) struct Opener {
@@ -136,7 +136,7 @@ impl Builder<'_> {
             .and_then(|label| self.position_range(label))
             .map(|label| {
                 let range = inside(label);
-                Labelled {
+                Labeled {
                     text: self.written(range),
                     range,
                 }
@@ -280,7 +280,7 @@ impl Builder<'_> {
         } else {
             self.lines.start(first + 1)
         };
-        let label = opener.label.map(in_text).map(|range| Labelled {
+        let label = opener.label.map(in_text).map(|range| Labeled {
             text: self.written(range),
             range,
         });

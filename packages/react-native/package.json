@@ -1,0 +1,70 @@
+{
+  "name": "@quietmark/react-native",
+  "version": "0.3.0",
+  "description": "A native live-preview Markdown editor for React Native and Expo on iOS and Android. Quietmark is an Obsidian-style live-preview Markdown editor that never rewrites your text, on one Rust core for the web, iOS, Android and React Native.",
+  "license": "MIT",
+  "author": "Max Boksem",
+  "homepage": "https://maxmb15.github.io/Quietmark/",
+  "bugs": {
+    "url": "https://github.com/MaxMB15/Quietmark/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MaxMB15/Quietmark.git",
+    "directory": "packages/react-native"
+  },
+  "keywords": [
+    "markdown",
+    "markdown-editor",
+    "live-preview",
+    "wysiwyg",
+    "obsidian",
+    "editor",
+    "text-editor",
+    "commonmark",
+    "gfm",
+    "quietmark",
+    "react-native",
+    "expo",
+    "expo-module",
+    "ios",
+    "android",
+    "native",
+    "swift",
+    "kotlin",
+    "rich-text-editor",
+    "directives",
+    "mentions"
+  ],
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "src",
+    "ios",
+    "android/build.gradle",
+    "android/src",
+    "android/Vendor",
+    "expo-module.config.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "prepack": "node scripts/vendor.mjs --build",
+    "test": "vitest run",
+    "test:ios": "sh test/ios/run.sh",
+    "test:ios-sync": "sh test/ios-sync/run.sh"
+  },
+  "devDependencies": {
+    "react": "19.3.0",
+    "react-test-renderer": "19.3.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "expo": "*",
+    "react": ">=19",
+    "react-native": "*"
+  }
+}

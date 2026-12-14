@@ -662,7 +662,7 @@ open class QuietmarkTextView: UITextView {
     private func style(_ ranges: [NSRange], selection: NSRange?, in storage: NSTextStorage, wholeLines: Bool = false) {
         let text = storage.mutableString
         let width = max(textContainer.size.width - textContainer.lineFragmentPadding * 2, 0)
-        for range in Self.paragraphs(ranges, in: text, neighbours: wholeLines) {
+        for range in Self.paragraphs(ranges, in: text, neighbors: wholeLines) {
             Styler(
                 context: styleContext, model: model, text: text, target: storage, width: width,
                 card: { [unowned self] in self.cardMark(for: $0, width: width) },
@@ -682,7 +682,7 @@ open class QuietmarkTextView: UITextView {
     /// view.
     private func styleSoon(_ ranges: [NSRange], selection: NSRange?, around caret: Int, in storage: NSTextStorage) {
         let text = storage.mutableString
-        let whole = Self.paragraphs(ranges, in: text, neighbours: false)
+        let whole = Self.paragraphs(ranges, in: text, neighbors: false)
         guard whole.reduce(0, { $0 + $1.length }) > Self.restyleLaterThreshold else {
             style(whole, selection: selection, in: storage)
             return
@@ -891,7 +891,7 @@ open class QuietmarkTextView: UITextView {
     @discardableResult
     private func restyleFreshening(_ piece: NSRange, in text: NSString) -> NSRange {
         let selection = styledSelection
-        let whole = Self.paragraphs([piece], in: text, neighbours: false)
+        let whole = Self.paragraphs([piece], in: text, neighbors: false)
         style(whole, selection: selection, in: textStorage)
         guard let first = whole.first, let last = whole.last else { return piece }
         var seams: [NSRange] = []
@@ -945,14 +945,14 @@ open class QuietmarkTextView: UITextView {
         }
     }
 
-    /// The ranges grown to whole lines and merged, and with `neighbours`
+    /// The ranges grown to whole lines and merged, and with `neighbors`
     /// one line more on each side, whose look can follow from a line that
     /// folds or unfolds.
-    static func paragraphs(_ ranges: [NSRange], in text: NSString, neighbours: Bool) -> [NSRange] {
+    static func paragraphs(_ ranges: [NSRange], in text: NSString, neighbors: Bool) -> [NSRange] {
         let length = text.length
         var grown = ranges.map { range -> NSRange in
             var whole = text.paragraphRange(for: range.clamped(to: length))
-            if neighbours {
+            if neighbors {
                 if whole.location > 0 {
                     whole = whole.covering(text.paragraphRange(for: NSRange(location: whole.location - 1, length: 0)))
                 }
@@ -1576,7 +1576,7 @@ open class QuietmarkTextView: UITextView {
     }
 
     /// Where an inline item's view goes: over the space its line keeps
-    /// for it, centred on the text's middle.
+    /// for it, centered on the text's middle.
     private func placement(
         of key: AtomKey, view: UIView, in layout: NSTextLayoutManager, length: Int
     ) -> AtomPlacement {
