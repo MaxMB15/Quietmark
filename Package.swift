@@ -36,7 +36,7 @@ let package = Package(
         // The bindings and the view-independent model: block mirroring,
         // which markers hide, and applying edits. Tests run it on macOS.
         .target(name: "QuietmarkCore", dependencies: ["QuietmarkFFI"], path: "apple/Sources/QuietmarkCore"),
-        // The UIKit editor view.
+        // The UIKit editor view and QuietmarkEditor, a SwiftUI view of it.
         .target(name: "Quietmark", dependencies: ["QuietmarkCore"], path: "apple/Sources/Quietmark"),
         // Reads the corpus for the tests that run it, through the model
         // and through the view. No product ships it.

@@ -7,7 +7,7 @@
 // ios/Vendor, from apple/ at the repository's root:
 //   QuietmarkFFI.xcframework   the Rust core for device and simulator, from apple/build.sh
 //   Sources/QuietmarkCore      the model and the generated Swift bindings
-//   Sources/Quietmark          the UIKit editor view
+//   Sources/Quietmark          the UIKit editor view, without the SwiftUI one
 //
 // android/Vendor, from android/ at the repository's root:
 //   jniLibs/<abi>              the Rust core, from android/build.sh
@@ -83,11 +83,14 @@ function vendorIos() {
     ],
     { stdio: ["ignore", "ignore", "inherit"] },
   );
+  // The SwiftUI view is for apps that add the Swift package. The module
+  // hosts the UIKit view itself.
+  const skip = new Set(["QuietmarkEditor.swift"]);
   for (const target of ["QuietmarkCore", "Quietmark"]) {
     const out = join(vendor, "Sources", target);
     mkdirSync(out, { recursive: true });
     for (const name of readdirSync(join(sources, target))) {
-      if (name.endsWith(".swift")) cpSync(join(sources, target, name), join(out, name));
+      if (name.endsWith(".swift") && !skip.has(name)) cpSync(join(sources, target, name), join(out, name));
     }
   }
   cpSync(bindings, join(vendor, "Sources", "QuietmarkCore", "quietmark_ffi.swift"));
