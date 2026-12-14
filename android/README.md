@@ -63,7 +63,7 @@ In the app module's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("io.github.maxmb15:quietmark-android:0.3.0")
+    implementation("io.github.maxmb15:quietmark-android:0.3.1")
 }
 ```
 
@@ -71,7 +71,7 @@ For Jetpack Compose, add the wrapper too. It brings the view with it:
 
 ```kotlin
 dependencies {
-    implementation("io.github.maxmb15:quietmark-compose:0.3.0")
+    implementation("io.github.maxmb15:quietmark-compose:0.3.1")
 }
 ```
 

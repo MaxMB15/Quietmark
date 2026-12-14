@@ -1,6 +1,6 @@
 {
   "name": "@quietmark/react",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A live-preview Markdown editor component for React, with the same props as @quietmark/react-native. Quietmark is an Obsidian-style live-preview Markdown editor that never rewrites your text, on one Rust core for the web, iOS, Android and React Native.",
   "license": "MIT",
   "author": "Max Boksem",
