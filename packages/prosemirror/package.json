@@ -1,6 +1,6 @@
 {
   "name": "@quietmark/prosemirror",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Live-preview Markdown editing for ProseMirror. Quietmark is an Obsidian-style live-preview Markdown editor that never rewrites your text, on one Rust core for the web, iOS, Android and React Native.",
   "license": "MIT",
   "author": "Max Boksem",
@@ -52,7 +52,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/copy-css.mjs",
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/copy-css.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

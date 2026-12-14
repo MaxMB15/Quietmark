@@ -1,6 +1,6 @@
 {
   "name": "@quietmark/core",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "The WebAssembly core under Quietmark's web packages, with TypeScript types. Quietmark is an Obsidian-style live-preview Markdown editor that never rewrites your text, on one Rust core for the web, iOS, Android and React Native.",
   "license": "MIT",
   "author": "Max Boksem",
@@ -52,7 +52,7 @@
   },
   "scripts": {
     "build:wasm": "node scripts/build-wasm.mjs",
-    "build": "node scripts/build-wasm.mjs && tsc -p tsconfig.build.json && node scripts/copy-wasm.mjs",
+    "build": "node scripts/build-wasm.mjs && node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/copy-wasm.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

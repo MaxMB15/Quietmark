@@ -55,7 +55,7 @@ const places = [
     ["quietmark-android", "quietmark-compose"].map((artifact) => ({
       file,
       what: artifact,
-      pattern: new RegExp(`("dev\\.quietmark:${artifact}:)([^"]+)(")`),
+      pattern: new RegExp(`("io\\.github\\.maxmb15:${artifact}:)([^"]+)(")`),
     })),
   ),
   {

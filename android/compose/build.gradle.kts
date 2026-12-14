@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Max Boksem
 
 // QuietmarkEditor, the editor view as a Jetpack Compose function. It
-// publishes as dev.quietmark:quietmark-compose, apart from the view, so an
+// publishes as io.github.maxmb15:quietmark-compose, apart from the view, so an
 // app that doesn't use Compose doesn't pull Compose in.
 
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
