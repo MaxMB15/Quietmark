@@ -1,7 +1,7 @@
 {
   "name": "@quietmark/core",
   "version": "0.2.0",
-  "description": "Live-preview Markdown editing that never rewrites your text: the core, compiled to WebAssembly",
+  "description": "The WebAssembly core under Quietmark's web packages, with TypeScript types. Quietmark is an Obsidian-style live-preview Markdown editor that never rewrites your text, on one Rust core for the web, iOS, Android and React Native.",
   "license": "MIT",
   "author": "Max Boksem",
   "homepage": "https://maxmb15.github.io/Quietmark/",
@@ -16,16 +16,18 @@
   "keywords": [
     "markdown",
     "markdown-editor",
-    "editor",
-    "text-editor",
     "live-preview",
     "wysiwyg",
+    "obsidian",
+    "editor",
+    "text-editor",
     "commonmark",
     "gfm",
+    "quietmark",
     "wasm",
     "webassembly",
     "rust",
-    "directives"
+    "typescript"
   ],
   "type": "module",
   "sideEffects": false,

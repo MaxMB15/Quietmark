@@ -1,18 +1,43 @@
-# expo-quietmark
+# @quietmark/react-native
 
-`QuietmarkEditor` is a native Markdown editor for React Native. Its text is
+Quietmark for React Native: a native live-preview Markdown editor for iOS
+and Android, in Expo apps and bare React Native apps.
+
+<!-- family -->
+Quietmark is a live-preview Markdown editor that never rewrites your
+text. It works like Obsidian's live preview, as a library for your own
+app. While the caret is away, `**bold**` reads as bold and `- [ ] milk`
+as a box to tick. When the caret reaches a token, its syntax shows again
+so you can edit it. The text you save is the Markdown as it was typed.
+One Rust core runs the editor on the web, in native iOS and Android
+views, and in React Native.
+
+Try it in your browser: <https://maxmb15.github.io/Quietmark/>
+
+| Package | For |
+| --- | --- |
+| [`@quietmark/react`](https://www.npmjs.com/package/@quietmark/react) | React web apps |
+| [`@quietmark/tiptap`](https://www.npmjs.com/package/@quietmark/tiptap) | Editors built on TipTap |
+| [`@quietmark/prosemirror`](https://www.npmjs.com/package/@quietmark/prosemirror) | Editors built on ProseMirror, and web apps in Vue, Svelte, Angular or plain JavaScript |
+| [`@quietmark/react-native`](https://www.npmjs.com/package/@quietmark/react-native) | React Native and Expo apps on iOS and Android |
+| [Quietmark for iOS](https://github.com/MaxMB15/Quietmark/tree/main/apple#readme) | SwiftUI and UIKit apps, through Swift Package Manager |
+| [Quietmark for Android](https://github.com/MaxMB15/Quietmark/tree/main/android#readme) | Jetpack Compose and Android View apps, from Maven Central |
+| [`@quietmark/core`](https://www.npmjs.com/package/@quietmark/core) | The WebAssembly core the web packages run on, for a view of your own or tests |
+<!-- /family -->
+
+`QuietmarkEditor` is the platform's own text view, a `UITextView` on iOS
+and an `EditText` on Android, not a web page in a frame. Its text is
 always the Markdown that was typed, byte for byte. Syntax hides while the
 caret is away from it and shows again when the caret reaches it, and
 tables, formulas and pictures draw as they will read.
 
-The editor is a native view on the Quietmark Rust core. On iOS it wraps the
-Swift editor in [`apple/`](https://github.com/MaxMB15/Quietmark/tree/main/apple), and on Android the Kotlin editor
-in [`android/`](https://github.com/MaxMB15/Quietmark/tree/main/android). The props, events and ref methods below
-are the same on both. [Platform differences](#platform-differences) lists
-where the two behave differently.
-
-The same core runs the web editor you can try in your browser:
-<https://maxmb15.github.io/Quietmark/>
+On iOS it wraps the Swift editor in
+[`apple/`](https://github.com/MaxMB15/Quietmark/tree/main/apple), and on
+Android the Kotlin editor in
+[`android/`](https://github.com/MaxMB15/Quietmark/tree/main/android). The
+props, events and ref methods below are the same on both.
+[Platform differences](#platform-differences) lists where the two behave
+differently.
 
 ## When to pick it
 
@@ -21,7 +46,8 @@ formatted while they write, in the platform's own text view, so
 selection, autocorrect and every keyboard work as in any other text
 field. The text the app gets back is the text that was typed. A web app
 can run the same editor with
-[`quietmark-prosemirror`](https://www.npmjs.com/package/quietmark-prosemirror).
+[`@quietmark/react`](https://www.npmjs.com/package/@quietmark/react),
+which takes the same props.
 
 Look elsewhere when the app must run in Expo Go, since this package has
 native code, or when people should never see Markdown, where a rich-text
@@ -41,7 +67,7 @@ editor fits better.
 ## Installing
 
 ```sh
-npx expo install expo-quietmark
+npx expo install @quietmark/react-native
 ```
 
 Then make a development build, which compiles the native code into the
@@ -137,7 +163,7 @@ emulator.
    npm can put `@expo/cli` inside `node_modules/expo/node_modules`, where a
    plain `require.resolve("@expo/cli")` doesn't find it. The Android release
    build then stops at `createBundleReleaseJsAndAssets`.
-5. Run `npm install expo-quietmark`.
+5. Run `npm install @quietmark/react-native`.
 6. On iOS, keep the deployment target at 16.4 or later (the tool sets it)
    and run `pod install` in `ios`.
 
@@ -162,22 +188,22 @@ iOS core builds only on a Mac, so elsewhere `pnpm vendor` fills
 The example app in `example/` is set up this way:
 
 ```sh
-cd packages/expo-quietmark/example
+cd packages/react-native/example
 pnpm install
 pnpm vendor
 pnpm ios        # or: pnpm android
 ```
 
 To try a packed copy the way npm would install it, run `pnpm pack` in
-`packages/expo-quietmark`, which builds the cores first, and install the
-`.tgz` it writes into an app with `npm install path/to/expo-quietmark-<version>.tgz`.
+`packages/react-native`, which builds the cores first, and install the
+`.tgz` it writes into an app with `npm install path/to/quietmark-react-native-<version>.tgz`.
 
 ## Usage
 
 A note editor that keeps its own text, and a message box the app controls:
 
 ```tsx
-import { QuietmarkEditor, type QuietmarkEditorRef } from "expo-quietmark";
+import { QuietmarkEditor, type QuietmarkEditorRef } from "@quietmark/react-native";
 import { useRef, useState } from "react";
 import { Button, View } from "react-native";
 
@@ -370,7 +396,7 @@ both. `onChange` reports the text and the marks after each edit, so a
 controlled editor sets both from it:
 
 ```tsx
-import { type Mark, QuietmarkEditor, type QuietmarkEditorRef } from "expo-quietmark";
+import { type Mark, QuietmarkEditor, type QuietmarkEditorRef } from "@quietmark/react-native";
 import { useRef, useState } from "react";
 import { Button, View } from "react-native";
 
@@ -429,7 +455,7 @@ each view in the text where its directive is. With the caret in a
 directive its source shows, and the view comes back when the caret leaves.
 
 ```tsx
-import { defineDirective, QuietmarkEditor } from "expo-quietmark";
+import { defineDirective, QuietmarkEditor } from "@quietmark/react-native";
 import { useState } from "react";
 import { Button, Text, View } from "react-native";
 

@@ -1,23 +1,43 @@
-# quietmark
+# @quietmark/core
 
 The Quietmark core, compiled to WebAssembly, with TypeScript types.
 
-Quietmark is live-preview Markdown editing that never rewrites your text.
+<!-- family -->
+Quietmark is a live-preview Markdown editor that never rewrites your
+text. It works like Obsidian's live preview, as a library for your own
+app. While the caret is away, `**bold**` reads as bold and `- [ ] milk`
+as a box to tick. When the caret reaches a token, its syntax shows again
+so you can edit it. The text you save is the Markdown as it was typed.
+One Rust core runs the editor on the web, in native iOS and Android
+views, and in React Native.
+
+Try it in your browser: <https://maxmb15.github.io/Quietmark/>
+
+| Package | For |
+| --- | --- |
+| [`@quietmark/react`](https://www.npmjs.com/package/@quietmark/react) | React web apps |
+| [`@quietmark/tiptap`](https://www.npmjs.com/package/@quietmark/tiptap) | Editors built on TipTap |
+| [`@quietmark/prosemirror`](https://www.npmjs.com/package/@quietmark/prosemirror) | Editors built on ProseMirror, and web apps in Vue, Svelte, Angular or plain JavaScript |
+| [`@quietmark/react-native`](https://www.npmjs.com/package/@quietmark/react-native) | React Native and Expo apps on iOS and Android |
+| [Quietmark for iOS](https://github.com/MaxMB15/Quietmark/tree/main/apple#readme) | SwiftUI and UIKit apps, through Swift Package Manager |
+| [Quietmark for Android](https://github.com/MaxMB15/Quietmark/tree/main/android#readme) | Jetpack Compose and Android View apps, from Maven Central |
+| [`@quietmark/core`](https://www.npmjs.com/package/@quietmark/core) | The WebAssembly core the web packages run on, for a view of your own or tests |
+<!-- /family -->
+
 This package reads Markdown and says how it looks: which spans are bold or
 code, which lines are headings, quotes or code, and which markers hide
-while the selection is off them. It also says what Enter, Tab and Backspace
-do in lists, tasks and quotes. It draws nothing itself.
+while the selection is off them. It also says what Enter, Tab and
+Backspace do in lists, tasks and quotes. It draws nothing itself.
 
-For an editor on a web page, use
-[`quietmark-prosemirror`](https://www.npmjs.com/package/quietmark-prosemirror),
-which draws this package's look in ProseMirror or TipTap. Use this package
-on its own to build a view of your own, or to test one. The demo at
-<https://maxmb15.github.io/Quietmark/> runs on it.
+Every Quietmark web package runs on it. Install it beside the one you use
+and load it once when the page starts. On its own it's for building a
+view of your own, testing one, or reading Markdown the way the editor
+does, in Node or a browser.
 
 ## Installing
 
 ```sh
-npm install quietmark
+npm install @quietmark/core
 ```
 
 ## Loading the module
@@ -31,8 +51,8 @@ script. That works when the page serves the package's files where they are.
 A bundler that moves files needs the module's URL passed in. With Vite:
 
 ```ts
-import { init } from "quietmark";
-import wasmUrl from "quietmark/quietmark_bg.wasm?url";
+import { init } from "@quietmark/core";
+import wasmUrl from "@quietmark/core/quietmark_bg.wasm?url";
 
 await init(wasmUrl);
 ```
@@ -46,9 +66,9 @@ the same promise. If a load fails, `init` can be called again.
 ```ts
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { initSync } from "quietmark";
+import { initSync } from "@quietmark/core";
 
-initSync(readFileSync(fileURLToPath(import.meta.resolve("quietmark/quietmark_bg.wasm"))));
+initSync(readFileSync(fileURLToPath(import.meta.resolve("@quietmark/core/quietmark_bg.wasm"))));
 ```
 
 The package's types use `BufferSource`, `RequestInfo` and `WebAssembly`
@@ -56,12 +76,12 @@ from TypeScript's `dom` library. A Node project whose `tsconfig.json` sets
 `lib` needs `"dom"` in it, or `skipLibCheck`.
 
 A webview that loads its page from disk may not be able to fetch a file
-beside the script. `quietmark/inline` holds the module inside a script, as
+beside the script. `@quietmark/core/inline` holds the module inside a script, as
 base64, which makes it a third larger than the file. Nothing loads it
 unless you import it.
 
 ```ts
-import { initInline } from "quietmark/inline";
+import { initInline } from "@quietmark/core/inline";
 
 initInline();
 ```
@@ -86,7 +106,7 @@ view reads the look once per change and asks `shows` as the selection
 moves.
 
 ```ts
-import { look, shows } from "quietmark";
+import { look, shows } from "@quietmark/core";
 
 const text = "Buy **milk**";
 const caret = { from: 0, to: 0 };
@@ -135,7 +155,7 @@ corpus writes it: hidden markers gone, glyphs drawn as characters, and the
 selection drawn with `‸`, which is exported as `CARET`.
 
 ```ts
-import { view } from "quietmark";
+import { view } from "@quietmark/core";
 
 view("Buy **milk**", { from: 0, to: 0 }); // "‸Buy milk"
 view("Buy **milk**", { from: 6, to: 6 }); // "Buy **‸milk**"
@@ -154,7 +174,7 @@ string that replaces it. `selection` is where the selection goes in the
 text after the edit. `applyEdit(text, edit)` applies one to a string.
 
 ```ts
-import { applyEdit, key } from "quietmark";
+import { applyEdit, key } from "@quietmark/core";
 
 const text = "- [ ] milk";
 const edit = key(text, { from: 10, to: 10 }, "Enter");
@@ -177,7 +197,7 @@ reads again only the blocks it touched, and it says which blocks those
 were.
 
 ```ts
-import { Document } from "quietmark";
+import { Document } from "@quietmark/core";
 
 const doc = new Document("# Groceries\n\n- [ ] milk\n");
 const blocks = doc.blocks();
@@ -253,7 +273,7 @@ takes the note preset's value, not the value it had before, so
 preset, spread it:
 
 ```ts
-import { Document, messageOptions } from "quietmark";
+import { Document, messageOptions } from "@quietmark/core";
 
 const doc = new Document("Hello", { ...messageOptions(), math: false });
 ```

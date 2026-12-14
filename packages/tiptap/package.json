@@ -1,7 +1,7 @@
 {
   "name": "@quietmark/tiptap",
   "version": "0.2.0",
-  "description": "TIPTAP_DESCRIPTION",
+  "description": "Live-preview Markdown editing for TipTap. Quietmark is an Obsidian-style live-preview Markdown editor that never rewrites your text, on one Rust core for the web, iOS, Android and React Native.",
   "license": "MIT",
   "author": "Max Boksem",
   "homepage": "https://maxmb15.github.io/Quietmark/",
@@ -13,7 +13,26 @@
     "url": "git+https://github.com/MaxMB15/Quietmark.git",
     "directory": "packages/tiptap"
   },
-  "keywords": [],
+  "keywords": [
+    "markdown",
+    "markdown-editor",
+    "live-preview",
+    "wysiwyg",
+    "obsidian",
+    "editor",
+    "text-editor",
+    "commonmark",
+    "gfm",
+    "quietmark",
+    "tiptap",
+    "tiptap-extension",
+    "prosemirror",
+    "rich-text-editor",
+    "react",
+    "vue",
+    "directives",
+    "mentions"
+  ],
   "type": "module",
   "sideEffects": [
     "*.css"

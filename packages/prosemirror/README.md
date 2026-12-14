@@ -1,9 +1,29 @@
-# quietmark-prosemirror
+# @quietmark/prosemirror
 
-Live-preview Markdown editing in ProseMirror and TipTap that never rewrites
-your text.
+Quietmark's ProseMirror plugin: live-preview Markdown editing in a
+ProseMirror editor.
+
+<!-- family -->
+Quietmark is a live-preview Markdown editor that never rewrites your
+text. It works like Obsidian's live preview, as a library for your own
+app. While the caret is away, `**bold**` reads as bold and `- [ ] milk`
+as a box to tick. When the caret reaches a token, its syntax shows again
+so you can edit it. The text you save is the Markdown as it was typed.
+One Rust core runs the editor on the web, in native iOS and Android
+views, and in React Native.
 
 Try it in your browser: <https://maxmb15.github.io/Quietmark/>
+
+| Package | For |
+| --- | --- |
+| [`@quietmark/react`](https://www.npmjs.com/package/@quietmark/react) | React web apps |
+| [`@quietmark/tiptap`](https://www.npmjs.com/package/@quietmark/tiptap) | Editors built on TipTap |
+| [`@quietmark/prosemirror`](https://www.npmjs.com/package/@quietmark/prosemirror) | Editors built on ProseMirror, and web apps in Vue, Svelte, Angular or plain JavaScript |
+| [`@quietmark/react-native`](https://www.npmjs.com/package/@quietmark/react-native) | React Native and Expo apps on iOS and Android |
+| [Quietmark for iOS](https://github.com/MaxMB15/Quietmark/tree/main/apple#readme) | SwiftUI and UIKit apps, through Swift Package Manager |
+| [Quietmark for Android](https://github.com/MaxMB15/Quietmark/tree/main/android#readme) | Jetpack Compose and Android View apps, from Maven Central |
+| [`@quietmark/core`](https://www.npmjs.com/package/@quietmark/core) | The WebAssembly core the web packages run on, for a view of your own or tests |
+<!-- /family -->
 
 You edit the Markdown itself. While the caret is away, `**bold**` reads as
 bold, `- [ ] milk` as a box beside "milk", and a table as a grid. Move the
@@ -17,15 +37,22 @@ a pill for a person, which the caret steps over whole.
 
 The document holds the Markdown and nothing else: one plain paragraph per
 line. Nothing is parsed into nodes, so the text that comes out is the text
-that went in. The look is drawn over it with decorations, from the
-[`quietmark`](https://www.npmjs.com/package/quietmark) core. A change reads
-again only the blocks it touched.
+that went in. The look is drawn over it with decorations, from
+[`@quietmark/core`](https://www.npmjs.com/package/@quietmark/core). A
+change reads again only the blocks it touched.
 
 ## When to pick it
 
-Pick it for notes, docs or a message box in a ProseMirror or TipTap app,
-when the Markdown you store should come back exactly as it was typed and
-people should read it formatted while they write.
+Pick it for notes, docs or a message box in a ProseMirror app, or in a web
+app built with Vue, Svelte, Angular or no framework, when the Markdown you
+store should come back exactly as it was typed and people should read it
+formatted while they write.
+
+On TipTap, use
+[`@quietmark/tiptap`](https://www.npmjs.com/package/@quietmark/tiptap),
+the same plugin as a TipTap extension. In a React app,
+[`@quietmark/react`](https://www.npmjs.com/package/@quietmark/react) wraps
+this plugin in a component and loads the core for you.
 
 Look elsewhere when people should never see Markdown, where a rich-text
 schema fits better, or when every marker should stay on screen, as in
@@ -34,25 +61,19 @@ from JSON like any other ProseMirror step, so a collaboration layer of
 your own can send them.
 
 The same core runs a native editor for React Native,
-[`expo-quietmark`](https://www.npmjs.com/package/expo-quietmark), and
-views for iOS and Android, so a web app and its phone app can share one
-editor's behavior.
+[`@quietmark/react-native`](https://www.npmjs.com/package/@quietmark/react-native),
+and views for iOS and Android, so a web app and its phone app can share
+one editor's behavior.
 
 ## Installing
 
-For ProseMirror:
-
 ```sh
-npm install quietmark-prosemirror prosemirror-model prosemirror-state prosemirror-transform prosemirror-view
+npm install @quietmark/prosemirror @quietmark/core prosemirror-model prosemirror-state prosemirror-transform prosemirror-view
 ```
 
-For TipTap 3:
-
-```sh
-npm install quietmark-prosemirror @tiptap/core @tiptap/pm
-```
-
-The core, `quietmark`, comes with the package.
+`@quietmark/core` is the WebAssembly the plugin runs on. The app loads it,
+so it's installed beside the plugin rather than inside it, and the two
+share one copy.
 
 ## Loading the core
 
@@ -60,22 +81,22 @@ The core is a WebAssembly module. Load it before you make an editor. With
 Vite:
 
 ```ts
-import { init } from "quietmark";
-import wasmUrl from "quietmark/quietmark_bg.wasm?url";
+import { init } from "@quietmark/core";
+import wasmUrl from "@quietmark/core/quietmark_bg.wasm?url";
 
 await init(wasmUrl);
 ```
 
-The [`quietmark` README](https://www.npmjs.com/package/quietmark) covers
+The [`@quietmark/core` README](https://www.npmjs.com/package/@quietmark/core) covers
 the other ways to load it.
 
 ## ProseMirror
 
 ```ts
-import { init } from "quietmark";
-import wasmUrl from "quietmark/quietmark_bg.wasm?url";
-import { docOf, quietmark, schema, textOf } from "quietmark-prosemirror";
-import "quietmark-prosemirror/style.css";
+import { init } from "@quietmark/core";
+import wasmUrl from "@quietmark/core/quietmark_bg.wasm?url";
+import { docOf, quietmark, schema, textOf } from "@quietmark/prosemirror";
+import "@quietmark/prosemirror/style.css";
 import { baseKeymap } from "prosemirror-commands";
 import { history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
@@ -107,32 +128,8 @@ character, and the look draws around it.
 
 ## TipTap
 
-```ts
-import { Editor } from "@tiptap/core";
-import { init } from "quietmark";
-import wasmUrl from "quietmark/quietmark_bg.wasm?url";
-import { markdownContent, Quietmark, QuietmarkKit } from "quietmark-prosemirror/tiptap";
-import "quietmark-prosemirror/style.css";
-
-await init(wasmUrl);
-
-const editor = new Editor({
-  element: document.querySelector("#editor"),
-  extensions: [...QuietmarkKit, Quietmark.configure({ options: { math: false } })],
-  content: markdownContent("# Groceries\n\n- [ ] milk\n"),
-});
-
-const markdown = editor.storage.quietmark.markdown();
-```
-
-`QuietmarkKit` is the document, line and text nodes, in place of TipTap's
-own. `Quietmark` takes the same options as the plugin. `markdownContent`
-turns a text into TipTap content, and `markdownOf(doc)` reads it back from
-any document.
-
-Don't add StarterKit or other nodes and marks: the document holds only
-lines of text. An extension that rewrites what you type, such as one that
-turns `--` into a dash, changes the Markdown.
+Use [`@quietmark/tiptap`](https://www.npmjs.com/package/@quietmark/tiptap).
+It is this plugin as a TipTap extension, and takes the same options.
 
 ## Options
 
@@ -159,7 +156,7 @@ To change `options` on a running editor, send them in a transaction's
 meta. The plugin draws everything again.
 
 ```ts
-import { type QuietmarkMeta, quietmarkKey } from "quietmark-prosemirror";
+import { type QuietmarkMeta, quietmarkKey } from "@quietmark/prosemirror";
 import type { EditorView } from "prosemirror-view";
 
 function hideFormulas(view: EditorView): void {
@@ -210,7 +207,7 @@ with Command or Control goes down. Return `false` to leave the click to the
 editor, which puts the caret there.
 
 ```ts
-import { quietmark } from "quietmark-prosemirror";
+import { quietmark } from "@quietmark/prosemirror";
 
 const plugin = quietmark({
   onLinkClick: (url) => {
@@ -238,7 +235,7 @@ or nothing to keep the default. The block's `kind` says what it is, and
 `source` is what it draws from, such as a formula without its `$$` lines.
 
 ```ts
-import { quietmark, safeImage } from "quietmark-prosemirror";
+import { quietmark, safeImage } from "@quietmark/prosemirror";
 
 const plugin = quietmark({
   renderBlock: (block) => {
@@ -290,7 +287,7 @@ the specs as `directives`. Each spec's name and forms join the look's
 or in a form its spec leaves out, stays text.
 
 ```ts
-import { defineDirective, quietmark } from "quietmark-prosemirror";
+import { defineDirective, quietmark } from "@quietmark/prosemirror";
 
 const panel = defineDirective({
   name: "panel",
@@ -398,7 +395,7 @@ The editor keeps every mark whole.
 Two commands change the marks.
 
 ```ts
-import { insertMark, setMarks } from "quietmark-prosemirror";
+import { insertMark, setMarks } from "@quietmark/prosemirror";
 import type { EditorView } from "prosemirror-view";
 
 // The user picked a name from a list, and it goes in place of the selection.
@@ -428,8 +425,8 @@ pass.
 `.qm-mark` alone, which uses `--qm-pill`.
 
 ```ts
-import type { Mark } from "quietmark";
-import { quietmark } from "quietmark-prosemirror";
+import type { Mark } from "@quietmark/core";
+import { quietmark } from "@quietmark/prosemirror";
 
 const marks: Mark[] = [{ id: "u42", kind: "person", range: { from: 6, to: 9 } }];
 
@@ -470,7 +467,7 @@ neither, and the `marks` option an editor starts with calls nothing.
 Undoing a `setMarkdown` is an edit like any undo, so the app hears it.
 
 ```ts
-import { quietmark } from "quietmark-prosemirror";
+import { quietmark } from "@quietmark/prosemirror";
 
 const plugin = quietmark({
   onChange: ({ text, marks }) => localStorage.setItem("note", JSON.stringify({ text, marks })),
@@ -486,7 +483,7 @@ and a class to put on it. Ranges count from the start of the code. The
 plugin keeps the tokens until the fence's block is read again.
 
 ```ts
-import type { Highlight, Token } from "quietmark-prosemirror";
+import type { Highlight, Token } from "@quietmark/prosemirror";
 
 const highlight: Highlight = (code, lang) => {
   if (lang !== "sh") return [];
@@ -563,7 +560,7 @@ In TipTap, call `editor.setEditable(false)`.
 Text offsets count UTF-16 code units, as JavaScript strings do.
 
 ```ts
-import { pressKey, toggleTask } from "quietmark-prosemirror";
+import { pressKey, toggleTask } from "@quietmark/prosemirror";
 import type { EditorView } from "prosemirror-view";
 
 function tickTask(view: EditorView): boolean {
@@ -580,7 +577,7 @@ function continueList(view: EditorView): boolean {
 Import the stylesheet once:
 
 ```ts
-import "quietmark-prosemirror/style.css";
+import "@quietmark/prosemirror/style.css";
 ```
 
 The plugin puts the class `qm-editor` on the editor. Every color and font
