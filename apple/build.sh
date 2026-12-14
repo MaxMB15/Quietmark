@@ -18,9 +18,12 @@
 # QUIETMARK_CATALYST=1 adds a Mac Catalyst slice, which runs the UIKit
 # view's tests on a Mac without a simulator.
 #
-# Output, all ignored by git:
-#   apple/build/QuietmarkFFI.xcframework
-#   apple/Sources/QuietmarkCore/Generated/quietmark_ffi.swift
+# Output:
+#   apple/build/QuietmarkFFI.xcframework, which git ignores
+#   apple/Sources/QuietmarkCore/Generated/quietmark_ffi.swift, which git
+#     keeps, so an app that adds the package by URL needs no Rust. The
+#     bindings depend on the interface alone, so every build of the same
+#     source writes the same file, and CI fails if a build changes it.
 
 set -euo pipefail
 

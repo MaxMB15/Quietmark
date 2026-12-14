@@ -14,11 +14,12 @@
 //   kotlin/                    QuietmarkEditText and the generated Kotlin bindings
 //   consumer-rules.pro         what R8 must keep for JNA
 //
-// The bindings are generated rather than kept in git because they must
-// match the library they were made with: on first use they check that
-// every function's checksum agrees with the library's, and fail if not.
-// Each build script makes both at once, they travel together here, and a
-// published package carries both.
+// The bindings must match the library they were made with: on first use
+// they check that every function's checksum agrees with the library's, and
+// fail if not. Each build script makes both at once, they travel together
+// here, and a published package carries both. Git keeps the Swift bindings,
+// which every build of the same source writes alike, and CI checks that a
+// build leaves them as they are.
 //
 //   node scripts/vendor.mjs             build the cores that aren't built, then copy
 //   node scripts/vendor.mjs --build     build the cores again first
