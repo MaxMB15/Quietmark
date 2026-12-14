@@ -7,8 +7,9 @@ Three packages go to npm, always with the same version:
 - `expo-quietmark`, the iOS and Android editors as an Expo module.
 
 The version also appears in `Cargo.toml`, `Cargo.lock`, the Android
-library's `build.gradle` and `apple/build.sh`. `node scripts/version.mjs`
-prints it, and fails if any of those files says something else.
+library's `build.gradle`, `apple/build.sh`, and the address `Package.swift`
+downloads the iOS core from. `node scripts/version.mjs` prints it, and
+fails if any of those files says something else.
 
 ## What a build needs
 
@@ -102,23 +103,27 @@ still stage, and nobody can publish with a token.
 ## Each release after that
 
 `scripts/release.sh 0.2.0` runs every step below from a clean `dev`: it
-sets the version, waits for CI, merges into `main`, tags, waits for the
-release workflow and then approves the staged versions in order. npm asks
-for 2FA on each approval through a link to open in a browser. If an
+sets the version, builds the iOS core for the Swift package, waits for CI,
+merges into `main`, tags, attaches the core to a GitHub release, waits for
+the release workflow and then approves the staged versions in order. npm
+asks for 2FA on each approval through a link to open in a browser. If an
 approval fails or its link expires, `scripts/release.sh --approve 0.2.0`
 tries again.
 
 A pre-release such as `scripts/release.sh 0.2.0-next.0` goes the same way,
 except that the tag sits on `dev` and `main` stays at the last release. npm
 gets it under the `next` tag, so `npm install quietmark` still gives the
-latest release and `quietmark@next` gives the pre-release.
+latest release and `quietmark@next` gives the pre-release. Its GitHub
+release is marked as a pre-release.
 
 By hand, the steps are:
 
-1. Write the new version into every file, and commit:
+1. Write the new version into every file, build the iOS core and write
+   its checksum into `Package.swift`, and commit:
 
    ```sh
    node scripts/version.mjs set 0.2.0
+   apple/package.sh 0.2.0
    ```
 
 2. Run `scripts/publish.sh --dry-run` to check that everything builds and
@@ -130,9 +135,11 @@ By hand, the steps are:
    git push origin v0.2.0
    ```
 
-4. The Release workflow checks that the tag matches every version, builds
+4. Attach the core to a GitHub release for the tag, as
+   [the Swift package](#the-swift-package) describes.
+5. The Release workflow checks that the tag matches every version, builds
    the three packages on macOS and stages each one on npm.
-5. Approve the staged versions, either on npmjs.com from each package's
+6. Approve the staged versions, either on npmjs.com from each package's
    staged versions or with `npm stage list` and `npm stage approve <id>`.
    Approve `quietmark` first, then `quietmark-prosemirror`, then
    `expo-quietmark`, so no package goes out before the one it depends
@@ -150,11 +157,40 @@ stage a version that is already staged.
 If the workflow can't run at all, `scripts/publish.sh` from a clean
 checkout of the tag publishes the same tarballs, as in the first release.
 
+## The Swift package
+
+An app adds the iOS editor with SwiftPM by this repository's address and
+a version, which SwiftPM reads from the `v0.2.0` tag. The Swift code comes
+from the tag. The Rust core comes from `QuietmarkFFI.xcframework.zip` on
+the tag's GitHub release, and SwiftPM refuses it unless its checksum is
+the one in the tagged `Package.swift`.
+
+So the zip is made before the version is committed. `apple/package.sh
+0.2.0` makes the release build, zips it into
+`apple/build/QuietmarkFFI.xcframework.zip` and writes its address and
+checksum into `Package.swift`, which the `chore: 0.2.0` commit takes.
+Once the tag is pushed, that same file goes up:
+
+```sh
+gh release create v0.2.0 apple/build/QuietmarkFFI.xcframework.zip \
+  --verify-tag --title "Quietmark 0.2.0" --generate-notes
+```
+
+Add `--prerelease` for a version such as `0.2.0-next.0`. The release has to
+be published, not a draft, for SwiftPM to download from it. Edit its notes
+afterwards as you like.
+
+`scripts/release.sh` does both. If the upload fails,
+`scripts/release.sh --attach 0.2.0` tries again: it checks the zip against
+the tagged `Package.swift`, then makes the release or adds the zip to the
+one there is. Keep `apple/build/` until the zip is up. Another build may
+not zip to the same bytes, and then the tag would need a new version.
+
 ## What isn't on a registry
 
-The Swift package in `apple/` and the Android library in `android/` are
-used from a checkout of this repository, as their READMEs describe.
-`expo-quietmark` carries its own built copy of both cores.
+The Android library in `android/` is used from a checkout of this
+repository, as its README describes. `expo-quietmark` carries its own
+built copy of both cores.
 
 The Rust crates aren't on crates.io, and each sets `publish = false`, so
 `cargo publish` refuses them. The workspace swaps in a patched markdown
