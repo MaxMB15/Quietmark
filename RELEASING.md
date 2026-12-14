@@ -165,11 +165,11 @@ from the tag. The Rust core comes from `QuietmarkFFI.xcframework.zip` on
 the tag's GitHub release, and SwiftPM refuses it unless its checksum is
 the one in the tagged `Package.swift`.
 
-So the zip is made before the version is committed. `apple/package.sh
-0.2.0` makes the release build, zips it into
+So the zip comes before the version commit. `apple/package.sh 0.2.0`
+makes the release build, zips it into
 `apple/build/QuietmarkFFI.xcframework.zip` and writes its address and
 checksum into `Package.swift`, which the `chore: 0.2.0` commit takes.
-Once the tag is pushed, that same file goes up:
+Once you push the tag, upload that same file:
 
 ```sh
 gh release create v0.2.0 apple/build/QuietmarkFFI.xcframework.zip \
@@ -181,7 +181,7 @@ be published, not a draft, for SwiftPM to download from it. Edit its notes
 afterwards as you like.
 
 `scripts/release.sh` does both. If the upload fails,
-`scripts/release.sh --attach 0.2.0` tries again: it checks the zip against
+`scripts/release.sh --attach 0.2.0` tries again. It checks the zip against
 the tagged `Package.swift`, then makes the release or adds the zip to the
 one there is. Keep `apple/build/` until the zip is up. Another build may
 not zip to the same bytes, and then the tag would need a new version.
