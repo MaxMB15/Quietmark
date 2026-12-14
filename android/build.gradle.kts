@@ -5,7 +5,7 @@
 // Kotlin bindings, and libquietmark_ffi.so for each ABI. `build.sh` makes
 // the bindings and the libraries into generated/ before Gradle runs.
 //
-// It publishes as dev.quietmark:quietmark-android. The group, the version
+// It publishes as io.github.maxmb15:quietmark-android. The group, the version
 // and what every artifact's POM shares are in gradle.properties.
 
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
