@@ -4,9 +4,17 @@
 // The Android library: QuietmarkEditText and the model under it, the
 // Kotlin bindings, and libquietmark_ffi.so for each ABI. `build.sh` makes
 // the bindings and the libraries into generated/ before Gradle runs.
+//
+// It publishes as dev.quietmark:quietmark-android. The group, the version
+// and what every artifact's POM shares are in gradle.properties.
+
+import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
+import com.vanniktech.maven.publish.JavadocJar
+import com.vanniktech.maven.publish.SourcesJar
 
 plugins {
     id("com.android.library") version "9.5.3"
+    id("com.vanniktech.maven.publish") version "0.37.0"
 }
 
 val generated: File = layout.projectDirectory.dir("generated").asFile
@@ -65,4 +73,20 @@ dependencies {
     // The jar carries JNA's library for desktop systems, which the tests
     // run on.
     testImplementation("net.java.dev.jna:jna:5.19.1")
+}
+
+mavenPublishing {
+    // The release AAR, its sources, and an empty javadoc jar, which is
+    // all Maven Central asks of a Kotlin library.
+    configure(AndroidSingleVariantLibrary(JavadocJar.Empty(), SourcesJar.Sources(), "release"))
+    pom {
+        name.set("Quietmark for Android")
+        description.set(
+            "Quietmark for Android: an EditText that edits Markdown in place, with live preview, " +
+                "on Quietmark's Rust core.",
+        )
+    }
+    // Maven Central takes only signed files. Without a key, as for
+    // publishToMavenLocal, nothing is signed.
+    if (providers.gradleProperty("signingInMemoryKey").isPresent) signAllPublications()
 }
