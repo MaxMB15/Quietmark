@@ -1,2 +1,4 @@
 # A copy of a dependency, kept out of the repository's language count.
 vendor/** linguist-vendored
+# UniFFI writes these from the Rust core; apple/build.sh keeps them true.
+apple/Sources/QuietmarkCore/Generated/** linguist-generated

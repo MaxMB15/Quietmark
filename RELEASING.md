@@ -11,14 +11,17 @@ the same version:
 - `@quietmark/react-native`, the iOS and Android editors as an Expo
   module.
 
-The Android library and its Compose wrapper go to Maven Central with the
-same version (see [Maven Central](#maven-central)).
+The Swift package goes out by its Git tag, with the iOS core attached to
+the tag's GitHub release (see [The Swift package](#the-swift-package)).
+The Android library and its Compose wrapper go to Maven Central (see
+[Maven Central](#maven-central)). Both have the same version as the npm
+packages.
 
 The version also appears in `Cargo.toml`, `Cargo.lock`, the Expo module's
-`build.gradle`, `android/gradle.properties`, `apple/build.sh` and the
-install lines in the root README and `android/README.md`.
-`node scripts/version.mjs` prints it, and fails if any of those files says
-something else.
+`build.gradle`, `android/gradle.properties`, `apple/build.sh`, the address
+`Package.swift` downloads the iOS core from, and the install lines in the
+root README and `android/README.md`. `node scripts/version.mjs` prints it,
+and fails if any of those files says something else.
 
 ## What a build needs
 
@@ -135,9 +138,10 @@ still stage, and nobody can publish with a token.
 ## Each release after that
 
 `scripts/release.sh 0.2.0` runs every step below from a clean `dev`: it
-sets the version, waits for CI, merges into `main`, tags, waits for the
-release workflow and then approves the staged versions in order. npm asks
-for 2FA on each approval through a link to open in a browser. If an
+sets the version, builds the iOS core for the Swift package, waits for CI,
+merges into `main`, tags, attaches the core to a GitHub release, waits for
+the release workflow and then approves the staged versions in order. npm
+asks for 2FA on each approval through a link to open in a browser. If an
 approval fails or its link expires, `scripts/release.sh --approve 0.2.0`
 tries again.
 
@@ -145,14 +149,16 @@ A pre-release such as `scripts/release.sh 0.2.0-next.0` goes the same way,
 except that the tag sits on `dev` and `main` stays at the last release. npm
 gets it under the `next` tag, so `npm install @quietmark/core` still
 gives the latest release and `@quietmark/core@next` gives the
-pre-release.
+pre-release. Its GitHub release is marked as a pre-release.
 
 By hand, the steps are:
 
-1. Write the new version into every file, and commit:
+1. Write the new version into every file, build the iOS core and write
+   its checksum into `Package.swift`, and commit:
 
    ```sh
    node scripts/version.mjs set 0.2.0
+   apple/package.sh 0.2.0
    ```
 
 2. Run `scripts/publish.sh --dry-run` to check that everything builds and
@@ -164,9 +170,13 @@ By hand, the steps are:
    git push origin v0.2.0
    ```
 
-4. The Release workflow checks that the tag matches every version, builds
-   the npm packages on macOS and stages each one on npm.
-5. Approve the staged versions, either on npmjs.com from each package's
+4. Attach the core to a GitHub release for the tag, as
+   [the Swift package](#the-swift-package) describes.
+5. The Release workflow checks that the tag matches every version, builds
+   the npm packages on macOS and stages each one on npm. It also uploads
+   the Android libraries to Maven Central, as
+   [Maven Central](#maven-central) describes.
+6. Approve the staged versions, either on npmjs.com from each package's
    staged versions or with `npm stage list` and `npm stage approve <id>`.
    Approve them in the order `scripts/publish.sh` lists them,
    `@quietmark/core` first, so no package goes out before the one it
@@ -183,6 +193,35 @@ stage a version that is already staged.
 
 If the workflow can't run at all, `scripts/publish.sh` from a clean
 checkout of the tag publishes the same tarballs, as in the first release.
+
+## The Swift package
+
+An app adds the iOS editor with SwiftPM by this repository's address and
+a version, which SwiftPM reads from the `v0.2.0` tag. The Swift code comes
+from the tag. The Rust core comes from `QuietmarkFFI.xcframework.zip` on
+the tag's GitHub release, and SwiftPM refuses it unless its checksum is
+the one in the tagged `Package.swift`.
+
+So the zip comes before the version commit. `apple/package.sh 0.2.0`
+makes the release build, zips it into
+`apple/build/QuietmarkFFI.xcframework.zip` and writes its address and
+checksum into `Package.swift`, which the `chore: 0.2.0` commit takes.
+Once you push the tag, upload that same file:
+
+```sh
+gh release create v0.2.0 apple/build/QuietmarkFFI.xcframework.zip \
+  --verify-tag --title "Quietmark 0.2.0" --generate-notes
+```
+
+Add `--prerelease` for a version such as `0.2.0-next.0`. The release has to
+be published, not a draft, for SwiftPM to download from it. Edit its notes
+afterwards as you like.
+
+`scripts/release.sh` does both. If the upload fails,
+`scripts/release.sh --attach 0.2.0` tries again. It checks the zip against
+the tagged `Package.swift`, then makes the release or adds the zip to the
+one there is. Keep `apple/build/` until the zip is up. Another build may
+not zip to the same bytes, and then the tag would need a new version.
 
 ## Maven Central
 

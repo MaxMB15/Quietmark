@@ -6,22 +6,28 @@
 #
 #   scripts/release.sh 0.2.0             the whole release
 #   scripts/release.sh --approve 0.2.0   only approve 0.2.0's staged versions
+#   scripts/release.sh --attach 0.2.0    only attach the iOS core to v0.2.0's GitHub release
 #
 # The whole release:
-#   1. writes the version into every file (scripts/version.mjs), commits
-#      "chore: 0.2.0" on dev and pushes it;
+#   1. writes the version into every file (scripts/version.mjs), builds
+#      the iOS core and writes its address and checksum into Package.swift
+#      (apple/package.sh), commits "chore: 0.2.0" on dev and pushes it;
 #   2. waits for CI on that commit;
 #   3. merges dev into main, pushes main, tags v0.2.0 and pushes the tag
 #      (a pre-release such as 0.2.0-next.0 is tagged on dev instead, and
 #      npm gets it under the next tag);
-#   4. waits for the release workflow, which stages the npm packages;
-#   5. approves each staged version, @quietmark/core first, so no package goes
+#   4. attaches the iOS core's zip to a GitHub release for the tag, where
+#      the Swift package downloads it from (a GitHub pre-release for a
+#      pre-release version);
+#   5. waits for the release workflow, which stages the npm packages;
+#   6. approves each staged version, @quietmark/core first, so no package goes
 #      out before the one it depends on. npm asks for 2FA on each, through
 #      a link to open in a browser.
 #
 # Needs dev checked out, clean and matching origin/dev, gh signed in to
-# GitHub and npm signed in (npm login). Approving needs npm 11.21 or later;
-# with an older npm the script runs that version through npx.
+# GitHub, npm signed in (npm login), and Xcode and Rust for apple/build.sh.
+# Approving needs npm 11.21 or later; with an older npm the script runs
+# that version through npx.
 #
 # If a step fails, fix the cause and finish by hand from that step, as
 # RELEASING.md describes. A failed or expired approval is retried with
@@ -39,16 +45,18 @@ die() {
   exit 1
 }
 
-approve_only=0
-if [[ "${1:-}" == "--approve" ]]; then
-  approve_only=1
-  shift
-fi
+mode=all
+case "${1:-}" in
+  --approve) mode=approve && shift ;;
+  --attach) mode=attach && shift ;;
+esac
 if [[ $# -ne 1 ]]; then
-  echo "Usage: scripts/release.sh [--approve] <version>" >&2
+  echo "Usage: scripts/release.sh [--approve | --attach] <version>" >&2
   exit 2
 fi
 version="${1#v}"
+# What apple/package.sh made, and what the Swift package downloads.
+core_zip=apple/build/QuietmarkFFI.xcframework.zip
 
 # npm stage arrived in npm 11.21.
 npm_stage() {
@@ -124,15 +132,53 @@ approve() {
   echo "Every package is on npm at $version."
 }
 
+# Attaches the iOS core to the tag's GitHub release, making the release if
+# there's none. SwiftPM refuses a download whose checksum isn't the one in
+# the tagged Package.swift, so the zip has to be the very one package.sh
+# made before the version was committed.
+attach_core() {
+  [[ -f "$core_zip" ]] || die "$core_zip is missing; it comes from apple/package.sh $version"
+  local tagged want got
+  tagged="$(git show "v$version:Package.swift")" || die "v$version isn't tagged here"
+  want="$(sed -n 's/^let releasedChecksum = "\(.*\)"$/\1/p' <<<"$tagged")"
+  got="$(shasum -a 256 "$core_zip" | cut -d ' ' -f 1)"
+  [[ -n "$want" && "$got" == "$want" ]] ||
+    die "$core_zip isn't the core v$version's Package.swift names (its checksum is $got, not $want)"
+  grep -qF "/releases/download/v$version/" <<<"$tagged" ||
+    die "v$version's Package.swift downloads the core from another release"
+
+  echo "== Attaching the iOS core to the v$version GitHub release"
+  if gh release view "v$version" >/dev/null 2>&1; then
+    gh release upload "v$version" "$core_zip" --clobber
+    if [[ "$(gh release view "v$version" --json isDraft --jq .isDraft)" == true ]]; then
+      echo "   v$version is a draft. SwiftPM can't download the core until it's published."
+    fi
+  else
+    local flags=(--verify-tag --title "Quietmark $version" --generate-notes)
+    [[ "$version" == *-* ]] && flags+=(--prerelease)
+    gh release create "v$version" "$core_zip" "${flags[@]}"
+  fi
+}
+
+require_gh() {
+  command -v gh >/dev/null || die "needs the GitHub CLI, gh"
+  gh auth status >/dev/null 2>&1 || die "gh isn't signed in; run gh auth login"
+}
+
+if [[ "$mode" == attach ]]; then
+  require_gh
+  attach_core
+  exit 0
+fi
+
 npm whoami >/dev/null 2>&1 || die "npm doesn't know you; run npm login first"
 
-if [[ "$approve_only" -eq 1 ]]; then
+if [[ "$mode" == approve ]]; then
   approve
   exit 0
 fi
 
-command -v gh >/dev/null || die "needs the GitHub CLI, gh"
-gh auth status >/dev/null 2>&1 || die "gh isn't signed in; run gh auth login"
+require_gh
 [[ "$(git branch --show-current)" == dev ]] || die "check out dev first"
 [[ -z "$(git status --porcelain)" ]] || die "dev has changes that aren't committed"
 git fetch -q origin
@@ -146,6 +192,10 @@ fi
 
 echo "== Setting $version on dev"
 node scripts/version.mjs set "$version"
+# The zip it makes is uploaded once the tag is pushed, and its checksum
+# goes in this commit.
+apple/package.sh "$version"
+node scripts/version.mjs check "$version" >/dev/null
 git commit -q -am "chore: $version"
 git push -q origin dev
 
@@ -166,6 +216,8 @@ fi
 git tag -a "v$version" -m "$version"
 git push -q origin "v$version"
 git checkout -q dev
+
+attach_core
 
 echo "== Waiting for the release workflow to stage the packages"
 watch_run "$(run_for release.yml "$(git rev-parse "v$version^{commit}")")" "The release workflow"

@@ -7,18 +7,19 @@
 // ios/Vendor, from apple/ at the repository's root:
 //   QuietmarkFFI.xcframework   the Rust core for device and simulator, from apple/build.sh
 //   Sources/QuietmarkCore      the model and the generated Swift bindings
-//   Sources/Quietmark          the UIKit editor view
+//   Sources/Quietmark          the UIKit editor view, without the SwiftUI one
 //
 // android/Vendor, from android/ at the repository's root:
 //   jniLibs/<abi>              the Rust core, from android/build.sh
 //   kotlin/                    QuietmarkEditText and the generated Kotlin bindings
 //   consumer-rules.pro         what R8 must keep for JNA
 //
-// The bindings are generated rather than kept in git because they must
-// match the library they were made with: on first use they check that
-// every function's checksum agrees with the library's, and fail if not.
-// Each build script makes both at once, they travel together here, and a
-// published package carries both.
+// The bindings must match the library they were made with: on first use
+// they check that every function's checksum agrees with the library's, and
+// fail if not. Each build script makes both at once, they travel together
+// here, and a published package carries both. Git keeps the Swift bindings,
+// which every build of the same source writes alike, and CI checks that a
+// build leaves them as they are.
 //
 //   node scripts/vendor.mjs             build the cores that aren't built, then copy
 //   node scripts/vendor.mjs --build     build the cores again first
@@ -82,11 +83,14 @@ function vendorIos() {
     ],
     { stdio: ["ignore", "ignore", "inherit"] },
   );
+  // The SwiftUI view is for apps that add the Swift package. The module
+  // hosts the UIKit view itself.
+  const skip = new Set(["QuietmarkEditor.swift"]);
   for (const target of ["QuietmarkCore", "Quietmark"]) {
     const out = join(vendor, "Sources", target);
     mkdirSync(out, { recursive: true });
     for (const name of readdirSync(join(sources, target))) {
-      if (name.endsWith(".swift")) cpSync(join(sources, target, name), join(out, name));
+      if (name.endsWith(".swift") && !skip.has(name)) cpSync(join(sources, target, name), join(out, name));
     }
   }
   cpSync(bindings, join(vendor, "Sources", "QuietmarkCore", "quietmark_ffi.swift"));

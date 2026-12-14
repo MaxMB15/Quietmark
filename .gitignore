@@ -5,11 +5,12 @@ dist/
 # Tarballs from scripts/publish.sh
 packs/
 
-# Apple builds: frameworks, bindings and SwiftPM state are made by
-# apple/build.sh and the Expo module's vendor script.
+# Apple builds: frameworks and SwiftPM state are made by apple/build.sh,
+# SwiftPM and the Expo module's vendor script. The Swift bindings in
+# apple/Sources/QuietmarkCore/Generated/ are kept, so the package builds
+# without Rust.
 apple/build/
-apple/.build/
-apple/Sources/QuietmarkCore/Generated/
+.build/
 .swiftpm/
 xcuserdata/
 DerivedData/
