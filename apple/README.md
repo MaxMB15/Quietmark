@@ -68,7 +68,11 @@ core, which may not match the branch's Swift code.
 
 The framework has a slice for iOS devices, one for the simulator and one
 for macOS. The simulator slice is built for arm64 only, so the editor runs
-in the simulator on an Apple silicon Mac and not on an Intel one.
+in the simulator on an Apple silicon Mac and not on an Intel one. A build
+for any simulator, such as `xcodebuild -destination 'generic/platform=iOS
+Simulator'`, also builds for x86_64 and fails to link. Build for a named
+simulator instead, or add `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64`
+to the app's build settings.
 
 The framework is a dynamic one, which Xcode embeds in the app. Linked
 statically into an app that already links another Rust library, it would
