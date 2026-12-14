@@ -15,6 +15,9 @@ import com.vanniktech.maven.publish.SourcesJar
 plugins {
     id("com.android.library") version "9.5.3"
     id("com.vanniktech.maven.publish") version "0.37.0"
+    // The Compose compiler, for compose/. Its version must be that of the
+    // Kotlin the Android plugin carries.
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.10" apply false
 }
 
 val generated: File = layout.projectDirectory.dir("generated").asFile
