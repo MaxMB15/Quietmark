@@ -23,6 +23,7 @@ packages/react-native/example/.expo/
 # the Expo module's vendor script.
 android/generated/
 android/build/
+android/compose/build/
 android/.gradle/
 android/.kotlin/
 local.properties
