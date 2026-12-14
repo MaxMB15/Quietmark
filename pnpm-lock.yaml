@@ -10,6 +10,12 @@ importers:
 
   examples/web:
     dependencies:
+      '@quietmark/core':
+        specifier: workspace:^
+        version: link:../../packages/core
+      '@quietmark/prosemirror':
+        specifier: workspace:^
+        version: link:../../packages/prosemirror
       prosemirror-commands:
         specifier: 1.7.2
         version: 1.7.2
@@ -28,12 +34,6 @@ importers:
       prosemirror-view:
         specifier: 1.44.0
         version: 1.44.0
-      quietmark:
-        specifier: workspace:^
-        version: link:../../packages/quietmark
-      quietmark-prosemirror:
-        specifier: workspace:^
-        version: link:../../packages/quietmark-prosemirror
     devDependencies:
       playwright:
         specifier: 1.65.2
@@ -45,7 +45,7 @@ importers:
         specifier: 8.4.0
         version: 8.4.0(@types/node@26.6.11)
 
-  packages/quietmark:
+  packages/core:
     devDependencies:
       '@types/node':
         specifier: ^26.6.11
@@ -78,18 +78,11 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11))
 
-  packages/quietmark-prosemirror:
-    dependencies:
-      quietmark:
-        specifier: workspace:^
-        version: link:../quietmark
+  packages/prosemirror:
     devDependencies:
-      '@tiptap/core':
-        specifier: 3.35.1
-        version: 3.35.1(@tiptap/pm@3.35.1)
-      '@tiptap/pm':
-        specifier: 3.35.1
-        version: 3.35.1
+      '@quietmark/core':
+        specifier: workspace:^
+        version: link:../core
       '@types/jsdom':
         specifier: ^30.0.0
         version: 30.0.0
@@ -120,6 +113,34 @@ importers:
       prosemirror-view:
         specifier: 1.44.0
         version: 1.44.0
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11))
+
+  packages/tiptap:
+    dependencies:
+      '@quietmark/prosemirror':
+        specifier: workspace:^
+        version: link:../prosemirror
+    devDependencies:
+      '@quietmark/core':
+        specifier: workspace:^
+        version: link:../core
+      '@tiptap/core':
+        specifier: 3.35.1
+        version: 3.35.1(@tiptap/pm@3.35.1)
+      '@tiptap/pm':
+        specifier: 3.35.1
+        version: 3.35.1
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+      jsdom:
+        specifier: 31.0.1
+        version: 31.0.1
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

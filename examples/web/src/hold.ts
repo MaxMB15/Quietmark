@@ -19,10 +19,10 @@
 //   a step each frame into the stale lines, and each line on screen moves
 //   by the step and no more.
 
-import "quietmark-prosemirror/style.css";
-import { init, noteOptions } from "quietmark";
-import wasmUrl from "quietmark/quietmark_bg.wasm?url";
-import { docOf, posAt, quietmark, quietmarkKey, schema, sliceOf } from "quietmark-prosemirror";
+import "@quietmark/prosemirror/style.css";
+import { init, noteOptions } from "@quietmark/core";
+import wasmUrl from "@quietmark/core/quietmark_bg.wasm?url";
+import { docOf, posAt, quietmark, quietmarkKey, schema, sliceOf } from "@quietmark/prosemirror";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { note } from "./note.js";

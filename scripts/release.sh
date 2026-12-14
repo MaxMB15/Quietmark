@@ -14,8 +14,8 @@
 #   3. merges dev into main, pushes main, tags v0.2.0 and pushes the tag
 #      (a pre-release such as 0.2.0-next.0 is tagged on dev instead, and
 #      npm gets it under the next tag);
-#   4. waits for the release workflow, which stages the three packages;
-#   5. approves each staged version, quietmark first, so no package goes
+#   4. waits for the release workflow, which stages the npm packages;
+#   5. approves each staged version, @quietmark/core first, so no package goes
 #      out before the one it depends on. npm asks for 2FA on each, through
 #      a link to open in a browser.
 #
@@ -31,7 +31,8 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
-packages=(quietmark quietmark-prosemirror expo-quietmark)
+# In the order they depend on each other.
+packages=(@quietmark/core @quietmark/prosemirror @quietmark/tiptap @quietmark/react-native)
 
 die() {
   echo "release: $*" >&2
@@ -120,7 +121,7 @@ approve() {
     echo "== Approving $name@$version"
     npm_stage approve "$id" --yes
   done
-  echo "All three packages are on npm at $version."
+  echo "Every package is on npm at $version."
 }
 
 npm whoami >/dev/null 2>&1 || die "npm doesn't know you; run npm login first"

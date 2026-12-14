@@ -5,7 +5,7 @@
 // would hand the code to the highlighter it already uses and turn its
 // tokens into these.
 
-import type { Highlight, Token } from "quietmark-prosemirror";
+import type { Highlight, Token } from "@quietmark/prosemirror";
 
 const SCRIPT = new Set(["js", "javascript", "ts", "typescript", "jsx", "tsx"]);
 

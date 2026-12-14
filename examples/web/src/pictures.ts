@@ -7,7 +7,7 @@
 // loads only its own picture and pictures held in the note itself, and
 // draws a placeholder for the rest.
 
-import type { DrawnBlock } from "quietmark";
+import type { DrawnBlock } from "@quietmark/core";
 
 const OWN = new URL("./mark.svg", document.baseURI).href;
 const HELD_IN_NOTE = /^(data:image\/|blob:)/i;

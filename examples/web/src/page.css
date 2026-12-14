@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Max Boksem */
 
 /* The demo page around the editor. The editor's own look comes from
-   quietmark-prosemirror/style.css; the page sets its variables from the
+   @quietmark/prosemirror/style.css; the page sets its variables from the
    colors below, so both follow the theme. The theme is the system's,
    unless data-theme on <html> says light or dark. */
 

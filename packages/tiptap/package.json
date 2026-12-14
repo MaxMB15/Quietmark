@@ -1,0 +1,58 @@
+{
+  "name": "@quietmark/tiptap",
+  "version": "0.2.0",
+  "description": "TIPTAP_DESCRIPTION",
+  "license": "MIT",
+  "author": "Max Boksem",
+  "homepage": "https://maxmb15.github.io/Quietmark/",
+  "bugs": {
+    "url": "https://github.com/MaxMB15/Quietmark/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MaxMB15/Quietmark.git",
+    "directory": "packages/tiptap"
+  },
+  "keywords": [],
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./style.css": "./dist/style.css",
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-css.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@quietmark/prosemirror": "workspace:^"
+  },
+  "peerDependencies": {
+    "@quietmark/core": "workspace:^",
+    "@tiptap/core": "^3.0.0",
+    "@tiptap/pm": "^3.0.0"
+  },
+  "devDependencies": {
+    "@quietmark/core": "workspace:^",
+    "@tiptap/core": "3.35.1",
+    "@tiptap/pm": "3.35.1",
+    "@types/node": "^26.6.11",
+    "jsdom": "31.0.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

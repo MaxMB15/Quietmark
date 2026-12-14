@@ -23,8 +23,8 @@
     "prosemirror-model": "1.25.13",
     "prosemirror-state": "1.4.4",
     "prosemirror-view": "1.44.0",
-    "quietmark": "workspace:^",
-    "quietmark-prosemirror": "workspace:^"
+    "@quietmark/core": "workspace:^",
+    "@quietmark/prosemirror": "workspace:^"
   },
   "devDependencies": {
     "playwright": "1.65.2",

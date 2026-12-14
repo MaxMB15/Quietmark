@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Max Boksem
 
 // Reads and sets the release version, which lives in several files that
-// must agree: the three npm packages, the Cargo workspace and its lock
+// must agree: the npm packages, the Cargo workspace and its lock
 // file, the Android library's build.gradle and the iOS framework's
 // Info.plist in apple/build.sh.
 //
@@ -22,8 +22,8 @@ const CRATES = ["quietmark", "quietmark-ffi", "quietmark-wasm"];
 // Apple takes only numbers in CFBundleShortVersionString, so the plist
 // gets the version without a pre-release part.
 const places = [
-  ...["quietmark", "quietmark-prosemirror", "expo-quietmark"].map((name) => ({
-    file: `packages/${name}/package.json`,
+  ...["core", "prosemirror", "tiptap", "react-native"].map((dir) => ({
+    file: `packages/${dir}/package.json`,
     pattern: /^(  "version": ")([^"]+)(")/m,
   })),
   { file: "Cargo.toml", pattern: /(\[workspace\.package\]\nversion = ")([^"]+)(")/ },
@@ -33,12 +33,12 @@ const places = [
     pattern: new RegExp(`(\\[\\[package\\]\\]\\nname = "${name}"\\nversion = ")([^"]+)(")`),
   })),
   {
-    file: "packages/expo-quietmark/android/build.gradle",
+    file: "packages/react-native/android/build.gradle",
     what: "version",
     pattern: /^(version = ')([^']+)(')/m,
   },
   {
-    file: "packages/expo-quietmark/android/build.gradle",
+    file: "packages/react-native/android/build.gradle",
     what: "versionName",
     pattern: /^( +versionName ')([^']+)(')/m,
   },

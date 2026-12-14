@@ -1,0 +1,64 @@
+{
+  "name": "@quietmark/react-native",
+  "version": "0.2.0",
+  "description": "Live-preview Markdown editing for React Native on iOS and Android: a native text view that never rewrites your text",
+  "license": "MIT",
+  "author": "Max Boksem",
+  "homepage": "https://maxmb15.github.io/Quietmark/",
+  "bugs": {
+    "url": "https://github.com/MaxMB15/Quietmark/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/MaxMB15/Quietmark.git",
+    "directory": "packages/react-native"
+  },
+  "keywords": [
+    "markdown",
+    "markdown-editor",
+    "editor",
+    "text-editor",
+    "live-preview",
+    "wysiwyg",
+    "commonmark",
+    "gfm",
+    "react-native",
+    "expo",
+    "expo-module",
+    "ios",
+    "android",
+    "native",
+    "rust"
+  ],
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "files": [
+    "src",
+    "ios",
+    "android/build.gradle",
+    "android/src",
+    "android/Vendor",
+    "expo-module.config.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "vendor": "node scripts/vendor.mjs",
+    "prepack": "node scripts/vendor.mjs --build",
+    "test": "vitest run",
+    "test:ios": "sh test/ios/run.sh",
+    "test:ios-sync": "sh test/ios-sync/run.sh"
+  },
+  "devDependencies": {
+    "react": "19.3.0",
+    "react-test-renderer": "19.3.0",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "expo": "*",
+    "react": ">=19",
+    "react-native": "*"
+  }
+}

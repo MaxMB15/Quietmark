@@ -5,7 +5,7 @@
 // itself: steps joined by `->` become boxes with arrows between them. It
 // stands in for a diagram library, to show `renderBlock`.
 
-import type { DrawnBlock } from "quietmark";
+import type { DrawnBlock } from "@quietmark/core";
 
 export function drawFlow(block: DrawnBlock): HTMLElement | null {
   if (block.kind !== "fence" || block.info !== "flow") return null;
