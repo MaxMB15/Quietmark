@@ -4,8 +4,8 @@
 #
 # Builds the npm packages, packs them into packs/, and publishes the
 # tarballs in the order they depend on each other: @quietmark/core,
-# @quietmark/prosemirror, @quietmark/tiptap, @quietmark/react-native. See
-# RELEASING.md.
+# @quietmark/prosemirror, @quietmark/tiptap, @quietmark/react,
+# @quietmark/react-native. See RELEASING.md.
 #
 #   scripts/publish.sh             publish; npm asks for 2FA once per package
 #   scripts/publish.sh --dry-run   build, pack and check, but publish nothing
@@ -37,7 +37,7 @@ esac
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="$root/packs"
 # Folders under packages/, in the order they depend on each other.
-packages=(core prosemirror tiptap react-native)
+packages=(core prosemirror tiptap react react-native)
 
 die() {
   echo "publish: $*" >&2

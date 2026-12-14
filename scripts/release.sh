@@ -32,7 +32,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 # In the order they depend on each other.
-packages=(@quietmark/core @quietmark/prosemirror @quietmark/tiptap @quietmark/react-native)
+packages=(@quietmark/core @quietmark/prosemirror @quietmark/tiptap @quietmark/react @quietmark/react-native)
 
 die() {
   echo "release: $*" >&2

@@ -23,7 +23,7 @@ const CRATES = ["quietmark", "quietmark-ffi", "quietmark-wasm"];
 // Apple takes only numbers in CFBundleShortVersionString, so the plist
 // gets the version without a pre-release part.
 const places = [
-  ...["core", "prosemirror", "tiptap", "react-native"].map((dir) => ({
+  ...["core", "prosemirror", "tiptap", "react", "react-native"].map((dir) => ({
     file: `packages/${dir}/package.json`,
     pattern: /^(  "version": ")([^"]+)(")/m,
   })),
