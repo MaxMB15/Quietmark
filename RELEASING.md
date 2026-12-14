@@ -318,6 +318,120 @@ export ORG_GRADLE_PROJECT_signingInMemoryKeyPassword=<passphrase>
 unsigned, without any of these. Delete `~/.m2/repository/dev/quietmark`
 afterward.
 
+## Getting listed
+
+People look for an editor where their platform's packages are listed: npm
+for the web and React Native, Swift Package Index for Swift, Maven Central
+for Android, and a few lists for TipTap and ProseMirror. These go out
+once, by hand, after the first release under the `@quietmark` names, when
+the links in them work.
+
+### GitHub
+
+GitHub search reads the repository's description and topics. A repository
+takes at most 20 topics.
+
+```sh
+gh repo edit MaxMB15/Quietmark \
+  --description "Live-preview Markdown editor that never rewrites your text, like Obsidian's live preview. React, TipTap, ProseMirror, React Native, SwiftUI, UIKit and Jetpack Compose, on one Rust core." \
+  --remove-topic commonmark,directives,editor,prosemirror-plugin,webassembly \
+  --add-topic react,swift,swiftui,kotlin,jetpack-compose
+```
+
+That leaves: android, expo, gfm, ios, jetpack-compose, kotlin,
+live-preview, markdown, markdown-editor, prosemirror, react, react-native,
+rust, swift, swiftui, text-editor, tiptap, tiptap-extension, wasm and
+wysiwyg.
+
+### npm
+
+Nothing to send. npm search reads each package's name, description and
+keywords from its `package.json`, and shows its README. Every README opens
+with the block `scripts/family.mjs` writes, which links the other
+packages.
+
+### Swift Package Index
+
+The index lists a public repository with a `Package.swift` at its root
+and semantic version tags. `.spi.yml` tells it what to build.
+
+1. Open <https://swiftpackageindex.com/add-a-package>. It leads to a pull
+   request on
+   [SwiftPackageIndex/PackageList](https://github.com/SwiftPackageIndex/PackageList)
+   that adds this line to `packages.json`:
+
+   ```
+   https://github.com/MaxMB15/Quietmark.git
+   ```
+
+2. Once it's listed, claim it with "Do you maintain this package?" on its
+   page.
+3. The page offers badges for Swift versions and platforms. They can go
+   at the top of `apple/README.md`.
+
+### Maven Central
+
+Nothing to send. A release on Maven Central shows up in its search at
+<https://central.sonatype.com/> within a few hours, and Android Studio
+finds it from there.
+
+### React Native Directory
+
+[reactnative.directory](https://reactnative.directory) lists a library
+from a pull request to
+[react-native-community/directory](https://github.com/react-native-community/directory).
+Add this at the end of `react-native-libraries.json`, since the file's
+order is its "Recently added" order:
+
+```json
+{
+  "githubUrl": "https://github.com/MaxMB15/Quietmark/tree/main/packages/react-native",
+  "npmPkg": "@quietmark/react-native",
+  "ios": true,
+  "android": true
+}
+```
+
+Check the file's current fields first. Its README asks for their order,
+and for flags that are false to be left out. The package doesn't run in
+Expo Go, so leave any Expo Go flag out.
+
+### TipTap
+
+[ueberdosis/awesome-tiptap](https://github.com/ueberdosis/awesome-tiptap)
+has a "Community extensions" section. A line for it:
+
+```markdown
+- [@quietmark/tiptap](https://github.com/MaxMB15/Quietmark/tree/main/packages/tiptap) - Live-preview Markdown editing that keeps the Markdown as typed: markers hide away from the caret.
+```
+
+### ProseMirror
+
+[artemnistuley/awesome-prosemirror](https://github.com/artemnistuley/awesome-prosemirror)
+lists plugins and editors. A line for it:
+
+```markdown
+- [@quietmark/prosemirror](https://github.com/MaxMB15/Quietmark/tree/main/packages/prosemirror) - Live-preview Markdown editing over a plain-text document: markers hide away from the caret, and the Markdown comes back as typed.
+```
+
+The ProseMirror forum, <https://discuss.prosemirror.net>, is where people
+announce plugins too.
+
+### Coding agents
+
+`context7.json` at the root describes the library to
+[Context7](https://context7.com). Add the repository there once with its
+"Add library" form. `examples/web/llms.txt` is served beside the demo, at
+<https://maxmb15.github.io/Quietmark/llms.txt>.
+
+### Clips
+
+`.github/assets/demo.gif`, at the top of the README and the web packages'
+READMEs, comes from `pnpm --filter quietmark-example-web clip`. A clip of
+the iOS editor would show that it's the platform's own text view: record
+the Expo example app or a SwiftUI app on a simulator, and turn the video
+into a GIF with ffmpeg the way `examples/web/scripts/clip.mjs` does.
+
 ## What isn't on a registry
 
 `@quietmark/react-native` carries its own built copy of the iOS and
