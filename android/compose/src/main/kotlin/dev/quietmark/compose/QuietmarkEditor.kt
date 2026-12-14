@@ -56,7 +56,7 @@ data class QuietmarkValue(
  *   it and show its Markdown, or false to handle the tap.
  * @param onEditorCreated gets the view once it exists, for what these
  *   parameters don't cover, such as `beginEditing()` or `insertMark`.
- *   Leave its `listener` alone: the editor uses it.
+ *   Leave its `listener` alone, since the editor uses it.
  */
 @Composable
 fun QuietmarkEditor(
