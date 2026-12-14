@@ -58,13 +58,6 @@ const places = [
       pattern: new RegExp(`("dev\\.quietmark:${artifact}:)([^"]+)(")`),
     })),
   ),
-  // The README's Swift Package Manager line, so it names a version whose
-  // tag has the package.
-  {
-    file: "README.md",
-    what: "Swift package",
-    pattern: /(\.package\(url: "https:\/\/github\.com\/MaxMB15\/Quietmark", from: ")([^"]+)(")/,
-  },
   {
     file: "apple/build.sh",
     pattern: /(<key>CFBundleShortVersionString<\/key><string>)([^<]+)(<\/string>)/,

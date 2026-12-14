@@ -49,6 +49,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Every README opens with the same block; this fails if one drifted.
+      - run: node scripts/family.mjs --check
       - run: pnpm build
         env:
           QUIETMARK_REQUIRE_WASM_OPT: "1"

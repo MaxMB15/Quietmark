@@ -237,7 +237,7 @@ In Xcode, choose File > Add Package Dependencies and enter
 `https://github.com/MaxMB15/Quietmark`. Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/MaxMB15/Quietmark", from: "0.2.0"),
+.package(url: "https://github.com/MaxMB15/Quietmark", from: "0.3.0"),
 ```
 
 ```swift
@@ -372,13 +372,14 @@ On a Mac with Xcode, after the Rust setup in
 
 ```sh
 apple/build.sh --debug
-cd apple
 swift test
 xcodebuild build -scheme Quietmark -destination 'generic/platform=iOS Simulator' -quiet
 ```
 
-`swift test` runs on macOS, which leaves out the UIKit view, so the
-`xcodebuild` line builds the view for iOS.
+The Swift package's `Package.swift` is at the root, so these run from
+there. It uses the core `apple/build.sh` made when there is one, and the
+release's otherwise. `swift test` runs on macOS, which leaves out the
+UIKit and SwiftUI views, so the `xcodebuild` line builds them for iOS.
 
 ### Android
 
@@ -390,6 +391,10 @@ android/build.sh --debug
 cd android
 ./gradlew testDebugUnitTest assembleRelease
 ```
+
+That runs the view's tests and the Compose wrapper's, and builds both
+AARs. `./gradlew publishToMavenLocal` puts them in `~/.m2` as Maven
+Central would get them.
 
 ### Expo
 
