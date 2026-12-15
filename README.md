@@ -81,7 +81,7 @@ Look elsewhere when:
 
 - [MaxHQ](https://github.com/MaxMB15/MaxHQ), a desktop and phone app for
   running coding agents. On the desktop its notes and message box use
-  `@quietmark/prosemirror`, and on the phone its notes use
+  `@quietmark/tiptap`, and on the phone its notes use
   `@quietmark/react-native`.
 
 ## What it does
