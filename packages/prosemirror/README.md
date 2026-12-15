@@ -264,6 +264,8 @@ into a drawing's source from the line above or below.
 
 The web example draws a fence of its own in
 [`examples/web/src/flow.ts`](https://github.com/MaxMB15/Quietmark/blob/main/examples/web/src/flow.ts).
+The [custom rendering guide](https://github.com/MaxMB15/Quietmark/blob/main/guides/custom-rendering.md) draws Mermaid diagrams, KaTeX
+formulas and a chart fence, and colors code with Prism.
 
 ## Directives
 

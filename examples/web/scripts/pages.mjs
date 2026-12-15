@@ -119,7 +119,10 @@ async function drive(browser, name) {
     check((await page.evaluate(() => window.copied)) === install, `${name}: Copy didn't copy "${install}"`);
 
     // Links into the repository point at the tag this page was built from.
+    // The guides are the exception: they cover what every recent version
+    // does, and main keeps them current.
     for (const href of await page.locator('a[href*="/Quietmark/blob/"], a[href*="/Quietmark/tree/"]').evaluateAll((links) => links.map((a) => a.href))) {
+      if (href.includes("/Quietmark/blob/main/guides/")) continue;
       check(href.includes(`/v${version}/`), `${name}: ${href} isn't at v${version}`);
     }
     check(

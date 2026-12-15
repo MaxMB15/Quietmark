@@ -410,6 +410,10 @@ from the closure `render` was made in.
 A container's or leaf's drawing is a `div` as wide as the text, and a text
 directive's is a `span` in the line.
 
+The [custom rendering guide](https://github.com/MaxMB15/Quietmark/blob/main/guides/custom-rendering.md) has more: Mermaid
+diagrams and KaTeX formulas through `renderBlock` and `renderFormula`,
+code colors with Prism, and mention pills.
+
 ## Styling
 
 Import the stylesheet once:
