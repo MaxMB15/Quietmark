@@ -136,6 +136,10 @@ Vue works the same way with `@tiptap/vue-3`.
 
 ## Options, links, directives, marks and styling
 
+The [custom rendering guide](https://github.com/MaxMB15/Quietmark/blob/main/guides/custom-rendering.md) shows drawing Mermaid
+diagrams, KaTeX formulas, directives and pills, and coloring code with
+Prism. Each example works with `Quietmark.configure`.
+
 The extension is the plugin underneath, so the plugin's README covers the
 rest. Where it calls `quietmark(options)`, use
 `Quietmark.configure(options)`. Where it calls a command with a

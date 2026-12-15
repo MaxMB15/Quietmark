@@ -367,6 +367,10 @@ A directive the app draws with its own view doesn't report `onBlockPress`.
 Only a block at the top level draws as a card. One inside a list or a
 quote stays as text.
 
+The [custom rendering guide](https://github.com/MaxMB15/Quietmark/blob/main/guides/custom-rendering.md) compares what each
+platform lets you draw, and shows taking a card's press to open it your
+own way.
+
 ## Ref methods
 
 Each method returns a promise that settles once the editor has done it.

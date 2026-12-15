@@ -319,6 +319,9 @@ Pictures load from https addresses. A relative address resolves against
 `baseURL`, and a `file:` address loads only when `allowsFileURL` returns
 true for it.
 
+The [custom rendering guide](https://github.com/MaxMB15/Quietmark/blob/main/guides/custom-rendering.md) compares what each
+platform lets you draw.
+
 ## Working from a checkout
 
 `Package.swift` sits at the repository's root and the Swift code in
