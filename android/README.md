@@ -285,12 +285,16 @@ Pictures load from https addresses. A relative address resolves against
 `baseUrl`, and a `file:` address loads only when `allowsFileUrl` returns
 true for it.
 
+The [custom rendering guide](https://github.com/MaxMB15/Quietmark/blob/main/guides/custom-rendering.md) compares what each
+platform lets you draw.
+
 ## Differences from iOS
 
 The two views follow the same core and the same corpus. Where they differ:
 
-- A card can't hold a view of the app's own. iOS's `viewFor` has no
-  counterpart yet; every card draws itself.
+- A card holds a view of the app's own only through the listener's
+  `viewForBlock`, which needs a `hostLayer` and is experimental. On iOS,
+  `viewFor` is part of the delegate.
 - Changing `theme` or `options` sets the text anew to restyle it, which
   clears undo and restarts the keyboard's input. iOS restyles in place.
 - Undo is the platform's, so how much one step takes back follows the
