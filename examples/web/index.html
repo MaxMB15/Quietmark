@@ -57,7 +57,9 @@
           "https://www.npmjs.com/package/@quietmark/tiptap",
           "https://www.npmjs.com/package/@quietmark/prosemirror",
           "https://www.npmjs.com/package/@quietmark/react-native",
-          "https://www.npmjs.com/package/@quietmark/core"
+          "https://www.npmjs.com/package/@quietmark/core",
+          "https://central.sonatype.com/artifact/io.github.maxmb15/quietmark-android",
+          "https://central.sonatype.com/artifact/io.github.maxmb15/quietmark-compose"
         ]
       }
     </script>
@@ -94,9 +96,13 @@
             <a href="https://www.npmjs.com/package/@quietmark/core">@quietmark/core</a>
           </li>
           <li>
-            Native:
-            <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">Swift package for iOS</a>,
-            <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/android/README.md">Android library on Maven Central</a>
+            Swift Package Manager:
+            <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">github.com/MaxMB15/Quietmark</a>
+          </li>
+          <li>
+            On Maven Central:
+            <a href="https://central.sonatype.com/artifact/io.github.maxmb15/quietmark-android">quietmark-android</a>,
+            <a href="https://central.sonatype.com/artifact/io.github.maxmb15/quietmark-compose">quietmark-compose</a>
           </li>
           <li>This page runs version <span class="version">%QUIETMARK_VERSION%</span></li>
         </ul>
@@ -282,31 +288,31 @@
             <tbody>
               <tr>
                 <th scope="row">A React web app</th>
-                <td><code>@quietmark/react</code></td>
+                <td><a href="https://www.npmjs.com/package/@quietmark/react"><code>@quietmark/react</code></a></td>
               </tr>
               <tr>
                 <th scope="row">An editor on TipTap</th>
-                <td><code>@quietmark/tiptap</code></td>
+                <td><a href="https://www.npmjs.com/package/@quietmark/tiptap"><code>@quietmark/tiptap</code></a></td>
               </tr>
               <tr>
                 <th scope="row">An editor on ProseMirror, or a web app in Vue, Svelte, Angular or plain JavaScript</th>
-                <td><code>@quietmark/prosemirror</code></td>
+                <td><a href="https://www.npmjs.com/package/@quietmark/prosemirror"><code>@quietmark/prosemirror</code></a></td>
               </tr>
               <tr>
                 <th scope="row">A React Native or Expo app</th>
-                <td><code>@quietmark/react-native</code></td>
+                <td><a href="https://www.npmjs.com/package/@quietmark/react-native"><code>@quietmark/react-native</code></a></td>
               </tr>
               <tr>
                 <th scope="row">An iOS app in SwiftUI or UIKit</th>
-                <td>The Swift package, by Swift Package Manager</td>
+                <td><a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">The Swift package</a>, by Swift Package Manager</td>
               </tr>
               <tr>
                 <th scope="row">An Android app in Jetpack Compose or Views</th>
-                <td><code>io.github.maxmb15:quietmark-android</code> on Maven Central</td>
+                <td><a href="https://central.sonatype.com/artifact/io.github.maxmb15/quietmark-android"><code>io.github.maxmb15:quietmark-android</code></a> on Maven Central, and <a href="https://central.sonatype.com/artifact/io.github.maxmb15/quietmark-compose"><code>quietmark-compose</code></a> for Compose</td>
               </tr>
               <tr>
                 <th scope="row">A view of your own, or tests</th>
-                <td><code>@quietmark/core</code>, which every web package runs on</td>
+                <td><a href="https://www.npmjs.com/package/@quietmark/core"><code>@quietmark/core</code></a>, which every web package runs on</td>
               </tr>
             </tbody>
           </table>
@@ -328,6 +334,14 @@ type Props = { initial: string; onChange: (text: string) => void };
 export function Note({ initial, onChange }: Props) {
   return &lt;QuietmarkEditor defaultValue={initial} onChangeText={onChange} /&gt;;
 }</code></pre>
+        <p>
+          That works with no setup in Vite 8, Next.js and other bundlers that copy a file named with
+          <code>new URL(…, import.meta.url)</code>. The dev server of Vite 6 or 7 needs the module’s URL:
+          <code>import wasm from "@quietmark/core/quietmark_bg.wasm?url"</code>, then
+          <code>&lt;QuietmarkEditor wasm={wasm} /&gt;</code>. The
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/react/README.md">React README</a> covers the
+          props, the ref, pills, directives and server rendering.
+        </p>
       </section>
 
       <section class="guide" aria-labelledby="web-title">
@@ -389,7 +403,9 @@ export function Note({ initial, onChange }: Props) {
         <h2 id="ios-title"><span class="hash" aria-hidden="true">## </span>iOS: SwiftUI and UIKit</h2>
         <p>
           The Swift package comes with the core prebuilt, so an app needs no Rust. In Xcode, choose File &gt; Add
-          Package Dependencies and enter <code>https://github.com/MaxMB15/Quietmark</code>, then:
+          Package Dependencies and enter <code>https://github.com/MaxMB15/Quietmark</code>. In a
+          <code>Package.swift</code>, add <code>.package(url: "https://github.com/MaxMB15/Quietmark", from: "0.3.0")</code>.
+          It needs iOS 16 or later. Then:
         </p>
         <pre class="code" data-lang="swift" tabindex="0"><code>import Quietmark
 import SwiftUI
@@ -402,14 +418,17 @@ struct NoteView: View {
     }
 }</code></pre>
         <p>
-          UIKit apps use <code>QuietmarkTextView</code>, a <code>UITextView</code>. See
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">Quietmark for iOS</a>.
+          UIKit apps use <code>QuietmarkTextView</code>, a <code>UITextView</code>. The simulator build is for Apple
+          silicon Macs. See <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">Quietmark for iOS</a>.
         </p>
       </section>
 
       <section class="guide" aria-labelledby="android-title">
         <h2 id="android-title"><span class="hash" aria-hidden="true">## </span>Android: Jetpack Compose and Views</h2>
-        <p>The libraries come from Maven Central with the core built for each ABI:</p>
+        <p>
+          The libraries come from <a href="https://central.sonatype.com/artifact/io.github.maxmb15/quietmark-android">Maven Central</a> with the core built for each
+          ABI. They need Android 7.0 (API 24) or later, and an app that compiles against API 36 or later:
+        </p>
         <pre class="code" data-lang="kotlin" tabindex="0"><code>dependencies {
     implementation("io.github.maxmb15:quietmark-android:%QUIETMARK_VERSION%")
     implementation("io.github.maxmb15:quietmark-compose:%QUIETMARK_VERSION%") // for Compose
@@ -436,6 +455,16 @@ fun Note(text: String, onTextChange: (String) -&gt; Unit) {
           <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">iOS</a>,
           <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/android/README.md">Android</a> and
           <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/core/README.md">the core</a>.
+        </p>
+        <p>
+          Up to 0.2.0 the npm packages were <code>quietmark</code>, <code>quietmark-prosemirror</code> and
+          <code>expo-quietmark</code>. They still install, but get no new releases.
+          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/README.md#older-package-names">The README</a>
+          says which new package replaces each.
+        </p>
+        <p>
+          Quietmark edits the notes and the message box in <a href="https://github.com/MaxMB15/MaxHQ">MaxHQ</a>, a
+          desktop and phone app for running coding agents.
         </p>
       </section>
     </main>
