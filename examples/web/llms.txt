@@ -56,6 +56,7 @@ const view = new EditorView(document.querySelector("#editor"), {
 - [Quietmark for iOS](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/apple/README.md): `QuietmarkEditor` for SwiftUI and `QuietmarkTextView` for UIKit, in a Swift package
 - [Quietmark for Android](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/android/README.md): `QuietmarkEditText` and the Compose `QuietmarkEditor`, on Maven Central
 - [@quietmark/core](https://raw.githubusercontent.com/MaxMB15/Quietmark/v%QUIETMARK_VERSION%/packages/core/README.md): the WebAssembly core's API
+- [Custom rendering](https://raw.githubusercontent.com/MaxMB15/Quietmark/main/guides/custom-rendering.md): drawing fences, formulas, directives, pills and code colors your own way, with Mermaid, KaTeX, Prism and React examples, and what each platform allows
 
 ## Optional
 

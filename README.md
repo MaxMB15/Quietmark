@@ -81,7 +81,7 @@ Look elsewhere when:
 
 - [MaxHQ](https://github.com/MaxMB15/MaxHQ), a desktop and phone app for
   running coding agents. On the desktop its notes and message box use
-  `@quietmark/prosemirror`, and on the phone its notes use
+  `@quietmark/tiptap`, and on the phone its notes use
   `@quietmark/react-native`.
 
 ## What it does
@@ -128,6 +128,15 @@ Keys:
 
 A message box can turn the folding, bullets, boxes, pictures and HTML
 off, so every line stays where it is and only markers hide.
+
+### Drawing parts your own way
+
+An app can draw a fence as a diagram, formulas with KaTeX, a directive
+such as `:::note` as one of its components, a mention as a pill, and code
+in its highlighter's colors. The file stays plain Markdown. The
+[custom rendering guide](guides/custom-rendering.md) shows each, with
+examples for Mermaid, KaTeX, Prism and React components, and what the
+native editors offer.
 
 ## Quick start
 
