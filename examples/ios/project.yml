@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Max Boksem
+
+# What Notes.xcodeproj is made from, with XcodeGen. The project is in git,
+# so opening it needs nothing else. After a change here, run:
+#
+#   xcodegen --spec examples/ios/project.yml
+
+name: Notes
+options:
+  bundleIdPrefix: dev.quietmark
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  # The checkout. An app of its own names the repository instead:
+  #   url: https://github.com/MaxMB15/Quietmark
+  #   from: 0.3.1
+  Quietmark:
+    path: ../..
+targets:
+  Notes:
+    type: application
+    platform: iOS
+    sources: [Notes]
+    dependencies:
+      - package: Quietmark
+        product: Quietmark
+    settings:
+      base:
+        # iOS won't install an app that has no version.
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.quietmark.notes
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"

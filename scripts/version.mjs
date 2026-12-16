@@ -59,6 +59,10 @@ const places = [
     })),
   ),
   {
+    file: "examples/android/app/build.gradle.kts",
+    pattern: /("io\.github\.maxmb15:quietmark-compose:)([^"]+)(")/,
+  },
+  {
     file: "apple/build.sh",
     pattern: /(<key>CFBundleShortVersionString<\/key><string>)([^<]+)(<\/string>)/,
     numeric: true,

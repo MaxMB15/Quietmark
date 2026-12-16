@@ -31,6 +31,10 @@ local.properties
 packages/react-native/android/Vendor/
 packages/react-native/android/build/
 packages/react-native/android/.gradle/
+examples/android/build/
+examples/android/app/build/
+examples/android/.gradle/
+examples/android/.kotlin/
 
 # Editors and OS
 .vscode/

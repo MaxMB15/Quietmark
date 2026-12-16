@@ -128,6 +128,10 @@ of `paragraph`s that hold text. An inline node with no text of its own,
 such as a mention chip, can sit in a line too: it reads as U+FFFC, one
 character, and the look draws around it.
 
+The same in a component, in [Vue](https://github.com/MaxMB15/Quietmark/tree/main/examples/vue), in
+[Svelte](https://github.com/MaxMB15/Quietmark/tree/main/examples/svelte) and in a
+[page with no framework](https://github.com/MaxMB15/Quietmark/tree/main/examples/plain).
+
 ## TipTap
 
 Use [`@quietmark/tiptap`](https://www.npmjs.com/package/@quietmark/tiptap).

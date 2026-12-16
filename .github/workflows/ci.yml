@@ -56,7 +56,7 @@ jobs:
           QUIETMARK_REQUIRE_WASM_OPT: "1"
       - run: pnpm test
       - run: pnpm typecheck
-      - run: pnpm --filter quietmark-example-web build
+      - run: pnpm --filter "./examples/*" run build
 
   # The Expo module's tests install on their own, apart from the workspace,
   # and need no Rust build, so they run beside the other jobs.
@@ -103,6 +103,8 @@ jobs:
       # The tests run on macOS, which leaves out the UIKit view.
       - name: Build the view for iOS
         run: xcodebuild build -scheme Quietmark -destination 'generic/platform=iOS Simulator' -quiet
+      - name: Build the sample app
+        run: xcodebuild build -project examples/ios/Notes.xcodeproj -scheme Notes -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -quiet
 
   android:
     name: Android
@@ -131,3 +133,6 @@ jobs:
       # uploads to Maven Central, so a broken one shows up before then.
       - run: ./gradlew --no-daemon testDebugUnitTest assembleRelease publishToMavenLocal
         working-directory: android
+      - name: Build the sample app
+        run: ./gradlew --no-daemon :app:assembleDebug
+        working-directory: examples/android
