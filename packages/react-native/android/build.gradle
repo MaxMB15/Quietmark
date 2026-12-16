@@ -3,7 +3,8 @@
 
 // The module builds the editor from Vendor/, which `pnpm vendor` fills
 // from android/ at the repository's root: QuietmarkEditText's sources, the
-// generated Kotlin bindings, and libquietmark_ffi.so for each ABI.
+// generated Kotlin bindings, the strings it draws and reads out, and
+// libquietmark_ffi.so for each ABI.
 
 plugins {
   id 'com.android.library'
@@ -19,7 +20,8 @@ if (!new File(vendor, 'kotlin').isDirectory()) {
 }
 
 android {
-  namespace 'dev.quietmark.expo'
+  // The editor's, whose sources name their resources by it.
+  namespace 'dev.quietmark'
   defaultConfig {
     versionCode 1
     versionName '0.3.1'
@@ -28,6 +30,7 @@ android {
   sourceSets {
     main {
       java.srcDirs += 'Vendor/kotlin'
+      res.srcDirs += 'Vendor/res'
       jniLibs.srcDirs += 'Vendor/jniLibs'
     }
   }

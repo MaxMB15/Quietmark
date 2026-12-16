@@ -288,6 +288,53 @@ true for it.
 The [custom rendering guide](https://github.com/MaxMB15/Quietmark/blob/main/guides/custom-rendering.md) compares what each
 platform lets you draw.
 
+## Accessibility
+
+TalkBack and other accessibility services work with the view as they do
+with any text field, and hear the text as it draws:
+
+- Markers that hide aren't read. One the caret shows is. A task's box
+  reads as "Done" or "Not done", a heading's `#` as its level, a formula
+  as its source, and a card as its label and the lines it shows.
+- The text keeps its offsets, so moving by character, word, line or
+  paragraph lands where it would in the Markdown.
+- The task on the caret's line has an action, "Mark as done" or "Mark as
+  not done", with the task's text. After a step over a line, it's the task
+  on the line just read.
+- Links whose syntax hides are in TalkBack's list of links, on Android 8
+  and later. The caret's own link has an "Open link" action.
+- `isEditable = false` makes the note read as text, with no edits offered.
+
+A card your app draws reads as its view's `contentDescription`, so set one.
+The view is also an element of its own in `hostLayer`. Give the editor a
+`placeholder`, or a label that points at it with `android:labelFor`, to say
+what it's for while it's empty.
+
+The words are string resources in `values/quietmark.xml`, in English. To
+translate or change them, define strings of the same names in your app:
+
+```xml
+<!-- res/values-nl/strings.xml -->
+<string name="quietmark_task_done">Klaar</string>
+<string name="quietmark_task_not_done">Niet klaar</string>
+<string name="quietmark_mark_done">Markeer als klaar: %1$s</string>
+```
+
+What doesn't work yet:
+
+- Headings read with their level, but TalkBack can't jump between them.
+  Android marks a heading on a whole view, not on a line of one.
+- A box isn't an element of its own, so Switch Access can't land on it.
+  The action on the note ticks it.
+- A quote, a callout inside a list, and a code block read as their text,
+  without saying what they are.
+- A card has no action that calls `onBlockPressed`. Moving the caret into
+  it shows its source. If your app answers that press itself, offer
+  another way to do the same.
+- A braille display shows the Markdown with its markers.
+- In a very long note, read from the top without moving the caret, markers
+  past the first thousand are read as typed.
+
 ## Differences from iOS
 
 The two views follow the same core and the same corpus. Where they differ:

@@ -12,6 +12,7 @@
 // android/Vendor, from android/ at the repository's root:
 //   jniLibs/<abi>              the Rust core, from android/build.sh
 //   kotlin/                    QuietmarkEditText and the generated Kotlin bindings
+//   res/                       the strings it draws and gives a screen reader
 //   consumer-rules.pro         what R8 must keep for JNA
 //
 // The bindings must match the library they were made with: on first use
@@ -114,6 +115,7 @@ function vendorAndroid() {
   cpSync(jniLibs, join(vendor, "jniLibs"), { recursive: true });
   cpSync(join(android, "src", "main", "kotlin"), join(vendor, "kotlin"), { recursive: true });
   cpSync(bindings, join(vendor, "kotlin"), { recursive: true });
+  cpSync(join(android, "src", "main", "res"), join(vendor, "res"), { recursive: true });
   cpSync(join(android, "consumer-rules.pro"), join(vendor, "consumer-rules.pro"));
 
   console.log(`@quietmark/react-native: vendored into ${vendor}`);
