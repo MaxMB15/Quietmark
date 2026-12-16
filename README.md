@@ -318,117 +318,15 @@ The rules live in one Rust core, so every platform behaves the same:
   [vendor/README.md](vendor/README.md). That's why the crate isn't on
   crates.io: a copy from there would build with the parser as published.
 
-## Building and testing
+## Contributing
 
-### Rust
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
+says how to build and test each platform, and how a change in behavior
+starts as a Markdown case. Report a security problem privately, as
+[SECURITY.md](SECURITY.md) says.
 
-```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all --check
-```
-
-Set `QUIETMARK_CASE` to part of a case's name to run only the corpus cases
-that match it. The iOS and Android tests read it too.
-
-### Web
-
-The web packages need Node 20 or later, pnpm, the `wasm32-unknown-unknown`
-Rust target, and wasm-bindgen's command-line tool at the version the crate
-pins:
-
-```sh
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
-cargo install wasm-opt --version 0.133.0 --locked  # optional; shrinks the module
-```
-
-Then, from the repository root:
-
-```sh
-pnpm install
-pnpm build        # the WebAssembly core, then both packages
-pnpm test
-pnpm typecheck
-```
-
-`pnpm build:wasm` builds only the WebAssembly core. The example page in
-`examples/web` runs on what `pnpm build` made. It is also the demo that
-GitHub Pages serves:
-
-```sh
-pnpm --filter quietmark-example-web dev
-```
-
-`pnpm --filter quietmark-example-web pages` builds the page as Pages
-serves it, under `/Quietmark/`, and checks it in Chromium and WebKit:
-the tour, a note of your own kept across a reload, opening, downloading
-and copying a note, a browser that keeps nothing, and that the page asks
-no other site for anything. It needs Playwright's Chromium and WebKit.
-
-`pnpm --filter quietmark-example-web bench` opens a 100 KB note with 200
-directives in a headless browser, times typing in it, and prints a table
-in milliseconds. It needs Playwright's Chromium.
-
-`pnpm --filter quietmark-example-web clip` records the page in a headless
-browser and writes `.github/assets/demo.gif`, the clip at the top of this README.
-It needs Playwright's Chromium and ffmpeg.
-
-### iOS
-
-On a Mac with Xcode, after the Rust setup in
-[apple/README.md](apple/README.md#building-the-core):
-
-```sh
-apple/build.sh --debug
-swift test
-xcodebuild build -scheme Quietmark -destination 'generic/platform=iOS Simulator' -quiet
-```
-
-The Swift package's `Package.swift` is at the root, so these run from
-there. It uses the core `apple/build.sh` made when there is one, and the
-release's otherwise. `swift test` runs on macOS, which leaves out the
-UIKit and SwiftUI views, so the `xcodebuild` line builds them for iOS.
-
-### Android
-
-With JDK 21, the Android SDK with an NDK, and the Rust setup in
-[android/README.md](android/README.md#building-the-core):
-
-```sh
-android/build.sh --debug
-cd android
-./gradlew testDebugUnitTest assembleRelease
-```
-
-That runs the view's tests and the Compose wrapper's, and builds both
-AARs. `./gradlew publishToMavenLocal` puts them in `~/.m2` as Maven
-Central would get them.
-
-### Expo
-
-With the Rust setup for iOS and Android above, `pnpm vendor` builds the
-cores it doesn't find and copies them into the package. Then run the
-example app:
-
-```sh
-cd packages/react-native/example
-pnpm install
-pnpm vendor
-pnpm ios          # or: pnpm android
-pnpm typecheck
-```
-
-## Changing the behavior
-
-New behavior starts as a corpus case. Write the case in `corpus/`, watch
-it fail in `cargo test`, then change the core until it passes. The web
-packages and the iOS and Android tests then run the same case against
-what they draw. The [corpus README](corpus/README.md) says how a case is written.
-
-## Releasing
-
-See [RELEASING.md](RELEASING.md).
+[CHANGELOG.md](CHANGELOG.md) lists what each release changed, and
+[RELEASING.md](RELEASING.md) says how one is made.
 
 ## Older package names
 
