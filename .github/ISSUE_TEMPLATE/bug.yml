@@ -1,0 +1,63 @@
+name: Bug
+description: Text that draws wrong, a key that does the wrong thing, or a crash
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. If this is a security problem, [report it privately](https://github.com/MaxMB15/Quietmark/security/advisories/new) instead.
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - "@quietmark/react"
+        - "@quietmark/tiptap"
+        - "@quietmark/prosemirror"
+        - "@quietmark/react-native on iOS"
+        - "@quietmark/react-native on Android"
+        - iOS (the Swift package)
+        - Android (quietmark-android or quietmark-compose)
+        - "@quietmark/core"
+        - The docs or the demo
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: 0.3.1
+    validations:
+      required: true
+  - type: textarea
+    id: markdown
+    attributes:
+      label: Markdown
+      description: The smallest text that goes wrong. Put a ‸ where the caret was, if it matters.
+      render: markdown
+      placeholder: "- [ ] milk‸"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened
+      description: What you did, what you saw, and what you expected. A screenshot or recording helps when it's about how something looks.
+    validations:
+      required: true
+  - type: dropdown
+    id: demo
+    attributes:
+      label: Does it happen in the demo?
+      description: https://maxmb15.github.io/Quietmark/ has a note of your own to paste into.
+      options:
+        - "Yes"
+        - "No"
+        - Haven't tried
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Browser or device
+      placeholder: Safari 26 on macOS, or iPhone 17 on iOS 26.4
