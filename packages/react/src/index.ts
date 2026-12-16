@@ -25,6 +25,7 @@ export type { Attributes, DrawnBlock, Form, Labeled, Mark, NewMark, Range } from
 // `renderBlock` and `highlight` work with.
 export {
   defaultBlock,
+  followLink,
   offsetAt,
   posAt,
   pressKey,
