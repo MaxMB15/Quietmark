@@ -9,6 +9,7 @@ import android.text.Layout
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.style.CharacterStyle
+import android.text.style.ClickableSpan
 import android.text.style.LeadingMarginSpan
 import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
@@ -76,7 +77,18 @@ internal class ShiftSpan(val pixels: Int) : MetricAffectingSpan(), QuietmarkSpan
 }
 
 /** A link's text. A tap opens it when its syntax hides. */
-internal class LinkSpan(val target: LinkTarget, val tappable: Boolean) : QuietmarkSpan
+internal class LinkSpan(val target: LinkTarget, val tappable: Boolean) : QuietmarkSpan {
+    private var clickable: ClickableSpan? = null
+
+    /**
+     * The link as an accessibility service clicks it, which calls [open].
+     * The service names it by an id that each new span has another of, so
+     * the link keeps the one it gave.
+     */
+    fun clickable(open: (LinkTarget) -> Unit): ClickableSpan = clickable ?: object : ClickableSpan() {
+        override fun onClick(widget: View) = open(target)
+    }.also { clickable = it }
+}
 
 /** Inline code or a keyboard key, which the view draws a pill under. */
 internal class InlineSpan(val key: Boolean) : QuietmarkSpan
@@ -165,6 +177,8 @@ internal class LineMark(
     val restIndent: Int = 0,
     val quote: Int = 0,
     val callout: String? = null,
+    /** The level of the heading it is, or 0. */
+    val heading: Int = 0,
     /** Where quote bars and code backgrounds start. */
     val indent: Float = 0f,
     val code: Boolean = false,

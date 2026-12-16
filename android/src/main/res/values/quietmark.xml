@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Max Boksem -->
+<!-- The words the editor draws and gives a screen reader. An app puts them in
+     its own words or languages with strings of the same names. -->
+<resources>
+    <!-- Read in place of a task's box. -->
+    <string name="quietmark_task_done">Done</string>
+    <string name="quietmark_task_not_done">Not done</string>
+    <!-- Actions on the task and the link at the caret. %1$s is the task's or the link's text. -->
+    <string name="quietmark_mark_done">Mark as done: %1$s</string>
+    <string name="quietmark_mark_not_done">Mark as not done: %1$s</string>
+    <string name="quietmark_open_link">Open link: %1$s</string>
+    <!-- Read in place of a heading's marker. %1$d is its level, 1 to 6. -->
+    <string name="quietmark_heading">Heading %1$d</string>
+    <string name="quietmark_divider">Divider</string>
+    <string name="quietmark_footnote">Footnote %1$d</string>
+    <!-- What a card calls its block. -->
+    <string name="quietmark_card_math">Math</string>
+    <string name="quietmark_card_image">Image</string>
+    <string name="quietmark_card_code">Code</string>
+
+    <item name="quietmark_toggle_task" type="id" />
+    <item name="quietmark_open_link" type="id" />
+</resources>

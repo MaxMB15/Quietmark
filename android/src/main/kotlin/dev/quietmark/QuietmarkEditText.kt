@@ -14,6 +14,8 @@ import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -21,6 +23,7 @@ import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
 import android.text.Layout
+import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
@@ -34,12 +37,16 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
 import android.widget.Scroller
+import android.widget.TextView
 import dev.quietmark.ffi.Edit
 import dev.quietmark.core.DirectiveIndex
 import dev.quietmark.core.EditorModel
@@ -1169,6 +1176,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
     override fun onSelectionChanged(selStart: Int, selEnd: Int) {
         super.onSelectionChanged(selStart, selEnd)
         if (!ready || installing) return
+        readTo = -1
         keepScroll = false
         caretAway = false
         stopFling()
@@ -1371,7 +1379,7 @@ open class QuietmarkEditText @JvmOverloads constructor(
         // Sizes in sp, as the system's font scale makes them.
         val base = theme.baseFontSize
         val scaled = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, base, metrics) / base
-        return StyleContext(theme, metrics.density, scaled, night).also {
+        return StyleContext(theme, metrics.density, scaled, night, resources).also {
             it.width = layoutWidth().toFloat()
         }
     }
@@ -2292,6 +2300,147 @@ open class QuietmarkEditText @JvmOverloads constructor(
 
     private fun inputMethods() =
         context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+
+    // MARK: Accessibility
+
+    // The platform calls these only while an accessibility service is on.
+
+    private val spoken by lazy { SpokenText(resources) }
+
+    /**
+     * Where a service's last step over a line or more left the caret, at
+     * the start of the next line, or -1 once the caret moves otherwise. The
+     * person heard the line before it.
+     */
+    private var readTo = -1
+
+    /** Whether a service is stepping the caret over a line or more, which it reads whole. */
+    private var steppingLines = false
+
+    private class CaretTask(val edit: Edit, val ticks: Boolean, val label: String)
+
+    /** The task on the line the caret is on, or the line a service just read. */
+    private fun caretTask(): CaretTask? {
+        val editable = text ?: return null
+        if (!isEditable || pendingText != null || selectionEnd < 0) return null
+        val at = if (readTo > 0 && selectionEnd == readTo && caretOnly()) readTo - 1 else selectionEnd
+        val edit = model.document.toggleTask(at.toUInt()) ?: return null
+        val change = edit.changes.singleOrNull() ?: return null
+        val line = Paragraphs.content(editable, Paragraphs.at(editable, at))
+        val words = Utf16Range(min(change.range.to.toInt() + 1, line.end), line.end)
+        return CaretTask(edit, change.insert.isNotBlank(), spoken.label(editable, words))
+    }
+
+    /** The link the caret is in or beside, if it has an address. */
+    private fun caretLink(): LinkSpan? {
+        val editable = text ?: return null
+        val at = selectionEnd
+        if (at < 0) return null
+        return editable.getSpans(at, at, LinkSpan::class.java).firstOrNull { model.url(it.target) != null }
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        val editable = text
+        if (!ready || editable == null) return
+        if (!isEditable) {
+            // Text to read, as it is to the person.
+            info.className = TextView::class.java.name
+            info.isEditable = false
+            info.removeAction(AccessibilityAction.ACTION_SET_TEXT)
+            info.removeAction(AccessibilityAction.ACTION_CUT)
+            info.removeAction(AccessibilityAction.ACTION_PASTE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info.removeAction(AccessibilityAction.ACTION_IME_ENTER)
+        }
+        if (editable.isEmpty()) return
+        info.text = spoken.node(editable) { press(Target.Link(it)) }
+        caretTask()?.let { task ->
+            val name = if (task.ticks) R.string.quietmark_mark_done else R.string.quietmark_mark_not_done
+            info.addAction(AccessibilityAction(R.id.quietmark_toggle_task, resources.getString(name, task.label)))
+        }
+        caretLink()?.let { link ->
+            val words = Utf16Range(editable.getSpanStart(link), editable.getSpanEnd(link))
+            val name = resources.getString(R.string.quietmark_open_link, spoken.label(editable, words))
+            info.addAction(AccessibilityAction(R.id.quietmark_open_link, name))
+        }
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (!ready) return super.performAccessibilityAction(action, arguments)
+        // A step into a mark goes on to its other edge, as a key's does.
+        touched = false
+        return oneEvent {
+            when (action) {
+                R.id.quietmark_toggle_task -> tickCaretTask()
+                R.id.quietmark_open_link -> caretLink()?.let { press(Target.Link(it.target)) } != null
+                AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY,
+                AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY,
+                -> {
+                    val granularity = arguments?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT) ?: 0
+                    steppingLines = granularity > AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD
+                    try {
+                        val moved = super.performAccessibilityAction(action, arguments)
+                        val at = selectionEnd
+                        val on = moved && action == AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
+                        if (on && steppingLines && at > 0 && text?.get(at - 1) == '\n') readTo = at
+                        moved
+                    } finally {
+                        steppingLines = false
+                    }
+                }
+                AccessibilityNodeInfo.ACTION_SET_TEXT, AccessibilityNodeInfo.ACTION_CUT, AccessibilityNodeInfo.ACTION_PASTE ->
+                    isEditable && super.performAccessibilityAction(action, arguments)
+                else -> super.performAccessibilityAction(action, arguments)
+            }
+        }
+    }
+
+    private fun tickCaretTask(): Boolean {
+        val task = caretTask() ?: return false
+        val read = readTo
+        apply(task.edit, keepingSelection = true)
+        readTo = read
+        // The box isn't an element of its own, whose state would be read.
+        @Suppress("DEPRECATION")
+        announceForAccessibility(
+            resources.getString(if (task.ticks) R.string.quietmark_task_done else R.string.quietmark_task_not_done),
+        )
+        return true
+    }
+
+    /** The text the caret passed reads as the node's does, at the same offsets. */
+    override fun onPopulateAccessibilityEvent(event: AccessibilityEvent) {
+        super.onPopulateAccessibilityEvent(event)
+        val editable = text
+        if (!ready || editable.isNullOrEmpty()) return
+        if (event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY &&
+            event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
+        ) {
+            return
+        }
+        val last = event.text.lastIndex
+        if (last < 0 || event.text[last]?.length != editable.length) return
+        val caret = max(selectionEnd, 0)
+        event.text[last] = spoken.event(editable, caret, if (steppingLines) atRest(editable, caret) else null)
+    }
+
+    /**
+     * The paragraph holding [caret] styled as with the caret away, in a
+     * copy of the text. A step back over a line leaves the caret at its
+     * start, where its marker shows. Null in a block drawn whole, whose
+     * source the caret walks through line by line.
+     */
+    private fun atRest(text: Editable, caret: Int): Spanned? {
+        val line = Paragraphs.at(text, caret)
+        if (line.isEmpty) return null
+        val styled = SpannableString(text.toString())
+        var whole = false
+        Styler(styleContext, model, text, line, selection = null, lineAt = ::lineAt).style { span, from, to ->
+            if (span is LineSpan && span.mark.hidesLines) whole = true
+            styled.setSpan(span, from, to, StyledText.FLAGS)
+        }
+        return if (whole) null else styled
+    }
 
     // MARK: Drawing
 
