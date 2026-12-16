@@ -502,6 +502,50 @@ const highlight: Highlight = (code, lang) => {
 The stylesheet has no colors for these classes, so the page styles them.
 A page that already uses a highlighter can turn its tokens into these.
 
+## Accessibility
+
+A screen reader hears the note as it looks. A hidden marker is marked
+`aria-hidden`, and one that shows around the caret is read. Headings have
+their level, a link has the role `link` until the selection touches it, and
+a rule is a separator. Each task's box is a checkbox named by its line, and
+in a read-only editor it has `aria-disabled`.
+
+The editor has the role `textbox` and `aria-multiline`, and `aria-readonly`
+while it's read-only. Give it a name with the view's `attributes`, which
+win over the plugin's:
+
+```ts
+import { docOf, quietmark, schema } from "@quietmark/prosemirror";
+import { EditorState } from "prosemirror-state";
+import { EditorView } from "prosemirror-view";
+
+const view = new EditorView(document.querySelector("#editor"), {
+  state: EditorState.create({ schema, doc: docOf("- [ ] milk\n"), plugins: [quietmark()] }),
+  attributes: { "aria-label": "Note" },
+});
+```
+
+From the keyboard:
+
+- Space ticks a box that has the focus, and the box keeps it. With the
+  caret in a task's line its box shows as `[ ]`, to edit as text, and
+  `toggleTask()` ticks it from a key or button of your own.
+- Escape, then Tab within two seconds, moves the focus on instead of
+  indenting.
+- No key opens a link until you bind one to `followLink()`, which opens the
+  link the caret is in.
+
+```ts
+import { followLink } from "@quietmark/prosemirror";
+import { keymap } from "prosemirror-keymap";
+
+const links = keymap({ "Mod-Enter": followLink() });
+```
+
+A table reads as its rows of text, without rows and columns a screen reader
+can move by. A drawing of your own, such as a diagram, needs a label of its
+own.
+
 ## Read-only
 
 A read-only editor draws everything as it reads, wherever the selection
@@ -529,6 +573,8 @@ In TipTap, call `editor.setEditable(false)`.
   Tab types a tab, Shift-Tab does nothing, and Backspace, Delete and the
   arrows are left to the editor. The core gives Delete and the arrows a
   meaning only at a mark's edge.
+- Escape, then Tab or Shift-Tab within two seconds, leaves the key to the
+  browser, which moves the focus.
 - Shift-Enter always starts a new line.
 - The plugin leaves keys alone while an input method is composing, while
   the editor is read-only, and while Alt, Command or Control is held.
@@ -543,6 +589,7 @@ In TipTap, call `editor.setEditable(false)`.
 | `quietmark(options?)` | The plugin. |
 | `pressKey(key)` | A command that presses `"Enter"`, `"Tab"`, `"ShiftTab"`, `"Backspace"`, `"Delete"`, `"Left"` or `"Right"`, as the plugin does. |
 | `toggleTask(pos?)` | A command that ticks or clears the task on the line holding `pos`, or the selection's line. |
+| `followLink(open?)` | A command that opens the link the caret is in or beside. `open` is called with its address, and returns `false` to leave it. Without `open`, web and mail addresses open in a new window. |
 | `insertText(text)` | A command that types `text` over the selection, line breaks and all. |
 | `setMarkdown(text, marks?)` | A command that replaces the whole text, and the marks with `marks`, none by default. |
 | `insertMark(mark)` | A command that types `mark.text` over the selection and marks it with `mark.id` and `mark.kind`. |

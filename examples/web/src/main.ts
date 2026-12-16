@@ -17,6 +17,7 @@ import { init, type Mark, noteOptions } from "@quietmark/core";
 import wasmUrl from "@quietmark/core/quietmark_bg.wasm?url";
 import {
   docOf,
+  followLink,
   insertMark,
   type LinkClick,
   posAt,
@@ -151,7 +152,7 @@ const plugins = (marks: readonly Mark[]) => [
     },
   }),
   history(),
-  keymap({ "Mod-z": undo, "Shift-Mod-z": redo, "Mod-y": redo }),
+  keymap({ "Mod-z": undo, "Shift-Mod-z": redo, "Mod-y": redo, "Mod-Enter": followLink() }),
   keymap(baseKeymap),
 ];
 

@@ -74,6 +74,7 @@ import {
   snap,
   staleAt,
 } from "./stale.js";
+import { setBoxEditable, taskBoxes } from "./widgets.js";
 
 const HELD_MS = 250;
 // Stale lines wait until the typing rests this long, then draw in slices of
@@ -82,6 +83,9 @@ const BUSY_MS = 100;
 const SLICE_MS = 6;
 const FRAME_MS = 16;
 const SAFE_LINK = /^(https?:|mailto:)/i;
+// How long after Escape a Tab leaves the editor rather than indents.
+const LEAVE_MS = 2000;
+const MODIFIERS: ReadonlySet<string> = new Set(["Shift", "Control", "Alt", "Meta"]);
 // How far a press on a link moves before it's a drag and not a click, in
 // pixels, as for ProseMirror's own clicks.
 const CLICK_SLOP = 8;
@@ -687,8 +691,30 @@ function linkUnder(view: EditorView, target: EventTarget | null): FoundLink | nu
 function openUrl(view: EditorView, url: string, event: MouseEvent, options: QuietmarkOptions): boolean {
   if (options.onLinkClick) return options.onLinkClick(url, event, view) !== false;
   if (!SAFE_LINK.test(url)) return false;
-  window.open(url, "_blank", "noopener,noreferrer");
+  openWindow(url);
   return true;
+}
+
+function openWindow(url: string): void {
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+/**
+ * Opens the link the caret is in or beside, for a key or a button, since a
+ * click needs a pointer. `open` is called with its address and returns
+ * `false` to leave it. Without `open`, web and mail addresses open in a
+ * new window, as they do for a click.
+ */
+export function followLink(open?: (url: string) => boolean | void): Command {
+  return (state, dispatch) => {
+    const drawn = quietmarkKey.getState(state);
+    const url = drawn && linkAt(drawn, offsetAt(state.doc, state.selection.head), true)?.url;
+    if (url === undefined || (!open && !SAFE_LINK.test(url))) return false;
+    if (!dispatch) return true;
+    if (open) return open(url) !== false;
+    openWindow(url);
+    return true;
+  };
 }
 
 /**
@@ -840,6 +866,8 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
     registry: new DirectiveRegistry(),
     markStyles: options.markStyles,
   };
+  // Until when a Tab leaves the editor.
+  let leaving = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const stopTimer = () => {
     if (timer !== null) clearTimeout(timer);
@@ -1084,10 +1112,23 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
     props: {
       decorations: (state) => quietmarkKey.getState(state)?.decorations,
       // `qm-links-open` says a plain click opens a link, for the stylesheet.
+      // The rest is for a screen reader, and gives way to the app's own.
       attributes: (state) => ({
         class: quietmarkKey.getState(state)?.linkClick === "edit" ? "qm-editor" : "qm-editor qm-links-open",
+        role: "textbox",
+        "aria-multiline": "true",
+        ...(quietmarkKey.getState(state)?.reading ? { "aria-readonly": "true" } : undefined),
       }),
-      handleKeyDown: (view, event) => handleKey(view, event, options),
+      handleKeyDown: (view, event) => {
+        // Tab indents, so Escape and then Tab is how the keyboard leaves.
+        if (event.key === "Escape") leaving = Date.now() + LEAVE_MS;
+        else if (!MODIFIERS.has(event.key)) {
+          const leave = event.key === "Tab" && Date.now() < leaving;
+          leaving = 0;
+          if (leave) return false;
+        }
+        return handleKey(view, event, options);
+      },
       handleDOMEvents: {
         // Markers show around the caret only while you can type there.
         focus: (view) => {
@@ -1166,6 +1207,7 @@ export function quietmark(options: QuietmarkOptions = {}): Plugin<QuietmarkState
         if (view.editable === editable) return;
         editable = view.editable;
         context.registry.refresh();
+        for (const box of taskBoxes(view)) setBoxEditable(box, editable);
         queueMicrotask(() => tell(view, { reading: !view.editable }));
       };
       checkEditable();

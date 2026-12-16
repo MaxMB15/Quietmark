@@ -250,9 +250,9 @@ Command on a Mac and Control elsewhere. The base keymap from
 it up.
 
 For anything else, use `view` with the plugin's commands. This package
-re-exports the ones an app is likely to want: `toggleTask`, `pressKey`,
-`setMarkdown`, `textOf`, `selectionOf`, `posAt`, `offsetAt`, `quietmarkKey`,
-`safeImage` and `defaultBlock`. The plugin's
+re-exports the ones an app is likely to want: `toggleTask`, `followLink`,
+`pressKey`, `setMarkdown`, `textOf`, `selectionOf`, `posAt`, `offsetAt`,
+`quietmarkKey`, `safeImage` and `defaultBlock`. The plugin's
 [Commands and helpers](https://github.com/MaxMB15/Quietmark/tree/main/packages/prosemirror#commands-and-helpers)
 says what each does.
 
@@ -413,6 +413,16 @@ directive's is a `span` in the line.
 The [custom rendering guide](https://github.com/MaxMB15/Quietmark/blob/main/guides/custom-rendering.md) has more: Mermaid
 diagrams and KaTeX formulas through `renderBlock` and `renderFormula`,
 code colors with Prism, and mention pills.
+
+## Accessibility
+
+Give the editor a name with `aria-label` or `aria-labelledby`. A screen
+reader hears the note as it looks, with hidden markers left out, headings
+at their level and each task's box named by its line. Escape, then Tab,
+moves the focus on instead of indenting. No key opens a link until the app
+binds one to `followLink`. The plugin's
+[Accessibility](https://github.com/MaxMB15/Quietmark/tree/main/packages/prosemirror#accessibility)
+section has the rest.
 
 ## Styling
 

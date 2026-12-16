@@ -175,6 +175,14 @@ const SPAN_CLASS: Record<SpanStyle, string> = {
   tag: "qm-tag",
 };
 
+type Attrs = Readonly<Record<string, string>>;
+
+// What a screen reader is told. A hidden marker stays in the page, since
+// the text is the document, so it says it isn't there to be read.
+const HIDDEN: Attrs = { "aria-hidden": "true" };
+const LINK: Attrs = { role: "link" };
+const SEPARATOR: Attrs = { role: "separator" };
+
 // Code colors are worked out once per fence's code, and kept while its
 // block's look is the same object.
 const tokenCache = new WeakMap<object, readonly Token[]>();
@@ -327,10 +335,12 @@ function decorate(
   const lineStart = (line: number) => (starts[line] ?? 0) + line;
   const at = within(block, selection);
   const inner: Decoration[] = [];
-  const inline = (range: Range, className: string) => {
-    if (range.to > range.from) inner.push(Decoration.inline(posOf(range.from), posOf(range.to), { class: className }));
+  const inline = (range: Range, className: string, attrs: Attrs = {}) => {
+    if (range.to <= range.from) return;
+    inner.push(Decoration.inline(posOf(range.from), posOf(range.to), { class: className, ...attrs }));
   };
 
+  const lineAttrs = new Map<number, Attrs>();
   const lineClasses = new Map<number, string[]>();
   const addLine = (line: number, className: string) => {
     const list = lineClasses.get(line);
@@ -345,7 +355,8 @@ function decorate(
     if (span.style === "link" && editing.some((range) => range.from <= span.range.from && span.range.to <= range.to)) {
       inline(span.range, `${name} qm-link-editing`);
     } else {
-      inline(span.range, span.tag ? `${name} qm-tag-${span.tag.toLowerCase()}` : name);
+      const className = span.tag ? `${name} qm-tag-${span.tag.toLowerCase()}` : name;
+      inline(span.range, className, span.style === "link" ? LINK : undefined);
     }
   }
 
@@ -381,12 +392,16 @@ function decorate(
     }
     const claimed = glyph?.kind === "directive" ? claim(glyph.directive) : undefined;
     if (glyph?.kind === "formula" && show) inline(marker.range, "qm-math");
-    else inline(marker.range, show ? "qm-marker" : "qm-marker qm-hidden");
+    else if (show) inline(marker.range, "qm-marker");
+    else inline(marker.range, "qm-marker qm-hidden", HIDDEN);
     if (show) return;
     if (marker.fold !== undefined) folded.add(marker.fold);
     if (!glyph) return;
-    if (glyph.kind === "rule") addLine(lineOf(starts, marker.range.from), "qm-rule-drawn");
-    else if (claimed && glyph.kind === "directive") {
+    if (glyph.kind === "rule") {
+      const line = lineOf(starts, marker.range.from);
+      addLine(line, "qm-rule-drawn");
+      lineAttrs.set(line, SEPARATOR);
+    } else if (claimed && glyph.kind === "directive") {
       const forward = glyph.directive.caret - marker.range.from;
       const at = posOf(marker.range.from);
       inner.push(directiveTextWidget(claimed.slot, claimed.data, claimed.spec, at, forward, context.registry));
@@ -443,7 +458,10 @@ function decorate(
   }
 
   for (const line of look.lines) {
-    if (line.heading !== undefined) addLine(line.line, `qm-heading qm-h${line.heading}`);
+    if (line.heading !== undefined) {
+      addLine(line.line, `qm-heading qm-h${line.heading}`);
+      lineAttrs.set(line.line, { role: "heading", "aria-level": String(line.heading) });
+    }
     if (line.quote > 0) addLine(line.line, `qm-quote qm-quote-${Math.min(line.quote, 6)}`);
     if (line.code) {
       addLine(line.line, "qm-code-line");
@@ -466,7 +484,8 @@ function decorate(
     }
     if (!classes) continue;
     const start = lineStart(line);
-    outer.push(Decoration.node(start, start + own.child(line).nodeSize, { class: classes.join(" ") }));
+    const attrs = { class: classes.join(" "), ...(drawn.has(line) ? undefined : lineAttrs.get(line)) };
+    outer.push(Decoration.node(start, start + own.child(line).nodeSize, attrs));
   }
   outer.sort((a, b) => a.from - b.from || a.to - b.to);
   key += `:${editingKey(look, at)}`;
