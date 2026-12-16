@@ -7,6 +7,37 @@ the entry says how to move.
 
 ## Unreleased
 
+### Added
+
+- Web: `followLink`, a command that opens the link the caret is in, for a
+  key or a button.
+- Web: Escape, then Tab within two seconds, moves the focus out of the
+  editor instead of indenting.
+- iOS: VoiceOver and Switch Control can tick a task, open a link and edit a
+  card from the actions menu, and step through headings, links, tasks and
+  blocks with the rotor. An app translates the words with a strings table
+  named `Quietmark`.
+- [Documentation](https://maxmb15.github.io/Quietmark/docs/) with a search,
+  and every piece of syntax in an editor to type in.
+- Examples in plain JavaScript, Vue, Svelte, SwiftUI and Jetpack Compose.
+
+### Changed
+
+- Web: the editor has the role `textbox` and `aria-multiline` by itself, and
+  `aria-readonly` while it's read-only. Attributes the app sets win.
+- iOS: the text view's `accessibilityValue` is what VoiceOver says, not the
+  Markdown. A UI test that reads the Markdown from it needs `text` instead.
+
+### Fixed
+
+- Web and iOS: a screen reader no longer reads hidden markers, and is told
+  which lines are headings and what is a link.
+- Web: a task's box is named by its task, rather than "Done" or "Not done".
+- Web: Space ticks a task's box that has the focus, and the box keeps it.
+- Web: a right click on a task's box no longer ticks it.
+- React Native: on iOS, `accessibilityLabel` and `accessibilityHint` reach
+  the text VoiceOver reads, and VoiceOver reaches the views directives draw.
+
 ## 0.3.1 (2026-12-14)
 
 ### Added
