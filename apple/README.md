@@ -322,6 +322,58 @@ true for it.
 The [custom rendering guide](https://github.com/MaxMB15/Quietmark/blob/main/guides/custom-rendering.md) compares what each
 platform lets you draw.
 
+## Accessibility
+
+The editor is a text view to VoiceOver, and what VoiceOver reads is what's
+drawn. Hidden syntax is silent. A task box says "to do" or "done", a link
+says it's one, and a card says its kind and what it holds. Syntax that
+shows at the caret is read as it's typed. An empty editor says its
+placeholder. Give the editor an `accessibilityLabel`, such as "Note", as
+you would any text view.
+
+Actions cover what a tap does elsewhere, so they work with Switch Control
+too:
+
+| Where the caret is | Action |
+| --- | --- |
+| On a task's line | "Mark milk as done", or "as not done" |
+| On a link | "Open" and the link's words, which calls `didPressLink` as a tap does |
+| On a card | "Edit" and its kind, which calls `didPressBlock` as a tap does |
+
+VoiceOver's rotor steps through headings, links, tasks and blocks, and the
+actions then follow the item it stops at, without moving the caret. A
+read-only editor offers links alone, and a double tap on one the rotor
+found opens it.
+
+To translate the words, add a strings table named `Quietmark` to the app,
+with the English as its keys: `to do`, `done`, `link`, `Math`, `Image`,
+`Code`, the callouts' names such as `Note`, `Tasks`, `Blocks`,
+`Mark %@ as done`, `Mark %@ as not done`, `Open %@` and `Edit %@`. The
+cards draw those names too.
+
+```
+/* Quietmark.strings (German) */
+"to do" = "offen";
+"Mark %@ as done" = "%@ abhaken";
+```
+
+Keep "to do" and "done" to five letters. What's read has to be as long as
+the Markdown, or VoiceOver would read the wrong letters at the caret, so a
+word takes the room of the syntax it stands for. One that doesn't fit
+leaves the syntax to be read: in `1. [ ] milk` the box has room for three
+letters, so VoiceOver reads its brackets.
+
+What doesn't work yet:
+
+- A text view is one element, so VoiceOver passes over the views you lay
+  on cards with `viewFor`. Their labels are read in the text. If one has
+  a button, list it beside the editor in the view that holds both:
+  `container.accessibilityElements = [editor] + editor.hostedViews().map(\.view)`.
+  `@quietmark/react-native` does this itself.
+- A table is read row by row, with a pause between cells, and not as a
+  table.
+- Quotes and code don't say they're quotes or code.
+
 ## Working from a checkout
 
 `Package.swift` sits at the repository's root and the Swift code in
