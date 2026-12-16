@@ -17,6 +17,10 @@ the entry says how to move.
   card from the actions menu, and step through headings, links, tasks and
   blocks with the rotor. An app translates the words with a strings table
   named `Quietmark`.
+- Android: TalkBack and Switch Access can tick the caret's task and open its
+  link from the actions menu, and TalkBack lists a note's links. An app
+  translates the words with string resources, whose names start with
+  `quietmark_`.
 - [Documentation](https://maxmb15.github.io/Quietmark/docs/) with a search,
   and every piece of syntax in an editor to type in.
 - Examples in plain JavaScript, Vue, Svelte, SwiftUI and Jetpack Compose.
@@ -30,13 +34,17 @@ the entry says how to move.
 
 ### Fixed
 
-- Web and iOS: a screen reader no longer reads hidden markers, and is told
-  which lines are headings and what is a link.
+- A screen reader no longer reads hidden markers, and is told which lines
+  are headings and what is a link.
 - Web: a task's box is named by its task, rather than "Done" or "Not done".
 - Web: Space ticks a task's box that has the focus, and the box keeps it.
 - Web: a right click on a task's box no longer ticks it.
 - React Native: on iOS, `accessibilityLabel` and `accessibilityHint` reach
   the text VoiceOver reads, and VoiceOver reaches the views directives draw.
+- Android: a read-only editor no longer offers edits to an accessibility
+  service, and one that set the text no longer emptied the note.
+- Android: TalkBack no longer gets stuck at a pill's edge when it moves by
+  character.
 
 ## 0.3.1 (2026-12-14)
 
