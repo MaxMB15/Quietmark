@@ -44,6 +44,9 @@ platform's own text view, not a web page in a frame.
   webview that loads its page from disk can load the core from
   `@quietmark/core/inline`, which holds the WebAssembly inside a script.
 
+Small apps to copy from, in plain JavaScript, Vue, Svelte, SwiftUI and
+Jetpack Compose, are in [examples](examples).
+
 ## When to pick it
 
 Pick Quietmark when:

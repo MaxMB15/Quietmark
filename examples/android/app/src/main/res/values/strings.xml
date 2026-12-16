@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Max Boksem -->
+<resources>
+    <string name="app_name">Notes</string>
+    <string name="show_markdown">Markdown</string>
+    <string name="show_note">Note</string>
+    <string name="placeholder">Write something</string>
+</resources>

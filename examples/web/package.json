@@ -15,6 +15,7 @@
     "pages": "node scripts/pages.mjs",
     "bench": "node scripts/bench.mjs",
     "hold": "node scripts/hold.mjs",
+    "frameworks": "node scripts/frameworks.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
