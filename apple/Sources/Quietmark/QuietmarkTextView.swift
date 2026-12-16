@@ -141,6 +141,7 @@ open class QuietmarkTextView: UITextView {
         get { model.options }
         set {
             model.setOptions(newValue)
+            forgetSpoken()
             readDirectives()
             restyleAll()
             reportDirectives()
@@ -270,6 +271,13 @@ open class QuietmarkTextView: UITextView {
     /// An undo step that has ended, whose events and selection wait until
     /// the text view has placed its own selection.
     private var undoEnd: (selection: NSRange?, changed: Bool)?
+
+    // What assistive technologies read, kept until the text or the
+    // selection changes.
+
+    var spokenCache: (selection: NSRange?, text: SpokenText)?
+    /// The item a rotor last moved to.
+    var rotorPlace: NSRange?
 
     private struct MarksState {
         var marks: [Mark]
@@ -434,6 +442,7 @@ open class QuietmarkTextView: UITextView {
 
     private func install(_ model: EditorModel, text: String) {
         self.model = model
+        forgetSpoken()
         stale.removeAll()
         installing = true
         let caret = min(selectedRange.location, (text as NSString).length)
@@ -464,6 +473,7 @@ open class QuietmarkTextView: UITextView {
             return
         }
         if marks.isEmpty, model.marks.isEmpty { return }
+        forgetSpoken()
         restyle(model.setMarks(marks), selection: currentSelection, soon: true)
         followDirectives(textStorage.mutableString)
         reportDirectives()
@@ -574,6 +584,7 @@ open class QuietmarkTextView: UITextView {
     /// still change and the change lays out once.
     fileprivate func storageWillProcess(_ storage: NSTextStorage, edited: NSRange, delta: Int) {
         guard !installing else { return }
+        forgetSpoken()
         let old = NSRange(location: edited.location, length: edited.length - delta)
         let inserted = (storage.string as NSString).substring(with: edited)
         if !undoing, !repairing {
@@ -637,6 +648,9 @@ open class QuietmarkTextView: UITextView {
     private var currentSelection: NSRange? {
         isFirstResponder ? selectedRange : nil
     }
+
+    /// The selection whose syntax shows, which marked text holds still.
+    var shownSelection: NSRange? { composing ? styledSelection : currentSelection }
 
     public func restyleAll() {
         restyle([NSRange(location: 0, length: textStorage.length)], selection: currentSelection)
@@ -1228,23 +1242,91 @@ open class QuietmarkTextView: UITextView {
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended, let target = target(at: recognizer.location(in: self)) else { return }
         switch target {
-        case .task(let at):
-            guard let edit = model.document.toggleTask(at: UInt32(at)) else { return }
-            apply(edit, keepingSelection: true)
-        case .block(let block):
-            guard editorDelegate?.quietmarkTextView(self, didPressBlock: block) ?? true, isEditable else { return }
-            if !isFirstResponder { becomeFirstResponder() }
-            selectedRange = NSRange(location: Int(block.caret), length: 0)
-        case .link(let link):
-            guard let url = model.url(for: link) else { return }
-            if let editorDelegate {
-                editorDelegate.quietmarkTextView(self, didPressLink: url)
-            } else if let address = URL(string: url),
-                      ["http", "https", "mailto"].contains(address.scheme?.lowercased() ?? "")
-            {
-                UIApplication.shared.open(address)
-            }
+        case .task(let at): tick(at: at)
+        case .block(let block): press(block)
+        case .link(let link): press(link)
         }
+    }
+
+    /// Ticks or clears the task on the line holding `at`.
+    @discardableResult
+    func tick(at: Int) -> Bool {
+        guard let edit = model.document.toggleTask(at: UInt32(at)) else { return false }
+        apply(edit, keepingSelection: true)
+        return true
+    }
+
+    /// Does what a tap on a block drawn whole does.
+    func press(_ block: DrawnBlock) {
+        guard editorDelegate?.quietmarkTextView(self, didPressBlock: block) ?? true, isEditable else { return }
+        if !isFirstResponder { becomeFirstResponder() }
+        selectedRange = NSRange(location: Int(block.caret), length: 0)
+    }
+
+    /// Opens a link, as a tap on it does. Returns false for a reference
+    /// with no definition.
+    @discardableResult
+    func press(_ link: LinkTarget) -> Bool {
+        guard let url = model.url(for: link) else { return false }
+        if let editorDelegate {
+            editorDelegate.quietmarkTextView(self, didPressLink: url)
+        } else if let address = URL(string: url),
+                  ["http", "https", "mailto"].contains(address.scheme?.lowercased() ?? "")
+        {
+            UIApplication.shared.open(address)
+        }
+        return true
+    }
+
+    // MARK: Accessibility
+
+    private func forgetSpoken() {
+        spokenCache = nil
+        rotorPlace = nil
+    }
+
+    /// The text as it's drawn, with a word for each task box and card. An
+    /// empty editor says its placeholder.
+    open override var accessibilityValue: String? {
+        get { textStorage.length == 0 ? placeholder ?? "" : spoken.string }
+        set {}
+    }
+
+    /// The same with its headings marked.
+    open override var accessibilityAttributedValue: NSAttributedString? {
+        get {
+            guard textStorage.length > 0 else { return NSAttributedString(string: placeholder ?? "") }
+            let spoken = spoken
+            let text = NSMutableAttributedString(string: spoken.string)
+            for item in spoken.items {
+                guard case .heading(let level) = item.kind else { continue }
+                text.addAttribute(.accessibilityTextHeadingLevel, value: level, range: item.range)
+            }
+            return text
+        }
+        set {}
+    }
+
+    open override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get { placeActions + (super.accessibilityCustomActions ?? []) }
+        set { super.accessibilityCustomActions = newValue }
+    }
+
+    /// A double tap on a link a rotor moved to opens it in a read-only
+    /// editor. In one that edits it starts editing, as anywhere else, and
+    /// the link has an action.
+    open override func accessibilityActivate() -> Bool {
+        if !isEditable, let place = rotorPlace,
+           let link = spoken.items.first(where: { $0.range == place }), case .link(let target) = link.kind
+        {
+            return press(target)
+        }
+        return super.accessibilityActivate()
+    }
+
+    open override var accessibilityCustomRotors: [UIAccessibilityCustomRotor]? {
+        get { placeRotors + (super.accessibilityCustomRotors ?? []) }
+        set { super.accessibilityCustomRotors = newValue }
     }
 
     // MARK: Cards
@@ -1640,6 +1722,7 @@ open class QuietmarkTextView: UITextView {
     }
 
     fileprivate func didChangeSelection() {
+        rotorPlace = nil
         // Settling sets the selection again; the call that settled carries on.
         guard !settling else { return }
         settle()
@@ -1731,6 +1814,7 @@ open class QuietmarkTextView: UITextView {
         let restored = restoring
         restoring = nil
         if let restored {
+            forgetSpoken()
             restyle(model.setMarks(restored.marks), selection: currentSelection, soon: true)
             followDirectives(textStorage.mutableString)
         }
