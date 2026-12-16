@@ -254,7 +254,10 @@ gives the selected text.
 
 ## Props
 
-The editor also takes the usual view props, such as `style`.
+The editor also takes the usual view props, such as `style`. On iOS,
+VoiceOver reads its `accessibilityLabel` and `accessibilityHint` on the
+text itself, and [apple/README.md](https://github.com/MaxMB15/Quietmark/blob/main/apple/README.md#accessibility)
+says what else it reads and does.
 
 | Prop | Type | Default | What it does |
 | --- | --- | --- | --- |
