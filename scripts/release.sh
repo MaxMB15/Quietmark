@@ -9,16 +9,18 @@
 #   scripts/release.sh --attach 0.2.0    only attach the iOS core to v0.2.0's GitHub release
 #
 # The whole release:
-#   1. writes the version into every file (scripts/version.mjs), builds
-#      the iOS core and writes its address and checksum into Package.swift
-#      (apple/package.sh), commits "chore: 0.2.0" on dev and pushes it;
+#   1. writes the version into every file (scripts/version.mjs), names
+#      CHANGELOG.md's Unreleased section for it (scripts/changelog.mjs),
+#      builds the iOS core and writes its address and checksum into
+#      Package.swift (apple/package.sh), commits "chore: 0.2.0" on dev and
+#      pushes it;
 #   2. waits for CI on that commit;
 #   3. merges dev into main, pushes main, tags v0.2.0 and pushes the tag
 #      (a pre-release such as 0.2.0-next.0 is tagged on dev instead, and
 #      npm gets it under the next tag);
 #   4. attaches the iOS core's zip to a GitHub release for the tag, where
 #      the Swift package downloads it from (a GitHub pre-release for a
-#      pre-release version);
+#      pre-release version), with the changelog's section as its notes;
 #   5. waits for the release workflow, which stages the npm packages;
 #   6. approves each staged version, @quietmark/core first, so no package goes
 #      out before the one it depends on. npm asks for 2FA on each, through
@@ -154,7 +156,10 @@ attach_core() {
       echo "   v$version is a draft. SwiftPM can't download the core until it's published."
     fi
   else
-    local flags=(--verify-tag --title "Quietmark $version" --generate-notes)
+    local notes
+    notes="$(git show "v$version:CHANGELOG.md" | node scripts/changelog.mjs notes "$version" -)" ||
+      die "v$version's CHANGELOG.md has no notes for it"
+    local flags=(--verify-tag --title "Quietmark $version" --notes "$notes")
     [[ "$version" == *-* ]] && flags+=(--prerelease)
     gh release create "v$version" "$core_zip" "${flags[@]}"
   fi
@@ -191,6 +196,8 @@ fi
 [[ "$(node scripts/version.mjs)" != "$version" ]] || die "the files already say $version"
 
 echo "== Setting $version on dev"
+# First, since it stops here when nothing is written for the release.
+node scripts/changelog.mjs cut "$version"
 node scripts/version.mjs set "$version"
 # The zip it makes is uploaded once the tag is pushed, and its checksum
 # goes in this commit.
