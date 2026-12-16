@@ -35,41 +35,8 @@ enum Cards {
         return ceil(padding * 2 + context.small.lineHeight + body) + margin * 2
     }
 
-    static func label(_ block: DrawnBlock) -> String {
-        switch block.kind {
-        case .math: return "Math"
-        case .image(_, let alt): return alt.isEmpty ? "Image" : alt
-        case .callout(let kind): return kind.prefix(1).uppercased() + kind.dropFirst()
-        case .html: return "HTML"
-        case .fence(let info): return info.isEmpty ? "Code" : info
-        case .directive(let name, _, _): return name
-        }
-    }
-
     static func preview(_ block: DrawnBlock) -> [String] {
-        var lines = block.source.components(separatedBy: "\n")
-        if case .callout = block.kind { lines = calloutBody(lines) }
-        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
-        while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() }
-        return Array(lines.prefix(maxPreviewLines))
-    }
-
-    /// A callout's lines without their `>` and its `[!kind]` mark, which
-    /// the card's label already says. A title after the mark stays.
-    private static func calloutBody(_ lines: [String]) -> [String] {
-        var body = lines.map { line -> String in
-            var rest = Substring(line).drop { $0 == " " || $0 == "\t" }
-            guard rest.first == ">" else { return String(rest) }
-            rest = rest.dropFirst()
-            if rest.first == " " { rest = rest.dropFirst() }
-            return String(rest)
-        }
-        if let first = body.first, first.hasPrefix("[!"), let close = first.firstIndex(of: "]") {
-            let title = first[first.index(after: close)...].drop { $0 == "+" || $0 == "-" }
-            let trimmed = title.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { body.removeFirst() } else { body[0] = trimmed }
-        }
-        return body
+        Array(CardText.body(block).prefix(maxPreviewLines))
     }
 
     static func previewFont(_ block: DrawnBlock, _ context: StyleContext) -> UIFont {
@@ -90,7 +57,7 @@ enum Cards {
     static func draw(_ card: CardMark, in rect: CGRect, context: StyleContext) {
         let theme = context.theme
         let shape = UIBezierPath(roundedRect: rect, cornerRadius: 8)
-        if case .image(_, let alt) = card.block.kind {
+        if case .image = card.block.kind {
             if let image = card.image, image.size.width > 0 {
                 let width = min(rect.width, image.size.width)
                 let height = min(rect.height, width * image.size.height / image.size.width)
@@ -103,7 +70,7 @@ enum Cards {
             }
             context.resolve(theme.cardBackground).setFill()
             shape.fill()
-            let text = alt.isEmpty ? "Image" : alt
+            let text = CardText.label(card.block)
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: context.small, .foregroundColor: context.resolve(theme.secondaryText),
             ]
@@ -141,7 +108,7 @@ enum Cards {
         let labelColor = tint ?? context.resolve(theme.secondaryText)
         var y = rect.minY + padding
         let inner = rect.width - padding * 2
-        (label(card.block) as NSString).draw(
+        (CardText.label(card.block) as NSString).draw(
             in: CGRect(x: rect.minX + padding, y: y, width: inner, height: labelFont.lineHeight),
             withAttributes: [.font: labelFont, .foregroundColor: labelColor, .paragraphStyle: truncating])
         y += context.small.lineHeight + gap

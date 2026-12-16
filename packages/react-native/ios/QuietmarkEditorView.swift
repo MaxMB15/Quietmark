@@ -85,6 +85,32 @@ final class QuietmarkEditorView: ExpoView, QuietmarkTextViewDelegate {
         editor.panGestureRecognizer.addTarget(self, action: #selector(editorPanned(_:)))
     }
 
+    // MARK: Accessibility
+
+    // React Native sets the app's label and hint on this view, which only
+    // holds the one VoiceOver reads.
+
+    override var accessibilityLabel: String? {
+        get { editor.accessibilityLabel }
+        set { editor.accessibilityLabel = newValue }
+    }
+
+    override var accessibilityHint: String? {
+        get { editor.accessibilityHint }
+        set { editor.accessibilityHint = newValue }
+    }
+
+    /// The editor, then the app's views on screen in it, in text order. A
+    /// text view is one element, so VoiceOver would pass over the views
+    /// inside it, and a directive's buttons with them.
+    override var accessibilityElements: [Any]? {
+        get {
+            let views = editor.hostedViews().filter { !$0.view.isHidden }.sorted { $0.location < $1.location }
+            return [editor] + views.map(\.view)
+        }
+        set {}
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         editor.frame = bounds
