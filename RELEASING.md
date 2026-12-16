@@ -137,8 +137,12 @@ still stage, and nobody can publish with a token.
 
 ## Each release after that
 
+Write what changed for an app under Unreleased in `CHANGELOG.md` as the
+work lands, not at the release. The release names that section for its
+version and uses it as the GitHub release's notes, and stops if it's empty.
+
 `scripts/release.sh 0.2.0` runs every step below from a clean `dev`: it
-sets the version, builds the iOS core for the Swift package, waits for CI,
+sets the version, names the changelog's section, builds the iOS core for the Swift package, waits for CI,
 merges into `main`, tags, attaches the core to a GitHub release, waits for
 the release workflow and then approves the staged versions in order. npm
 asks for 2FA on each approval through a link to open in a browser. If an
@@ -146,17 +150,20 @@ approval fails or its link expires, `scripts/release.sh --approve 0.2.0`
 tries again.
 
 A pre-release such as `scripts/release.sh 0.2.0-next.0` goes the same way,
-except that the tag sits on `dev` and `main` stays at the last release. npm
+except that the tag sits on `dev`, `main` stays at the last release, and
+the changelog's section stays Unreleased, which its notes come from. npm
 gets it under the `next` tag, so `npm install @quietmark/core` still
 gives the latest release and `@quietmark/core@next` gives the
 pre-release. Its GitHub release is marked as a pre-release.
 
 By hand, the steps are:
 
-1. Write the new version into every file, build the iOS core and write
-   its checksum into `Package.swift`, and commit:
+1. Write the new version into every file, name the changelog's section for
+   it, build the iOS core and write its checksum into `Package.swift`, and
+   commit:
 
    ```sh
+   node scripts/changelog.mjs cut 0.2.0
    node scripts/version.mjs set 0.2.0
    apple/package.sh 0.2.0
    ```
@@ -210,7 +217,7 @@ Once you push the tag, upload that same file:
 
 ```sh
 gh release create v0.2.0 apple/build/QuietmarkFFI.xcframework.zip \
-  --verify-tag --title "Quietmark 0.2.0" --generate-notes
+  --verify-tag --title "Quietmark 0.2.0" --notes "$(node scripts/changelog.mjs notes 0.2.0)"
 ```
 
 Add `--prerelease` for a version such as `0.2.0-next.0`. The release has to
