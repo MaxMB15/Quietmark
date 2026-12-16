@@ -23,6 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright";
 import { build, preview } from "vite";
+import { PAGES } from "../../../site/.vitepress/pages.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = resolve(process.argv[2] ?? join(root, "shots", "pages"));
@@ -118,12 +119,17 @@ async function drive(browser, name) {
     await page.getByRole("button", { name: "Copy", exact: true }).click();
     check((await page.evaluate(() => window.copied)) === install, `${name}: Copy didn't copy "${install}"`);
 
-    // Links into the repository point at the tag this page was built from.
-    // The guides are the exception: they cover what every recent version
-    // does, and main keeps them current.
+    // Links into the repository point at the tag this page was built from,
+    // and links to the docs at pages the docs site makes. Its own check
+    // opens those.
     for (const href of await page.locator('a[href*="/Quietmark/blob/"], a[href*="/Quietmark/tree/"]').evaluateAll((links) => links.map((a) => a.href))) {
-      if (href.includes("/Quietmark/blob/main/guides/")) continue;
       check(href.includes(`/v${version}/`), `${name}: ${href} isn't at v${version}`);
+    }
+    const docs = await page.locator('a[href^="docs/"]').evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+    check(docs.length > 0, `${name}: no link to the docs`);
+    for (const href of docs) {
+      const page = href.replace(/^docs\//, "").replace(/#.*/, "") || "index";
+      check(Object.values(PAGES).includes(`${page}.md`), `${name}: ${href} isn't a page of the docs`);
     }
     check(
       await page.locator(".qm-editor img").first().evaluate((image) => image.complete && image.naturalWidth > 0),

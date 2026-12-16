@@ -4,7 +4,10 @@ A live-preview Markdown editor that never rewrites your text. It runs in
 React, TipTap and ProseMirror on the web, in SwiftUI and UIKit on iOS, in
 Jetpack Compose and Android Views, and in React Native, on one Rust core.
 
-Try it in your browser: <https://maxmb15.github.io/Quietmark/>
+Try it in your browser: <https://maxmb15.github.io/Quietmark/>. The
+[documentation](https://maxmb15.github.io/Quietmark/docs/) has a page for
+each package, and [every piece of syntax](https://maxmb15.github.io/Quietmark/docs/syntax)
+in an editor you can type in.
 
 ![The Quietmark editor beside the Markdown it stores. Markers show only around the caret, ticking a task changes one character, and typing in a table cell changes only that row.](.github/assets/demo.gif)
 

@@ -96,6 +96,23 @@ in milliseconds. It needs Playwright's Chromium.
 browser and writes `.github/assets/demo.gif`, the clip at the top of this README.
 It needs Playwright's Chromium and ffmpeg.
 
+### Docs
+
+<https://maxmb15.github.io/Quietmark/docs/> is built from the READMEs,
+`guides/` and this file, so a change to one of those changes the site.
+`site/` holds the rest: the settings, the Syntax and Keys pages, which show
+the corpus's cases in live editors, and `site/.vitepress/pages.ts`, which
+says where each file goes. After `pnpm build`:
+
+```sh
+pnpm --filter quietmark-site dev
+pnpm --filter quietmark-site build    # fails on a link to no page
+pnpm --filter quietmark-site check    # opens every page in Chromium and WebKit
+```
+
+Link to other files the way GitHub needs, and the site points the link at
+its own page. A version tag publishes the site with the demo.
+
 ### iOS
 
 On a Mac with Xcode, after the Rust setup in

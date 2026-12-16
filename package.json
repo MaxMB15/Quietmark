@@ -13,5 +13,8 @@
     "test": "pnpm --filter \"./packages/*\" run test",
     "typecheck": "pnpm -r run typecheck",
     "shots": "pnpm --filter quietmark-example-web run shots"
+  },
+  "devDependencies": {
+    "vue": "3.5.47"
   }
 }
