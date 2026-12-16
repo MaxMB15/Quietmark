@@ -42,7 +42,8 @@ the entry says how to move.
 - React Native: on iOS, `accessibilityLabel` and `accessibilityHint` reach
   the text VoiceOver reads, and VoiceOver reaches the views directives draw.
 - Android: a read-only editor no longer offers edits to an accessibility
-  service, and one that set the text no longer emptied the note.
+  service. One that set the text anyway emptied the note, and now does
+  nothing.
 - Android: TalkBack no longer gets stuck at a pill's edge when it moves by
   character.
 
