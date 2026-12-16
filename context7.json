@@ -7,7 +7,8 @@
     "corpus",
     "vendor",
     "examples",
-    "scripts"
+    "scripts",
+    "site"
   ],
   "excludeFiles": [
     "RELEASING.md",

@@ -4,6 +4,10 @@ node_modules/
 dist/
 # Tarballs from scripts/publish.sh
 packs/
+# The docs site's build
+site/.vitepress/cache/
+site/.vitepress/dist/
+site/*.timestamp-*.mjs
 
 # Apple builds: frameworks and SwiftPM state are made by apple/build.sh,
 # SwiftPM and the Expo module's vendor script. The Swift bindings in
@@ -58,4 +62,5 @@ AGENTS.md
 pkg/
 packages/core/src/wasm/
 examples/web/shots/
+site/shots/
 test-results/

@@ -57,6 +57,8 @@ jobs:
       - run: pnpm test
       - run: pnpm typecheck
       - run: pnpm --filter "./examples/*" run build
+      # Fails on a link between the docs' pages that leads nowhere.
+      - run: pnpm --filter quietmark-site build
 
   # The Expo module's tests install on their own, apart from the workspace,
   # and need no Rust build, so they run beside the other jobs.

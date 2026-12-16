@@ -1,9 +1,10 @@
 name: Pages
 
-# Builds the demo in examples/web and publishes it to GitHub Pages at
-# https://maxmb15.github.io/Quietmark/. A version tag publishes it, so the
-# live demo runs what is on npm, prereleases included. It can also be run
-# by hand from the Actions tab.
+# Builds the demo in examples/web and the docs in site/, and publishes both
+# to GitHub Pages: the demo at https://maxmb15.github.io/Quietmark/ and the
+# docs under it, at docs/. A version tag publishes them, so the live demo
+# runs, and the docs describe, what is on npm, prereleases included. It can
+# also be run by hand from the Actions tab.
 
 on:
   push:
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build the demo
+    name: Build the demo and the docs
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -55,6 +56,9 @@ jobs:
       # The site is served from /Quietmark/, so the page is built with that
       # base. Only index.html is built: the bench and hold pages stay out.
       - run: pnpm --filter quietmark-example-web build:pages
+      # The docs go inside the demo's folder, at /Quietmark/docs/. This
+      # fails on a link between pages that leads nowhere.
+      - run: pnpm --filter quietmark-site build:pages
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: examples/web/dist

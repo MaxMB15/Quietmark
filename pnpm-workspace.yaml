@@ -1,7 +1,13 @@
 packages:
   - packages/*
   - examples/*
+  - site
   # The Expo module's peers are Expo and React Native, which pnpm would
   # otherwise install here. The module needs no packages to build, and its
   # example app is a workspace of its own.
   - "!packages/react-native"
+
+# esbuild comes with VitePress. Its install script only checks the binary
+# that npm already put there, so it doesn't run.
+allowBuilds:
+  esbuild: false
