@@ -164,6 +164,7 @@ function Screen() {
               options={{ preset: "note", blocks: [{ fence: "mermaid" }, { directive: "cloze" }] }}
               theme={theme}
               placeholder="Write something"
+              accessibilityLabel="Note"
               contentInset={{ top: 8, left: 16, bottom: 24, right: 16 }}
               onChangeText={(text) => record(`change: ${text.length} characters`)}
               onSelectionChange={setSelection}

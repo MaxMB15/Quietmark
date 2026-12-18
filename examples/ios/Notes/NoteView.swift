@@ -21,6 +21,7 @@ struct NoteView: View {
         NavigationStack {
             QuietmarkEditor(text: $text)
                 .placeholder("Write something")
+                .accessibilityLabel("Note")
                 .padding(.horizontal)
                 .navigationTitle("Note")
                 .navigationBarTitleDisplayMode(.inline)

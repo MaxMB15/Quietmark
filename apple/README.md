@@ -328,8 +328,9 @@ The editor is a text view to VoiceOver, and what VoiceOver reads is what's
 drawn. Hidden syntax is silent. A task box says "to do" or "done", a link
 says it's one, and a card says its kind and what it holds. Syntax that
 shows at the caret is read as it's typed. An empty editor says its
-placeholder. Give the editor an `accessibilityLabel`, such as "Note", as
-you would any text view.
+placeholder. Give the editor a label, such as "Note", as you would any
+text view: `accessibilityLabel` in UIKit, or `.accessibilityLabel("Note")`
+on `QuietmarkEditor` in SwiftUI.
 
 Actions cover what a tap does elsewhere, so they work with Switch Control
 too:
