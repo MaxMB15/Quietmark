@@ -275,8 +275,8 @@ The core comes prebuilt, so the app needs no Rust. UIKit apps use
 
 ```kotlin
 dependencies {
-    implementation("io.github.maxmb15:quietmark-android:0.3.1")
-    implementation("io.github.maxmb15:quietmark-compose:0.3.1") // for Jetpack Compose
+    implementation("io.github.maxmb15:quietmark-android:0.4.0")
+    implementation("io.github.maxmb15:quietmark-compose:0.4.0") // for Jetpack Compose
 }
 ```
 

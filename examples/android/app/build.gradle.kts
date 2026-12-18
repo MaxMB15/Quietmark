@@ -29,7 +29,7 @@ android {
 }
 
 dependencies {
-    implementation("io.github.maxmb15:quietmark-compose:0.3.1")
+    implementation("io.github.maxmb15:quietmark-compose:0.4.0")
     implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.compose.material3:material3")
 }

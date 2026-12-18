@@ -11,8 +11,8 @@ import PackageDescription
 // The Rust core, built into a framework and attached to the GitHub release
 // of each version. apple/package.sh writes these two lines when it builds
 // a release.
-let releasedCore = "https://github.com/MaxMB15/Quietmark/releases/download/v0.3.1/QuietmarkFFI.xcframework.zip"
-let releasedChecksum = "22b0f65c1b559a1954c9c681b6397c7a6943a28375336d79565856ed23bc240d"
+let releasedCore = "https://github.com/MaxMB15/Quietmark/releases/download/v0.4.0/QuietmarkFFI.xcframework.zip"
+let releasedChecksum = "8a4b44621118611954054b9ff21d0eac1183d82989346c4b1f52d2b102352e34"
 
 // A checkout that has run apple/build.sh uses the framework it built, so a
 // change under crates/ needs no release. An app's copy of this package has

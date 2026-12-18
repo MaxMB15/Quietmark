@@ -7,6 +7,8 @@ the entry says how to move.
 
 ## Unreleased
 
+## 0.4.0 (2026-12-17)
+
 ### Added
 
 - Web: `followLink`, a command that opens the link the caret is in, for a
