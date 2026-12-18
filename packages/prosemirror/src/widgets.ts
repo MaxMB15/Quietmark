@@ -143,17 +143,57 @@ function taskBox(
   const box = element("input", "qm-task");
   box.type = "checkbox";
   box.checked = checked;
-  box.setAttribute("aria-label", checked ? "Done" : "Not done");
+  nameBox(box);
+  setBoxEditable(box, view.editable);
   // The text says whether it's ticked, so a press changes the text and
   // leaves the caret where it was.
-  box.addEventListener("mousedown", (event) => {
-    event.preventDefault();
+  const press = () => {
     const pos = getPos();
     if (!view.editable || pos === undefined) return;
+    // A tick draws a new box, which takes the focus this one had.
+    const at = (view.root as Document | ShadowRoot).activeElement === box ? taskBoxes(view).indexOf(box) : -1;
     toggle(pos)(view.state, view.dispatch);
+    if (at !== -1) taskBoxes(view)[at]?.focus({ preventScroll: true });
+  };
+  let pressed = false;
+  box.addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    pressed = true;
+    press();
   });
-  box.addEventListener("click", (event) => event.preventDefault());
+  // Space sends a click with no press before it.
+  box.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (!pressed) press();
+    pressed = false;
+  });
   return box;
+}
+
+/** The boxes an editor draws, in text order. */
+export const taskBoxes = (view: EditorView): HTMLInputElement[] => [
+  ...view.dom.querySelectorAll<HTMLInputElement>("input.qm-task"),
+];
+
+/** Says whether a press on a box does anything. It looks the same either way. */
+export function setBoxEditable(box: HTMLInputElement, editable: boolean): void {
+  if (editable) box.removeAttribute("aria-disabled");
+  else box.setAttribute("aria-disabled", "true");
+}
+
+// A box takes its name from its line, so it reads as the task it ticks and
+// keeps up as the words change. The line is there once the editor has put
+// the box in it. A browser without element references gets a plain name.
+function nameBox(box: HTMLInputElement): void {
+  if (!("ariaLabelledByElements" in box)) {
+    (box as HTMLInputElement).setAttribute("aria-label", "Task");
+    return;
+  }
+  queueMicrotask(() => {
+    const line = box.closest("p");
+    if (line) box.ariaLabelledByElements = [line];
+  });
 }
 
 function stepInside(

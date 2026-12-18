@@ -584,6 +584,7 @@ internal class Styler(
             restIndent = (indent + prefix).roundToInt(),
             quote = info.quote,
             callout = info.callout,
+            heading = heading ?: 0,
             indent = quoteIndent,
             code = code != null,
             roundTop = code != null && (code.first || foldedBefore),

@@ -86,6 +86,7 @@
           <span id="copy-status" class="copy-status" role="status"></span>
         </div>
         <ul class="links">
+          <li><a href="docs/">Documentation</a> and <a href="docs/syntax">every piece of syntax</a></li>
           <li><a href="https://github.com/MaxMB15/Quietmark">Source on GitHub</a></li>
           <li>
             On npm:
@@ -97,7 +98,7 @@
           </li>
           <li>
             Swift Package Manager:
-            <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">github.com/MaxMB15/Quietmark</a>
+            <a href="https://github.com/MaxMB15/Quietmark">github.com/MaxMB15/Quietmark</a>
           </li>
           <li>
             On Maven Central:
@@ -157,7 +158,8 @@
         </div>
       </section>
       <p class="keys-hint" id="keys-hint">
-        In the editor, Tab indents a list item. To leave it from the keyboard, press Esc, then Tab.
+        In the editor, Tab indents a list item. To leave it from the keyboard, press Esc, then Tab. To open
+        the link the caret is in, press <kbd>Command</kbd> or <kbd>Control</kbd> and <kbd>Enter</kbd>.
       </p>
       <p class="status" id="status" role="status"></p>
 
@@ -304,7 +306,7 @@
               </tr>
               <tr>
                 <th scope="row">An iOS app in SwiftUI or UIKit</th>
-                <td><a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">The Swift package</a>, by Swift Package Manager</td>
+                <td><a href="docs/ios">The Swift package</a>, by Swift Package Manager</td>
               </tr>
               <tr>
                 <th scope="row">An Android app in Jetpack Compose or Views</th>
@@ -339,7 +341,7 @@ export function Note({ initial, onChange }: Props) {
           <code>new URL(…, import.meta.url)</code>. The dev server of Vite 6 or 7 needs the module’s URL:
           <code>import wasm from "@quietmark/core/quietmark_bg.wasm?url"</code>, then
           <code>&lt;QuietmarkEditor wasm={wasm} /&gt;</code>. The
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/react/README.md">React README</a> covers the
+          <a href="docs/react">React docs</a> cover the
           props, the ref, pills, directives and server rendering.
         </p>
       </section>
@@ -369,9 +371,9 @@ const editor = new Editor({
           Vue, Svelte, Angular or plain JavaScript without TipTap. This page runs on it. The <code>?url</code> import
           is Vite’s; with another bundler, pass <code>init</code> the module’s URL the way that bundler gives one.
           See the
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/tiptap/README.md">TipTap</a> and
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/prosemirror/README.md">ProseMirror</a>
-          READMEs.
+          <a href="docs/tiptap">TipTap</a> and
+          <a href="docs/prosemirror">ProseMirror</a>
+          docs.
         </p>
       </section>
 
@@ -419,7 +421,7 @@ struct NoteView: View {
 }</code></pre>
         <p>
           UIKit apps use <code>QuietmarkTextView</code>, a <code>UITextView</code>. The simulator build is for Apple
-          silicon Macs. See <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">Quietmark for iOS</a>.
+          silicon Macs. See <a href="docs/ios">Quietmark for iOS</a>.
         </p>
       </section>
 
@@ -439,7 +441,7 @@ fun Note(text: String, onTextChange: (String) -&gt; Unit) {
 }</code></pre>
         <p>
           View-based apps use <code>QuietmarkEditText</code>, an <code>EditText</code>. See
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/android/README.md">Quietmark for Android</a>.
+          <a href="docs/android">Quietmark for Android</a>.
         </p>
       </section>
 
@@ -447,25 +449,25 @@ fun Note(text: String, onTextChange: (String) -&gt; Unit) {
         <h2 id="more-title"><span class="hash" aria-hidden="true">## </span>The rest</h2>
         <p>
           Undo, options, links, drawing your own blocks and directives, pills, read-only editors and styling are in the
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/README.md">README</a> and each package’s own:
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/react/README.md">React</a>,
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/tiptap/README.md">TipTap</a>,
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/prosemirror/README.md">ProseMirror</a>,
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/react-native/README.md">React Native</a>,
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/apple/README.md">iOS</a>,
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/android/README.md">Android</a> and
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/packages/core/README.md">the core</a>.
+          <a href="docs/">documentation</a>, with a page for each package:
+          <a href="docs/react">React</a>,
+          <a href="docs/tiptap">TipTap</a>,
+          <a href="docs/prosemirror">ProseMirror</a>,
+          <a href="docs/react-native">React Native</a>,
+          <a href="docs/ios">iOS</a>,
+          <a href="docs/android">Android</a> and
+          <a href="docs/core">the core</a>.
         </p>
         <p>
           To draw parts of a note your own way, such as Mermaid diagrams, KaTeX formulas, directives as components,
           mention pills or code colors, see the
-          <a href="https://github.com/MaxMB15/Quietmark/blob/main/guides/custom-rendering.md">custom rendering guide</a>.
+          <a href="docs/custom-rendering">custom rendering guide</a>.
         </p>
         <p>
           Up to 0.2.0 the npm packages were <code>quietmark</code>, <code>quietmark-prosemirror</code> and
           <code>expo-quietmark</code>. They still install, but get no new releases.
-          <a href="https://github.com/MaxMB15/Quietmark/blob/v%QUIETMARK_VERSION%/README.md#older-package-names">The README</a>
-          says which new package replaces each.
+          <a href="docs/#older-package-names">The docs</a>
+          say which new package replaces each.
         </p>
         <p>
           Quietmark edits the notes and the message box in <a href="https://github.com/MaxMB15/MaxHQ">MaxHQ</a>, a

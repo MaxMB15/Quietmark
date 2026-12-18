@@ -135,6 +135,19 @@ class QuietmarkEditorTest {
     }
 
     @Test
+    fun aTaskAScreenReaderTicksReachesTheApp() {
+        var text by mutableStateOf("- [ ] milk\n")
+        compose.setContent {
+            QuietmarkEditor(value = text, onValueChange = { text = it }, onEditorCreated = { editor = it })
+        }
+        compose.runOnIdle {
+            val tick = editor.createAccessibilityNodeInfo().actionList.single { it.label == "Mark as done: milk" }
+            assertTrue(editor.performAccessibilityAction(tick.id, null))
+        }
+        compose.runOnIdle { assertEquals("- [x] milk\n", text) }
+    }
+
+    @Test
     fun settingsReachTheViewOnlyWhenTheyChange() {
         var text by mutableStateOf("Hello")
         var readOnly by mutableStateOf(true)

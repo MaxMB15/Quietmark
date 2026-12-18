@@ -3,6 +3,7 @@
 
 package dev.quietmark
 
+import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
@@ -36,6 +37,8 @@ internal class StyleContext(
     scaledDensity: Float,
     /** Whether the dark palette is in use. */
     val night: Boolean,
+    /** Where the words a card draws come from. */
+    val resources: Resources,
 ) {
     // Caches first: the sizes below measure fonts as they're set up.
     private val typefaces = HashMap<Face, Typeface>()

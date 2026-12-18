@@ -1,6 +1,6 @@
 {
   "name": "@quietmark/react-native",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "A native live-preview Markdown editor for React Native and Expo on iOS and Android. Quietmark is an Obsidian-style live-preview Markdown editor that never rewrites your text, on one Rust core for the web, iOS, Android and React Native.",
   "license": "MIT",
   "author": "Max Boksem",

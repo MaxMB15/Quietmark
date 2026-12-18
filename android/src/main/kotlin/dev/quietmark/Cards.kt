@@ -3,6 +3,7 @@
 
 package dev.quietmark
 
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -68,13 +69,27 @@ internal object Cards {
     /** The height a hosted view's card line takes, its margins included. */
     fun hostedHeight(height: Int, context: StyleContext): Int = ceil(height + context.dp(MARGIN) * 2).toInt()
 
-    fun label(block: DrawnBlock): String = when (val kind = block.kind) {
-        is BlockKind.Math -> "Math"
-        is BlockKind.Image -> kind.alt.ifEmpty { "Image" }
+    fun label(block: DrawnBlock, resources: Resources): String = when (val kind = block.kind) {
+        is BlockKind.Math -> resources.getString(R.string.quietmark_card_math)
+        is BlockKind.Image -> kind.alt.ifEmpty { resources.getString(R.string.quietmark_card_image) }
         is BlockKind.Callout -> kind.kind.replaceFirstChar { it.uppercase() }
         is BlockKind.Html -> "HTML"
-        is BlockKind.Fence -> kind.info.ifEmpty { "Code" }
+        is BlockKind.Fence -> kind.info.ifEmpty { resources.getString(R.string.quietmark_card_code) }
         is BlockKind.Directive -> kind.name
+    }
+
+    /**
+     * What a screen reader says for a card: the label of the listener's
+     * view, or the card's own label and the lines it shows.
+     */
+    fun spoken(card: CardMark, resources: Resources): String {
+        card.hosted?.contentDescription?.let { return it.toString() }
+        val kind = card.block.kind
+        if (kind is BlockKind.Image) {
+            val image = resources.getString(R.string.quietmark_card_image)
+            return if (kind.alt.isEmpty()) image else "$image, ${kind.alt}"
+        }
+        return (listOf(label(card.block, resources)) + preview(card.block)).joinToString("\n")
     }
 
     fun preview(block: DrawnBlock): List<String> {
@@ -147,7 +162,7 @@ internal object Cards {
             paint.color = palette.cardBackground
             canvas.drawRoundRect(rect, radius, radius, paint)
             val text = context.textPaint(context.small, palette.secondaryText)
-            val shown = TextUtils.ellipsize(kind.alt.ifEmpty { "Image" }, text, rect.width() - padding * 2, TextUtils.TruncateAt.END)
+            val shown = TextUtils.ellipsize(label(card.block, context.resources), text, rect.width() - padding * 2, TextUtils.TruncateAt.END)
             val fm = context.fontMetrics(context.small)
             canvas.drawText(shown, 0, shown.length, rect.left + padding, rect.centerY() - (fm.ascent + fm.descent) / 2f, text)
             return
@@ -180,7 +195,7 @@ internal object Cards {
         if (inner <= 0f) return
         var y = rect.top + padding
         val labelFont = Font(context.small.face.copy(weight = 700), context.small.size)
-        drawLine(canvas, label(card.block), labelFont, tint ?: palette.secondaryText, rect.left + padding, y, inner, context)
+        drawLine(canvas, label(card.block, context.resources), labelFont, tint ?: palette.secondaryText, rect.left + padding, y, inner, context)
         y += context.lineHeightOf(context.small) + context.dp(GAP)
         val font = previewFont(card.block, context)
         val lineHeight = context.lineHeightOf(font)

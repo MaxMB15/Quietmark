@@ -154,6 +154,7 @@ ProseMirror view, pass `editor.view`. Import everything from
 - [What the app hears](https://www.npmjs.com/package/@quietmark/prosemirror#what-the-app-hears)
 - [Code colors](https://www.npmjs.com/package/@quietmark/prosemirror#code-colors)
 - [Read-only](https://www.npmjs.com/package/@quietmark/prosemirror#read-only): call `editor.setEditable(false)`
+- [Accessibility](https://www.npmjs.com/package/@quietmark/prosemirror#accessibility): give the editor a name in `editorProps.attributes`
 - [Styling](https://www.npmjs.com/package/@quietmark/prosemirror#styling)
 
 ## License

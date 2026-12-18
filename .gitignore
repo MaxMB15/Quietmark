@@ -4,6 +4,10 @@ node_modules/
 dist/
 # Tarballs from scripts/publish.sh
 packs/
+# The docs site's build
+site/.vitepress/cache/
+site/.vitepress/dist/
+site/*.timestamp-*.mjs
 
 # Apple builds: frameworks and SwiftPM state are made by apple/build.sh,
 # SwiftPM and the Expo module's vendor script. The Swift bindings in
@@ -31,6 +35,10 @@ local.properties
 packages/react-native/android/Vendor/
 packages/react-native/android/build/
 packages/react-native/android/.gradle/
+examples/android/build/
+examples/android/app/build/
+examples/android/.gradle/
+examples/android/.kotlin/
 
 # Editors and OS
 .vscode/
@@ -54,4 +62,5 @@ AGENTS.md
 pkg/
 packages/core/src/wasm/
 examples/web/shots/
+site/shots/
 test-results/

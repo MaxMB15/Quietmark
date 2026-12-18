@@ -1,0 +1,17 @@
+name: Idea
+description: Something Quietmark doesn't do yet
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: What your app needs, and on which platforms.
+    validations:
+      required: true
+  - type: textarea
+    id: markdown
+    attributes:
+      label: The Markdown
+      description: If it's about how text draws or what a key does, the text before and after.
+      render: markdown

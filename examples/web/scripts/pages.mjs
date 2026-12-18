@@ -3,16 +3,16 @@
 
 // Checks the page as GitHub Pages serves it: built under /Quietmark/,
 // served from there, and driven in Chromium and WebKit. In each browser it
-// loads the page, types in the tour and watches the stored Markdown follow,
-// opens the 100 KB note, and works the switches. It clicks and taps the
-// tour's link with a click opening links and without, and reads the cursor
-// over it. It writes in My note and reloads to see it back, opens a file by
-// its button and by a drop, downloads and copies the note, clears it, and
-// runs again with a storage that throws. It fails on a console error, a
-// request that doesn't load, and any request that isn't a GET to the page's
-// own site. It then takes screenshots, wide and phone width, light and dark,
-// with the caret in a directive, and of My note. Run it after `pnpm build`
-// at the top:
+// loads the page, types in the tour and watches the stored Markdown
+// follow, opens the 100 KB note, works the switches, and ticks a task with
+// Space. It clicks and taps the tour's link with a click opening links and
+// without, and reads the cursor over it. It writes in My note and reloads
+// to see it back, opens a file by its button and by a drop, downloads and
+// copies the note, clears it, and runs again with a storage that throws.
+// It fails on a console error, a request that doesn't load, and any
+// request that isn't a GET to the page's own site. It then takes
+// screenshots, wide and phone width, light and dark, with the caret in a
+// directive, and of My note. Run it after `pnpm build` at the top:
 //
 //   pnpm pages [folder]
 //
@@ -23,6 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, webkit } from "playwright";
 import { build, preview } from "vite";
+import { PAGES } from "../../../site/.vitepress/pages.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = resolve(process.argv[2] ?? join(root, "shots", "pages"));
@@ -118,12 +119,17 @@ async function drive(browser, name) {
     await page.getByRole("button", { name: "Copy", exact: true }).click();
     check((await page.evaluate(() => window.copied)) === install, `${name}: Copy didn't copy "${install}"`);
 
-    // Links into the repository point at the tag this page was built from.
-    // The guides are the exception: they cover what every recent version
-    // does, and main keeps them current.
+    // Links into the repository point at the tag this page was built from,
+    // and links to the docs at pages the docs site makes. Its own check
+    // opens those.
     for (const href of await page.locator('a[href*="/Quietmark/blob/"], a[href*="/Quietmark/tree/"]').evaluateAll((links) => links.map((a) => a.href))) {
-      if (href.includes("/Quietmark/blob/main/guides/")) continue;
       check(href.includes(`/v${version}/`), `${name}: ${href} isn't at v${version}`);
+    }
+    const docs = await page.locator('a[href^="docs/"]').evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+    check(docs.length > 0, `${name}: no link to the docs`);
+    for (const href of docs) {
+      const page = href.replace(/^docs\//, "").replace(/#.*/, "") || "index";
+      check(Object.values(PAGES).includes(`${page}.md`), `${name}: ${href} isn't a page of the docs`);
     }
     check(
       await page.locator(".qm-editor img").first().evaluate((image) => image.complete && image.naturalWidth > 0),
@@ -173,6 +179,21 @@ async function drive(browser, name) {
     check(!(await page.locator("#source-pane").isVisible()), `${name}: the Markdown didn't hide`);
     await page.getByRole("button", { name: "Show Markdown" }).click();
     check(await page.locator("#source-pane").isVisible(), `${name}: the Markdown didn't come back`);
+
+    // What a screen reader hears, and a box ticked from the keyboard, which
+    // keeps the focus so a second Space clears it again.
+    check(await page.getByRole("heading", { name: "A quiet note", level: 1, exact: true }).count() === 1, `${name}: the title isn't a heading`);
+    const box = page.locator('.qm-editor input.qm-task:not(:checked)').first();
+    const task = (await box.evaluate((each) => each.closest("p").textContent)).replace(/^.*\[ \] /, "");
+    check(await page.getByRole("checkbox", { name: task, exact: true }).count() === 1, `${name}: the box for "${task}" isn't named by its task`);
+    const untouched = await stored(page);
+    await box.focus();
+    await page.keyboard.press("Space");
+    await settle(page);
+    check((await stored(page)).includes(`[x] ${task}`), `${name}: Space didn't tick "${task}"`);
+    await page.keyboard.press("Space");
+    await settle(page);
+    check((await stored(page)) === untouched, `${name}: a second Space didn't clear "${task}"`);
 
     // A pill over a selected word.
     await page.evaluate(() => window.demo.caret("Select a word", "Select a ".length));

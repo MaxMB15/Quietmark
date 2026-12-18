@@ -7,10 +7,13 @@
     "corpus",
     "vendor",
     "examples",
-    "scripts"
+    "scripts",
+    "site"
   ],
   "excludeFiles": [
-    "RELEASING.md"
+    "RELEASING.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md"
   ],
   "rules": [
     "Package names: @quietmark/react, @quietmark/tiptap, @quietmark/prosemirror, @quietmark/react-native and @quietmark/core. The names quietmark, quietmark-prosemirror and expo-quietmark are the old ones, up to 0.2.0.",
